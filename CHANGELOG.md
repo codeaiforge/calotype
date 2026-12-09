@@ -7,6 +7,33 @@ milestone (M1 → 0.1.0 … M9 → 0.9.0).
 
 ## [Unreleased]
 
+## [0.5.0] — 2026-12-09
+
+The live viewfinder (milestone M5): the main camera streams into a GPU viewfinder with four overlays,
+and keeps its newest RAW frames ready for capture.
+
+### Added
+
+- **Camera session** (`shared/camera`): the RAW-capable back camera streams a 1920×1440 preview and
+  4000×3000 RAW frames; the newest 12 RAW frames are kept for zero-shutter-lag capture. If the phone
+  refuses RAW alongside the preview, the preview still runs (#20).
+- **Viewfinder on the GPU** (`shared/gl`): one shader pass draws the preview with a rule-of-thirds
+  grid, a level that turns amber within 1°, zebra stripes on near-clipped areas and focus peaking;
+  all four together cost at most 1.52 ms per frame on the Redmi (budget 2 ms) (#21).
+- **Viewfinder page** (Figma screen 1): live preview with Grid, Level, Zebra and Peaking toggles,
+  and a prompt when camera access is off; accessibility test and screenshot (#22).
+- The camera opens when the app starts, in parallel with the UI: first live frame at 1,012 ms,
+  UI first drawn at 571 ms (medians on the Redmi).
+- `benchmark` build type (R8, not debuggable) for measuring budgets on a phone.
+- `tools/scripts/install-debug.sh`, and notes on installing debug builds on HyperOS.
+
+### Changed
+
+- The cold-start budget is split in two: UI first drawn ≤ 600 ms, first live camera frame ≤ 1.1 s on
+  the Redmi Note 14 5G (ADR-0016). The camera driver alone needs ~830 ms from the open request to its
+  first frame, so the original 600 ms to a live viewfinder could not be met.
+- The Rust crates and the command-line tool are named `calotype-*` and `calotype`.
+
 ## [0.4.0] — 2026-12-09
 
 The Android app's foundations (milestone M4): the build, one module per Feature-Sliced Design
