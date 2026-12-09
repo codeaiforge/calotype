@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+# Builds on detekt's default config; only Compose-specific relaxations here.
+naming:
+  FunctionNaming:
+    ignoreAnnotated: ['Composable']
+  TopLevelPropertyNaming:
+    constantPattern: '[A-Z][A-Za-z0-9]*'
+complexity:
+  LongParameterList:
+    ignoreDefaultParameters: true
+    ignoreAnnotated: ['Composable']
+style:
+  MaxLineLength:
+    maxLineLength: 140 # same as .editorconfig
+  ReturnCount:
+    excludeGuardClauses: true
+  MagicNumber:
+    ignorePropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreAnnotated: ['Composable', 'Preview']
+  UnusedPrivateMember:
+    ignoreAnnotated: ['Preview']

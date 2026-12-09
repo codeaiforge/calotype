@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+plugins {
+    alias(libs.plugins.calotype.android.application)
+}
+
+dependencies {
+    implementation(project(":pages:viewfinder"))
+    implementation(project(":pages:review"))
+    implementation(project(":pages:gallery"))
+    implementation(project(":pages:settings"))
+    implementation(project(":pages:onboarding"))
+    implementation(project(":pages:legal"))
+    implementation(project(":pages:calibration"))
+    implementation(project(":pages:redevelop"))
+    implementation(project(":pages:assist"))
+    implementation(project(":shared:ui"))
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.activity.compose)
+}
