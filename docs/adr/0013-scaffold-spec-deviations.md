@@ -17,6 +17,7 @@ The scaffold specification (v0.1, 2026-12-09) says: where a requirement conflict
 | 5 | Synthetic bursts live in `core/testdata/` | Synthetic bursts are generated in the tests from a seed; `testdata/` holds real-capture placeholders and goldens | Generated data cannot drift from its generator and costs no repository space. |
 | 6 | CI has four jobs from M0 | Jobs are added when their code exists (rust + licence-headers at M0; native-android and android at M4/M6) | "CI passes on empty modules": a job with nothing to build would fail rather than pass. |
 | 7 | README.md copied verbatim | Added a "Why it matters" section after the status line | Requested by the owner on 2026-12-09. |
+| 8 | `calotype-gpu` Backend runs align and merge on the GPU | `WgpuBackend` runs the merge in WGSL; alignment uses the CPU code in both backends | The merge touches every pixel of every frame; alignment is search-heavy and its CPU time is acceptable on desktop. Move it once on-device profiling (M6) shows it dominates. |
 
 ## Consequences
 ### Positive

@@ -32,6 +32,9 @@ clap = { version = "4.6.10", features = ["derive"] }
 rayon = "1.12.0"
 proptest = "1.12.0"
 criterion = "0.8.2"
+wgpu = "31.0.1"
+pollster = "1.0.3"
+bytemuck = { version = "1.25.2", features = ["derive"] }
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 
 [workspace.lints.rust]

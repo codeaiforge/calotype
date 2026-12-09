@@ -4,7 +4,10 @@
 
 use std::time::Instant;
 
+use std::sync::OnceLock;
+
 use calotype_align::AlignParams;
+use calotype_gpu::{Backend, CpuBackend, GpuReport};
 use calotype_image::bayer::luma_half;
 use calotype_image::{RawFrame, Rgb16Image};
 use calotype_merge::MergeParams;
@@ -76,8 +79,39 @@ pub struct AuxInputs {
     pub models: Vec<ModelUse>,
 }
 
+/// Which compute backend runs align and merge.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BackendChoice {
+    /// GPU when it passes its self-test, otherwise CPU (ADR-0004).
+    #[default]
+    Auto,
+    Cpu,
+    /// GPU or fail; for benchmarks and tests.
+    Gpu,
+}
+
 #[derive(Clone, Debug, Default)]
-pub struct Settings {}
+pub struct Settings {
+    pub backend: BackendChoice,
+}
+
+static AUTO: OnceLock<(Box<dyn Backend>, GpuReport)> = OnceLock::new();
+
+/// The backend `Auto` resolves to, with its report. Selected (and self-tested) once per process.
+pub fn gpu_report() -> &'static GpuReport {
+    &AUTO.get_or_init(calotype_gpu::select).1
+}
+
+fn backend(choice: BackendChoice) -> Result<&'static dyn Backend, DevelopError> {
+    static CPU: CpuBackend = CpuBackend;
+    let (auto, report) = AUTO.get_or_init(calotype_gpu::select);
+    match choice {
+        BackendChoice::Cpu => Ok(&CPU),
+        BackendChoice::Auto => Ok(auto.as_ref()),
+        BackendChoice::Gpu if report.self_test_passed => Ok(auto.as_ref()),
+        BackendChoice::Gpu => Err(DevelopError::GpuUnavailable(report.to_string())),
+    }
+}
 
 pub struct Developed {
     /// sRGB-encoded, 16 bits per channel.
@@ -91,13 +125,15 @@ pub enum DevelopError {
     EmptyBurst,
     #[error("frames differ in size or CFA layout")]
     MismatchedFrames,
+    #[error("GPU backend requested but unavailable: {0}")]
+    GpuUnavailable(String),
 }
 
 /// Develops a burst into one photo.
 pub fn develop(
     burst: &[RawFrame],
     aux: &AuxInputs,
-    _settings: &Settings,
+    settings: &Settings,
 ) -> Result<Developed, DevelopError> {
     let first = burst.first().ok_or(DevelopError::EmptyBurst)?;
     if burst.iter().any(|f| {
@@ -123,6 +159,7 @@ pub fn develop(
         (m, json!({ "black": first.black, "white": first.white }))
     });
 
+    let be = backend(settings.backend)?;
     let (mosaic, reference) = if burst.len() == 1 {
         (mosaics.into_iter().next().expect("one frame"), first)
     } else {
@@ -141,20 +178,21 @@ pub fn develop(
         let offsets: Vec<_> = rec.step("align", || {
             let o = lumas
                 .iter()
-                .map(|l| calotype_align::align(&lumas[r], l, &params))
+                .map(|l| be.align(&lumas[r], l, &params))
                 .collect();
             (
                 o,
-                json!({ "levels": params.levels, "tile_px": params.tile * 2, "domain": "half-resolution luma" }),
+                json!({ "levels": params.levels, "tile_px": params.tile * 2, "domain": "half-resolution luma", "backend": be.name() }),
             )
         });
         let noise = burst[r]
             .noise
             .unwrap_or_else(|| calotype_merge::estimate_noise(&mosaics[r]));
         let merged = rec.step("merge", || {
-            let m = calotype_merge::merge(&mosaics, r, &offsets, &MergeParams::with_noise(noise));
+            let m = be.merge(&mosaics, r, &offsets, &MergeParams::with_noise(noise));
             let p = json!({
                 "method": "robust spatial weights",
+                "backend": be.name(),
                 "noise_model": noise,
                 "noise_source": if burst[r].noise.is_some() { "dng_noise_profile" } else { "estimated" },
                 "effective_frames": m.effective_frames,
