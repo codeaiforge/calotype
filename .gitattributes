@@ -1,0 +1,15 @@
+* text=auto eol=lf
+
+*.bat text eol=crlf
+gradlew text eol=lf
+*.sh text eol=lf
+
+*.jar binary
+*.png binary
+*.jpg binary
+*.webp binary
+*.tflite binary
+
+# Real camera bursts and golden images are large: keep them in Git LFS
+core/testdata/bursts/real/** filter=lfs diff=lfs merge=lfs -text
+tools/camprobe/samples/** filter=lfs diff=lfs merge=lfs -text
