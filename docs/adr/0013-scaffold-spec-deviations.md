@@ -4,7 +4,7 @@
 - Deciders: Dimitris Sofianos
 
 ## Context
-The scaffold specification (v0.1, 2026-12-09) says: where a requirement conflicts with a tool's current reality, choose the current equivalent and record why. Each deviation is small, so they are collected here instead of one ADR each. Add a row when a new one is made.
+The repository was bootstrapped from a scaffold specification (v0.1, 2026-12-09), a one-off brief that is not kept in the repository; its content now lives in the files it described and in the GitHub milestones. It said: where a requirement conflicts with a tool's current reality, choose the current equivalent and record why. Each deviation is small, so they are collected here instead of one ADR each. Add a row when a new one is made.
 
 ## Decision
 
@@ -18,6 +18,7 @@ The scaffold specification (v0.1, 2026-12-09) says: where a requirement conflict
 | 6 | CI has four jobs from M0 | Jobs are added when their code exists (rust + licence-headers at M0; native-android and android at M4/M6) | "CI passes on empty modules": a job with nothing to build would fail rather than pass. |
 | 7 | README.md copied verbatim | Added a "Why it matters" section after the status line | Requested by the owner on 2026-12-09. |
 | 8 | `calotype-gpu` Backend runs align and merge on the GPU | `WgpuBackend` runs the merge in WGSL; alignment uses the CPU code in both backends | The merge touches every pixel of every frame; alignment is search-heavy and its CPU time is acceptable on desktop. Move it once on-device profiling (M6) shows it dominates. |
+| 9 | Design system from the "canvas tokens"; screens from the design canvas | The Figma file is the single source of truth; `docs/ui-design.md` indexes it; spec M4 and M7 rows link Figma | ADR-0014. |
 
 ## Consequences
 ### Positive

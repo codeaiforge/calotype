@@ -18,6 +18,11 @@
 - **Privacy should be the default, not a setting.** All AI runs on the phone. Nothing leaves it unless the user turns that feature on, one feature at a time.
 - **The claims can be checked.** The image pipeline (`core/`) is open source under Apache-2.0, so anyone can verify the quality and honesty claims.
 
+## Name
+*Calotype*: Greek *kalos* "beautiful" + *typos* "impression"; Talbot's 1841 process, the first where one capture gave many good prints.
+Store title `Calotype Camera: RAW & Night` · site https://calotype.codeaiforge.com · Android applicationId `com.codeaiforge.calotype`.
+The name lives in one place per toolchain (`android/gradle.properties` → `app.displayName`, `core/Cargo.toml` → `workspace.metadata.product`), so a rename is a one-line change.
+
 ## Repository
 | Path | What | Licence |
 |---|---|---|
@@ -37,6 +42,8 @@ cd android && ./gradlew :app:installDebug
 ```
 
 ## Docs
+- [Roadmap](https://github.com/codeaiforge/calotype/milestones) (milestones M0–M9 with acceptance criteria)
+- [UI design](docs/ui-design.md) (Figma is the source of truth)
 - [Architecture overview](docs/architecture/overview.md)
 - [Feature-Sliced Design guide](docs/architecture/fsd-guide.md)
 - [Pipeline](docs/architecture/pipeline.md)

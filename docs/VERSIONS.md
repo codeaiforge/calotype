@@ -7,6 +7,17 @@ and `.github/workflows/ci.yml`. This file records where each version came from; 
 Sources: crates.io API, Maven Central / Google Maven / Gradle Plugin Portal `maven-metadata.xml`,
 services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 
+## Requirements behind the pins
+- **Gradle** runs on JDK 21 or 25; the wrapper is committed. `gradle/gradle-daemon-jvm.properties` may pin `toolchainVersion=21`. No absolute paths.
+- **AGP 9** has built-in Kotlin: do not apply `org.jetbrains.kotlin.android`. Compose uses the `org.jetbrains.kotlin.plugin.compose` compiler plugin and the Compose BOM (Material 3).
+- **compileSdk / targetSdk 36, minSdk 31**: 31 gives the max-resolution sensor APIs; AGSL `RuntimeShader` (33+) is an optional path.
+- **ABI: arm64-v8a only.** No 32-bit builds.
+- **Rust** stable, pinned in `core/rust-toolchain.toml`, targets `aarch64-linux-android` and the host. cargo-ndk builds `.so` files into `android/shared/native/src/main/jniLibs/arm64-v8a`; UniFFI generates the Kotlin bindings into `android/shared/native`.
+- **wgpu** backends Vulkan, then GLES; the CPU fallback is mandatory (ADR-0004).
+- **LiteRT** with the GPU delegate. NNAPI is deprecated: do not use it.
+- **Static analysis in CI:** ktlint, detekt, Konsist (FSD rules), clippy, rustfmt, cargo-deny.
+- When a pin cannot be met as written (renamed plugin, deprecated API), use the current equivalent and record why in an ADR.
+
 ## Toolchain
 | Tool | Version | Looked up |
 |---|---|---|
