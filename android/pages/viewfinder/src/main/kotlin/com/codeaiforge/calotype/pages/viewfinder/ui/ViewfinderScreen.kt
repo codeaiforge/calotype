@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material3.Text
@@ -40,6 +41,7 @@ internal fun ViewfinderScreen(
     onSettingsChange: (OverlaySettings) -> Unit,
     message: String?,
     action: Pair<String, () -> Unit>?,
+    bottom: @Composable () -> Unit = {},
     preview: @Composable () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
@@ -68,5 +70,6 @@ internal fun ViewfinderScreen(
                 }
             }
         }
+        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) { bottom() }
     }
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.viewfinder.api
 
+import android.view.HapticFeedbackConstants
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,10 +12,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
+import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
+import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -22,6 +26,7 @@ import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.gl.OverlayFlags
 import com.codeaiforge.calotype.shared.gl.ViewfinderSurface
 import com.codeaiforge.calotype.shared.lib.rememberDeviceRoll
+import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 
 /**
  * Screen 1: the live viewfinder. The camera opens when the GL surface delivers a texture and
@@ -49,6 +54,11 @@ fun ViewfinderPage() {
     val contentAspect =
         if (camera.sensorOrientation % 180 != 0) preview.height.toFloat() / preview.width else preview.width.toFloat() / preview.height
 
+    val capture = rememberCapturePhoto(camera)
+    val captureStatus by capture.status.collectAsStateWithLifecycle()
+    val framesReady by camera.frames.count.collectAsStateWithLifecycle()
+    val view = LocalView.current
+
     val (message, action) =
         when {
             !access.granted -> "Calotype needs the camera to show the viewfinder." to ("Allow camera" to access.request)
@@ -60,7 +70,14 @@ fun ViewfinderPage() {
         settings = settings,
         onSettingsChange = { settings = it },
         message = message,
-        action = action
+        action = action,
+        bottom = {
+            ShutterBar(
+                enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
+                status = statusText(captureStatus),
+                onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+            )
+        }
     ) {
         if (access.granted) {
             ViewfinderSurface(
@@ -77,4 +94,15 @@ fun ViewfinderPage() {
             )
         }
     }
+}
+
+/** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
+private const val MIN_FRAMES = 4
+private const val MS_PER_S = 1000.0
+
+private fun statusText(status: CaptureStatus): String? = when (status) {
+    CaptureStatus.Idle -> null
+    is CaptureStatus.Working -> "${status.step}…"
+    is CaptureStatus.Saved -> "Saved · ${status.framesMerged} frames merged · %.1f s".format(status.developMs / MS_PER_S)
+    is CaptureStatus.Failed -> status.reason
 }
