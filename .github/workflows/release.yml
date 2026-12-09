@@ -42,7 +42,8 @@ jobs:
           grep -q "^## \[$ver\]" docs-src/CHANGELOG.md || { echo "CHANGELOG.md has no section for $ver"; exit 1; }
           [ -s "docs-src/docs/releases/$TAG.md" ] || { echo "docs/releases/$TAG.md is missing"; exit 1; }
           cargo_ver="$(sed -n 's/^version = "\(.*\)"/\1/p' tagged/core/Cargo.toml | head -1)"
-          app_ver="$(sed -n 's/^app.versionName=//p' tagged/android/gradle.properties 2>/dev/null)"
+          # Tags before 0.4.0 have no Android project yet.
+          app_ver="$(sed -n 's/^app.versionName=//p' tagged/android/gradle.properties 2>/dev/null || true)"
           # Version stamping started with 0.4.0; earlier tags report 0.1.0 (stated in their notes).
           if [ "$(printf '%s\n' 0.4.0 "$ver" | sort -V | head -1)" = "0.4.0" ]; then
             [ "$cargo_ver" = "$ver" ] && [ "$app_ver" = "$ver" ] \
