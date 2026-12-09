@@ -9,7 +9,6 @@ use std::sync::OnceLock;
 
 use calotype_align::AlignParams;
 use calotype_gpu::{Backend, CpuBackend, GpuReport};
-use calotype_image::bayer::luma_half;
 use calotype_image::{RawFrame, Rgb16Image};
 use calotype_merge::MergeParams;
 use serde::{Deserialize, Serialize};
@@ -164,10 +163,7 @@ pub fn develop(
         let n = if burst.len() == 1 {
             Ok(first.normalized())
         } else {
-            Err(burst
-                .iter()
-                .map(|f| luma_half(&f.normalized()))
-                .collect::<Vec<_>>())
+            Err(burst.iter().map(RawFrame::luma_half).collect::<Vec<_>>())
         };
         (n, json!({ "black": first.black, "white": first.white }))
     });

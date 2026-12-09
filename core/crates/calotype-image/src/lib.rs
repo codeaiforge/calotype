@@ -174,6 +174,37 @@ impl RawFrame {
             });
         out
     }
+
+    /// [`bayer::luma_half`] of [`Self::normalized`], straight from the raw samples, without the
+    /// full-size float frame. Multiplies by a per-site reciprocal instead of dividing, so it
+    /// differs from the normalised path by a few float ulps.
+    pub fn luma_half(&self) -> Plane<f32> {
+        let p = &self.data;
+        let (w, h) = (p.width / 2, p.height / 2);
+        // Per site: v * scale + offset == (v - black) / (white - black), with luma's 0.25 folded in.
+        let scale = self.black.map(|b| 0.25 / (self.white - b));
+        let offset: [f32; 4] = std::array::from_fn(|s| -self.black[s] * scale[s]);
+        let mut out = Plane::new(w, h, 0.0f32);
+        out.data
+            .par_chunks_mut(w.max(1))
+            .enumerate()
+            .for_each(|(y, row)| {
+                let top = &p.data[2 * y * p.width..][..2 * w];
+                let bottom = &p.data[(2 * y + 1) * p.width..][..2 * w];
+                for ((o, t), b) in row
+                    .iter_mut()
+                    .zip(top.as_chunks::<2>().0)
+                    .zip(bottom.as_chunks::<2>().0)
+                {
+                    *o = t[0] as f32 * scale[0]
+                        + t[1] as f32 * scale[1]
+                        + b[0] as f32 * scale[2]
+                        + b[1] as f32 * scale[3]
+                        + (offset[0] + offset[1] + offset[2] + offset[3]);
+                }
+            });
+        out
+    }
 }
 
 /// Linear or display RGB, 16 bits per channel.
@@ -188,6 +219,33 @@ pub mod synth;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_luma_half_equals_luma_of_normalized() {
+        let (w, h) = (10, 6);
+        let data = (0..w * h).map(|i| (i * 37 % 1023) as u16).collect();
+        let f = RawFrame {
+            data: Plane::from_vec(w, h, data),
+            cfa: Cfa::Rggb,
+            black: [64.0, 63.5, 65.0, 64.25],
+            white: 1023.0,
+            exposure_ns: 0,
+            iso: 100,
+            timestamp_ns: 0,
+            color_matrix: [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+            as_shot_neutral: [1.0; 3],
+            device: String::new(),
+            noise: None,
+        };
+        let (a, b) = (f.luma_half(), bayer::luma_half(&f.normalized()));
+        let worst = a
+            .data
+            .iter()
+            .zip(&b.data)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f32::max);
+        assert!(worst <= 1e-6, "max difference {worst}");
+    }
 
     #[test]
     fn cfa_round_trips_through_dng_pattern() {
