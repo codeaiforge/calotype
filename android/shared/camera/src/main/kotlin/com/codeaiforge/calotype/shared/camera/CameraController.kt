@@ -13,6 +13,9 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.CaptureResult
+import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -48,6 +51,8 @@ private const val MAX_PREVIEW_LONG_EDGE = 1920
  * Every Camera2 callback runs on one camera thread. Call [start] as early as possible,
  * [attachPreview] once the preview surface exists, and [close] when the screen stops.
  */
+// The one owner of the camera device: open, session, repeating request, ring and frame handover.
+@Suppress("TooManyFunctions")
 class CameraController private constructor(context: Context, ringCapacity: Int = 12) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
@@ -176,6 +181,68 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Deferred preview output waiting for its surface, and whether it has been finalised. */
     private var pendingConfig: OutputConfiguration? = null
     private var finalized = false
+
+    /** The streaming request (preview + RAW), kept to restart RAW after a capture. */
+    private var previewRequest: CaptureRequest? = null
+
+    /** Capture results of recent frames by sensor timestamp, for each frame's metadata. */
+    private val recentResults = object : LinkedHashMap<Long, TotalCaptureResult>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TotalCaptureResult>?) = size > frames.capacity * 3
+    }
+
+    private val results =
+        object : CameraCaptureSession.CaptureCallback() {
+            override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
+                result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { synchronized(recentResults) { recentResults[it] = result } }
+            }
+        }
+
+    private fun acquire(reader: ImageReader) {
+        try {
+            reader.acquireNextImage()?.let(frames::add)
+        } catch (e: IllegalStateException) {
+            // Every reader image is held (a capture is copying them): skip this frame.
+            Log.d(TAG, "RAW frame dropped: ${e.message}")
+        }
+    }
+
+    /**
+     * Takes every RAW frame in the ring, with its capture result, and pauses the RAW stream so
+     * the preview keeps running while the frames are held. Call [resumeRaw] once they are closed.
+     */
+    fun takeFrames(): TakenFrames {
+        val images = frames.takeAll()
+        val metadata = synchronized(recentResults) { images.map { recentResults[it.timestamp] } }
+        handler.post {
+            val s = session ?: return@post
+            val camera = device ?: return@post
+            val surface = preview ?: return@post
+            try {
+                val previewOnly = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
+                s.setRepeatingRequest(previewOnly.build(), results, handler)
+            } catch (e: CameraAccessException) {
+                Log.w(TAG, "could not pause RAW: ${e.reason}")
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "could not pause RAW: ${e.message}")
+            }
+        }
+        return TakenFrames(images, metadata, characteristics)
+    }
+
+    /** Restarts the RAW stream after [takeFrames]; the ring refills. */
+    fun resumeRaw() {
+        handler.post {
+            val s = session ?: return@post
+            val request = previewRequest ?: return@post
+            try {
+                s.setRepeatingRequest(request, results, handler)
+            } catch (e: CameraAccessException) {
+                Log.w(TAG, "could not resume RAW: ${e.reason}")
+            } catch (e: IllegalStateException) {
+                Log.w(TAG, "could not resume RAW: ${e.message}")
+            }
+        }
+    }
     private var opening = false
 
     private fun configure(camera: CameraDevice, withRaw: Boolean) {
@@ -190,7 +257,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
             raw?.let {
                 // Ring capacity + 2: one image arriving, one being evicted.
                 ImageReader.newInstance(it.width, it.height, ImageFormat.RAW_SENSOR, frames.capacity + 2).apply {
-                    setOnImageAvailableListener({ r -> r.acquireNextImage()?.let(frames::add) }, handler)
+                    setOnImageAvailableListener({ r -> acquire(r) }, handler)
                 }
             }
         rawReader = reader
@@ -244,7 +311,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                     addTarget(surface)
                     rawReader?.let { addTarget(it.surface) }
                 }
-            s.setRepeatingRequest(request.build(), null, handler)
+            previewRequest = request.build()
+            s.setRepeatingRequest(previewRequest!!, results, handler)
             mutableState.value = CameraState.Previewing(previewSize, rawReader?.let { Size(it.width, it.height) })
         } catch (e: IllegalArgumentException) {
             // Surface abandoned between the check and here: the next attachPreview brings a new one.
@@ -269,6 +337,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         preview = null
         pendingConfig = null
         finalized = false
+        previewRequest = null
+        synchronized(recentResults) { recentResults.clear() }
         frames.clear()
         rawReader?.close()
         rawReader = null
