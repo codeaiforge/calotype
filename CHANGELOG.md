@@ -38,8 +38,8 @@ the viewfinder comes in 0.5.0.
 - compileSdk is 37.1, because the Compose BOM needs it; targetSdk stays 36, so the app's behaviour
   on the phone is unchanged (ADR-0013 #10).
 - The Back button is 48 × 48 dp; Figma draws it at 44 (ADR-0013 #13).
-- Version 0.4.0 in `core/Cargo.toml` and `android/gradle.properties`; earlier builds reported
-  0.1.0.
+- Version 0.4.0 in `core/Cargo.toml` and, new, `android/gradle.properties` (the app's
+  versionName and versionCode).
 
 ## [0.3.0] — 2026-12-09
 

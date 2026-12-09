@@ -23,6 +23,7 @@ The repository was bootstrapped from a scaffold specification (v0.1, 2026-12-09)
 | 11 | `android/baselineprofile/` module in M4's tree | Added with the startup benchmark in M5 | It only makes sense once there is a viewfinder to start; an empty module would be configuration without a test. |
 | 12 | (not in the spec) | `android/konsist/`, a plain JVM module, holds the FSD architecture tests; `./gradlew konsistTest` runs them | Konsist tests read every module's sources, so they belong to no FSD slice. |
 | 13 | Figma Back button 44×44 | 48×48 touch target, same look | fsd-guide rule 7 (touch targets ≥ 48 dp); the button has no background, so nothing visible changes. Figma should be updated to 48. |
+| 14 | Rust crates `lk-*` and the CLI `lk` | `calotype-*` and `calotype`; history rewritten on 2026-12-09 so every commit uses the new names | "lk" came from the project's earlier working name; the product, app and repository are Calotype. |
 
 ## Consequences
 ### Positive

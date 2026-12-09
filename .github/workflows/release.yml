@@ -5,7 +5,7 @@ name: Release
 # CHANGELOG.md and docs/releases/<tag>.md, tests and builds the tagged code, then publishes a
 # GitHub release with docs/releases/<tag>.md as its notes and the calotype CLI as an asset.
 #
-# Tags made before this workflow existed (v0.1.0-v0.3.0) are released with "Run workflow"
+# Tags on commits older than this workflow (v0.1.0-v0.3.0) are released with "Run workflow"
 # and the tag as input: notes and changelog come from the default branch, the code from the tag.
 on:
   push:
@@ -44,12 +44,10 @@ jobs:
           cargo_ver="$(sed -n 's/^version = "\(.*\)"/\1/p' tagged/core/Cargo.toml | head -1)"
           # Tags before 0.4.0 have no Android project yet.
           app_ver="$(sed -n 's/^app.versionName=//p' tagged/android/gradle.properties 2>/dev/null || true)"
-          # Version stamping started with 0.4.0; earlier tags report 0.1.0 (stated in their notes).
-          if [ "$(printf '%s\n' 0.4.0 "$ver" | sort -V | head -1)" = "0.4.0" ]; then
-            [ "$cargo_ver" = "$ver" ] && [ "$app_ver" = "$ver" ] \
-              || { echo "tag $ver ≠ Cargo $cargo_ver / Android $app_ver"; exit 1; }
-          else
-            echo "::notice::$TAG predates version stamping; its build reports $cargo_ver"
+          [ "$cargo_ver" = "$ver" ] || { echo "tag $ver ≠ core/Cargo.toml $cargo_ver"; exit 1; }
+          # The Android app carries the version from 0.4.0 on.
+          if [ -n "$app_ver" ] || [ "$(printf '%s\n' 0.4.0 "$ver" | sort -V | head -1)" = "0.4.0" ]; then
+            [ "$app_ver" = "$ver" ] || { echo "tag $ver ≠ android/gradle.properties $app_ver"; exit 1; }
           fi
 
   build:
