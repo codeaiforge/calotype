@@ -2,3 +2,7 @@
 plugins {
     alias(libs.plugins.calotype.fsd.slice)
 }
+
+dependencies {
+    api(libs.kotlinx.coroutines.android)
+}
