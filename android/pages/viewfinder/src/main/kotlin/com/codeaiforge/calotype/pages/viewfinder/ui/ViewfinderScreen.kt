@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.pages.viewfinder.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
+import com.codeaiforge.calotype.features.toggleoverlays.api.OverlayToggles
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
+import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+
+/** Figma Viewfinder frame (node 4:2): 390 × 500 dp preview area under the tool chips. */
+internal const val PREVIEW_ASPECT = 390f / 500f
+
+/**
+ * The viewfinder layout (Figma screen 1). [preview] is the live camera surface; [message] is
+ * shown over the preview area when there is no live picture. Exposure readout, frame meter, lens
+ * switcher, mode strip and shutter bar join with their features (M6 onwards).
+ */
+@Composable
+internal fun ViewfinderScreen(
+    settings: OverlaySettings,
+    onSettingsChange: (OverlaySettings) -> Unit,
+    message: String?,
+    action: Pair<String, () -> Unit>?,
+    preview: @Composable () -> Unit
+) {
+    Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
+        // Top bar: flash and settings controls arrive with their features.
+        Spacer(Modifier.statusBarsPadding().height(44.dp))
+        OverlayToggles(settings, onSettingsChange, Modifier.height(46.dp))
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.fillMaxWidth().aspectRatio(PREVIEW_ASPECT).background(CalotypeColor.Surface4)
+        ) {
+            preview()
+            if (message != null) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        message,
+                        style = CalotypeType.Text13Regular,
+                        color = CalotypeColor.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 32.dp)
+                    )
+                    action?.let { (label, onClick) ->
+                        TextButton(onClick = onClick, modifier = Modifier.heightIn(min = MinTouchTarget)) {
+                            Text(label, style = CalotypeType.Text14Medium, color = CalotypeColor.AccentDefault)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

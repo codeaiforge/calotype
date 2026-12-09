@@ -18,6 +18,16 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 defaultConfig.resValue("string", "app_name", providers.gradleProperty("app.displayName").get())
                 // arm64 only (docs/VERSIONS.md): no 32-bit builds.
                 defaultConfig.ndk.abiFilters += "arm64-v8a"
+                // Release-like build for measuring the budgets on a phone: R8, not debuggable,
+                // debug-signed so it installs over an existing debug install (docs/device-notes).
+                buildTypes.create("benchmark") {
+                    initWith(buildTypes.getByName("release"))
+                    signingConfig = signingConfigs.getByName("debug")
+                    isMinifyEnabled = true
+                    isDebuggable = false
+                    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+                    matchingFallbacks += "release"
+                }
                 configureAndroid(this)
             }
             enforceFsdDependencies()
