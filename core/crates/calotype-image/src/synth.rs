@@ -220,3 +220,58 @@ fn frame(data: Plane<u16>, spec: &BurstSpec, i: usize) -> RawFrame {
         noise: Some(spec.noise),
     }
 }
+
+/// A large burst made cheaply, for benchmarks: smooth value-noise texture, whole-quad
+/// (even-pixel) shifts and Gaussian noise. Not for accuracy tests: use [`burst`] for those.
+pub fn fast_burst(width: usize, height: usize, frames: usize, seed: u64) -> Vec<RawFrame> {
+    let mut rng = Rng::new(seed);
+    const CELL: usize = 8;
+    let margin = 16;
+    let (gw, gh) = (
+        (width + 2 * margin) / CELL + 2,
+        (height + 2 * margin) / CELL + 2,
+    );
+    let grid: Vec<f32> = (0..gw * gh).map(|_| 0.1 + 0.6 * rng.uniform()).collect();
+    let base = |x: usize, y: usize| {
+        let (gx, gy) = (x / CELL, y / CELL);
+        let (fx, fy) = (
+            (x % CELL) as f32 / CELL as f32,
+            (y % CELL) as f32 / CELL as f32,
+        );
+        let g = |i: usize, j: usize| grid[(gy + j) * gw + gx + i];
+        (g(0, 0) * (1.0 - fx) + g(1, 0) * fx) * (1.0 - fy)
+            + (g(0, 1) * (1.0 - fx) + g(1, 1) * fx) * fy
+    };
+    let spec = BurstSpec {
+        width,
+        height,
+        frames,
+        cfa: Cfa::Rggb,
+        max_shift: 0.0,
+        exposure: 1.0,
+        noise: [0.002, 0.0004],
+        seed,
+        moving_square: false,
+    };
+    (0..frames)
+        .map(|i| {
+            let (sx, sy) = if i == 0 {
+                (0, 0)
+            } else {
+                (
+                    2 * (rng.next_u64() % 8) as usize,
+                    2 * (rng.next_u64() % 8) as usize,
+                )
+            };
+            let mut data = Vec::with_capacity(width * height);
+            for y in 0..height {
+                for x in 0..width {
+                    let v = base(x + sx, y + sy);
+                    let n = v + (spec.noise[0] * v + spec.noise[1]).sqrt() * rng.normal();
+                    data.push((BLACK + n.clamp(0.0, 1.0) * (WHITE - BLACK)) as u16);
+                }
+            }
+            frame(Plane::from_vec(width, height, data), &spec, i)
+        })
+        .collect()
+}

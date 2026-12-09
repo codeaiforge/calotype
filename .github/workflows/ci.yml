@@ -28,6 +28,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+      # Software Vulkan (lavapipe), so the GPU-vs-CPU parity test runs without a GPU.
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+        working-directory: .
       - run: cargo fmt --all --check
       - run: cargo clippy --all-targets --workspace -- -D warnings
       - run: cargo test --workspace

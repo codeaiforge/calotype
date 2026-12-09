@@ -234,8 +234,11 @@ name = "calotype-cli"
 version = "0.3.0"
 dependencies = [
  "anyhow",
+ "calotype-align",
  "calotype-dng",
+ "calotype-gpu",
  "calotype-image",
+ "calotype-merge",
  "calotype-pipeline",
  "clap",
  "image",

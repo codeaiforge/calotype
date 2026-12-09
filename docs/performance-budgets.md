@@ -11,3 +11,19 @@ Measured on the first target device, Redmi Note 14 5G. A change that breaks a bu
 | Peak native memory during develop | ≤ 700 MB | `dumpsys meminfo` native heap peak during `develop` |
 
 Desktop criterion results are uploaded as CI artifacts. They track trends; they do not replace on-device numbers.
+
+## Recorded measurements
+
+### Desktop, 2026-12-09 (M3)
+`calotype bench` (release, 12 × 4000×3000 synthetic burst, `core/` at the M3 commit).
+Machine: Intel Core i9-10900K (20 threads), NVIDIA GeForce GTX 1060 6 GB (Vulkan).
+
+| Backend | Align | Merge | Total |
+|---|---|---|---|
+| cpu | 829 ms | 963 ms | 1792 ms |
+| wgpu/Vulkan (GTX 1060) | 947 ms (CPU) | 576 ms | 1522 ms |
+
+Alignment runs on the CPU in both backends (see `calotype-gpu` docs). Desktop numbers only show trends; the budget applies to the phone.
+
+### Redmi Note 14 5G
+Not measured yet: needs `calotype-ffi` on the device (M6).

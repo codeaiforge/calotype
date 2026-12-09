@@ -36,6 +36,18 @@ enum Cmd {
         #[arg(long, default_value = "psnr,ssim", value_delimiter = ',')]
         metrics: Vec<String>,
     },
+    /// Time align + merge on a synthetic burst (default 12 × 12 MP) for each backend.
+    Bench {
+        #[arg(long, default_value_t = 12)]
+        frames: usize,
+        #[arg(long, default_value_t = 4000)]
+        width: usize,
+        #[arg(long, default_value_t = 3000)]
+        height: usize,
+        /// cpu, gpu or all.
+        #[arg(long, default_value = "all")]
+        backend: String,
+    },
 }
 
 fn main() -> Result<()> {
@@ -46,6 +58,12 @@ fn main() -> Result<()> {
             record,
         } => develop(&inputs, &output, record.as_deref()),
         Cmd::Compare { a, b, metrics } => compare(&a, &b, &metrics),
+        Cmd::Bench {
+            frames,
+            width,
+            height,
+            backend,
+        } => bench(frames, width, height, &backend),
     }
 }
 
@@ -132,6 +150,48 @@ fn compare(a: &std::path::Path, b: &std::path::Path, metrics: &[String]) -> Resu
             "ssim" => println!("ssim {:.5}", calotype_image::metrics::ssim(&la, &lb)),
             other => bail!("unknown metric {other:?} (psnr, ssim)"),
         }
+    }
+    Ok(())
+}
+
+fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> {
+    use calotype_gpu::Backend;
+    use std::time::Instant;
+    eprintln!("generating {frames} × {width}×{height} burst…");
+    let burst = calotype_image::synth::fast_burst(width, height, frames, 1);
+    let mosaics: Vec<_> = burst.iter().map(|f| f.normalized()).collect();
+    let lumas: Vec<_> = mosaics
+        .iter()
+        .map(calotype_image::bayer::luma_half)
+        .collect();
+    let params = calotype_merge::MergeParams::with_noise([0.002, 0.0004]);
+    let mut backends: Vec<Box<dyn Backend>> = Vec::new();
+    if matches!(which, "cpu" | "all") {
+        backends.push(Box::new(calotype_gpu::CpuBackend));
+    }
+    if matches!(which, "gpu" | "all") {
+        match calotype_gpu::WgpuBackend::new() {
+            Ok(g) => backends.push(Box::new(g)),
+            Err(e) if which == "gpu" => bail!("no GPU: {e}"),
+            Err(e) => eprintln!("GPU skipped: {e}"),
+        }
+    }
+    for b in &backends {
+        let t = Instant::now();
+        let offsets: Vec<_> = lumas
+            .iter()
+            .map(|l| b.align(&lumas[0], l, &calotype_align::AlignParams::default()))
+            .collect();
+        let align_ms = t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        let m = b.merge(&mosaics, 0, &offsets, &params);
+        let merge_ms = t.elapsed().as_secs_f64() * 1e3;
+        println!(
+            "{:<48} align {align_ms:>8.0} ms   merge {merge_ms:>8.0} ms   total {:>8.0} ms   effective frames {:.2}",
+            b.name(),
+            align_ms + merge_ms,
+            m.effective_frames
+        );
     }
     Ok(())
 }
