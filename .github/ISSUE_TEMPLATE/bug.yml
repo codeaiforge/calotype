@@ -1,0 +1,33 @@
+name: Bug report
+description: Something is wrong with a photo, the app or the core
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: And what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device and Android version
+      placeholder: Redmi Note 14 5G, Android 16
+  - type: input
+    id: version
+    attributes:
+      label: Calotype version or commit
+      description: App Settings → About, or `calotype --version`.
+  - type: textarea
+    id: record
+    attributes:
+      label: Processing record
+      description: Paste the photo's record (Review → Photo record → Copy). Do not attach photos with people you have no permission to share.
+      render: json

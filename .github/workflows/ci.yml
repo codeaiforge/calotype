@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      # rust-toolchain.toml pins the version; rustup installs it on first use.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+      - run: cargo fmt --all --check
+      - run: cargo clippy --all-targets --workspace -- -D warnings
+      - run: cargo test --workspace
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          manifest-path: core/Cargo.toml
+      - name: Golden tests
+        run: cargo test -p calotype-cli --test golden -- --include-ignored
+        if: hashFiles('core/crates/calotype-cli/tests/golden.rs') != ''
+      - name: Benchmarks (artifact only, never gating)
+        run: cargo bench --workspace -- --quick
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('core/target/criterion/**') != ''
+        with:
+          name: criterion
+          path: core/target/criterion
+
+  licence-headers:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: ./tools/scripts/check-spdx.sh
