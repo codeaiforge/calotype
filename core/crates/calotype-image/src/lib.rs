@@ -131,6 +131,9 @@ pub struct RawFrame {
     pub as_shot_neutral: [f32; 3],
     /// "Make Model", e.g. "Xiaomi Redmi Note 14 5G/24094RAD4G".
     pub device: String,
+    /// Noise model on normalised samples: variance = `s * x + o` (DNG `NoiseProfile`).
+    /// `None` when the file has none; the merge then estimates it.
+    pub noise: Option<[f32; 2]>,
 }
 
 impl RawFrame {
@@ -152,6 +155,10 @@ impl RawFrame {
 pub type Rgb16Image = Plane<[u16; 3]>;
 /// Linear RGB in floating point; the working format after demosaic.
 pub type RgbF32Image = Plane<[f32; 3]>;
+
+pub mod bayer;
+pub mod metrics;
+pub mod synth;
 
 #[cfg(test)]
 mod tests {
@@ -186,6 +193,7 @@ mod tests {
             color_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
             as_shot_neutral: [1.0; 3],
             device: String::new(),
+            noise: None,
         };
         assert_eq!(f.normalized().data, vec![0.0, 1.0]);
     }
