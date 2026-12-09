@@ -19,6 +19,10 @@ The repository was bootstrapped from a scaffold specification (v0.1, 2026-12-09)
 | 7 | README.md copied verbatim | Added a "Why it matters" section after the status line | Requested by the owner on 2026-12-09. |
 | 8 | `calotype-gpu` Backend runs align and merge on the GPU | `WgpuBackend` runs the merge in WGSL; alignment uses the CPU code in both backends | The merge touches every pixel of every frame; alignment is search-heavy and its CPU time is acceptable on desktop. Move it once on-device profiling (M6) shows it dominates. |
 | 9 | Design system from the "canvas tokens"; screens from the design canvas | The Figma file is the single source of truth; `docs/ui-design.md` indexes it; spec M4 and M7 rows link Figma | ADR-0014. |
+| 10 | compileSdk 36 | compileSdk 37.1; targetSdk stays 36 | The current Compose BOM (2026.12.00) refuses to build against less than 37.1. compileSdk only decides which APIs are visible at compile time; runtime behaviour follows targetSdk. |
+| 11 | `android/baselineprofile/` module in M4's tree | Added with the startup benchmark in M5 | It only makes sense once there is a viewfinder to start; an empty module would be configuration without a test. |
+| 12 | (not in the spec) | `android/konsist/`, a plain JVM module, holds the FSD architecture tests; `./gradlew konsistTest` runs them | Konsist tests read every module's sources, so they belong to no FSD slice. |
+| 13 | Figma Back button 44×44 | 48×48 touch target, same look | fsd-guide rule 7 (touch targets ≥ 48 dp); the button has no background, so nothing visible changes. Figma should be updated to 48. |
 
 ## Consequences
 ### Positive

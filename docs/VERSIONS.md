@@ -8,9 +8,9 @@ Sources: crates.io API, Maven Central / Google Maven / Gradle Plugin Portal `mav
 services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 
 ## Requirements behind the pins
-- **Gradle** runs on JDK 21 or 25; the wrapper is committed. `gradle/gradle-daemon-jvm.properties` may pin `toolchainVersion=21`. No absolute paths.
+- **Gradle** runs its daemon on JDK 21, pinned in `android/gradle/gradle-daemon-jvm.properties` (detekt 1.23 cannot run on JDK 25). The wrapper is committed. No absolute paths.
 - **AGP 9** has built-in Kotlin: do not apply `org.jetbrains.kotlin.android`. Compose uses the `org.jetbrains.kotlin.plugin.compose` compiler plugin and the Compose BOM (Material 3).
-- **compileSdk / targetSdk 36, minSdk 31**: 31 gives the max-resolution sensor APIs; AGSL `RuntimeShader` (33+) is an optional path.
+- **compileSdk 37.1 / targetSdk 36, minSdk 31** (compileSdk follows the newest libraries; targetSdk sets runtime behaviour): 31 gives the max-resolution sensor APIs; AGSL `RuntimeShader` (33+) is an optional path.
 - **ABI: arm64-v8a only.** No 32-bit builds.
 - **Rust** stable, pinned in `core/rust-toolchain.toml`, targets `aarch64-linux-android` and the host. cargo-ndk builds `.so` files into `android/shared/native/src/main/jniLibs/arm64-v8a`; UniFFI generates the Kotlin bindings into `android/shared/native`.
 - **wgpu** backends Vulkan, then GLES; the CPU fallback is mandatory (ADR-0004).
@@ -22,7 +22,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | Tool | Version | Looked up |
 |---|---|---|
 | Rust (stable) | 1.100.1 | 2026-12-09 |
-| JDK (Gradle runtime / toolchain) | 21 (CI: Temurin); 25 works locally | 2026-12-09 |
+| JDK for the Gradle daemon | 21, pinned in `android/gradle/gradle-daemon-jvm.properties` and downloaded by Gradle (foojay resolver 1.0.0) | 2026-12-09 |
 | Gradle | 9.9.3 | 2026-12-09 |
 | Android Gradle Plugin | 9.5.3 | 2026-12-09 |
 | Kotlin | 2.5.0 | 2026-12-09 |
@@ -30,7 +30,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | cargo-ndk | 4.1.2 | 2026-12-09 |
 | cargo-deny | 0.22.3 | 2026-12-09 |
 | cargo-about | 0.9.3 | 2026-12-09 |
-| compileSdk / targetSdk / minSdk | 36 / 36 / 31 | spec |
+| compileSdk / targetSdk / minSdk | 37.1 / 36 / 31 (compileSdk 37.1 required by the Compose BOM, ADR-0013 #10) | 2026-12-09 |
 
 ## Rust crates
 | Crate | Version | Looked up |
@@ -63,7 +63,8 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | Konsist | 0.18.1 | 2026-12-09 |
 | detekt (Gradle plugin) | 1.23.8 | 2026-12-09 |
 | ktlint Gradle plugin (org.jlleitschuh) | 15.0.0 | 2026-12-09 |
-| Roborazzi | 1.81.0 | 2026-12-09 |
+| Roborazzi | 1.81.0 (ADR-0015) | 2026-12-09 |
+| foojay-resolver-convention (Gradle plugin) | 1.0.0 | 2026-12-09 |
 | Robolectric | 4.18.1 | 2026-12-09 |
 | JUnit 4 | 4.13.2 | 2026-12-09 |
 | androidx.test.ext:junit | 1.3.0 | 2026-12-09 |
