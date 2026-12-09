@@ -31,6 +31,7 @@ fn develop_writes_jpeg_and_record() {
         color_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
         as_shot_neutral: [1.0; 3],
         device: "Test Cam".into(),
+        noise: None,
     };
     calotype_dng::write_dng(&dng, &frame).unwrap();
 

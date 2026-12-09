@@ -28,6 +28,14 @@ enum Cmd {
         #[arg(long)]
         record: Option<PathBuf>,
     },
+    /// Compare two images (same size); prints one line per metric.
+    Compare {
+        a: PathBuf,
+        b: PathBuf,
+        /// Comma-separated: psnr, ssim.
+        #[arg(long, default_value = "psnr,ssim", value_delimiter = ',')]
+        metrics: Vec<String>,
+    },
 }
 
 fn main() -> Result<()> {
@@ -37,6 +45,7 @@ fn main() -> Result<()> {
             output,
             record,
         } => develop(&inputs, &output, record.as_deref()),
+        Cmd::Compare { a, b, metrics } => compare(&a, &b, &metrics),
     }
 }
 
@@ -92,6 +101,37 @@ fn write_image(img: &calotype_image::Rgb16Image, path: &std::path::Path) -> Resu
             buf.save(path)?;
         }
         _ => bail!("output must end in .jpg or .png"),
+    }
+    Ok(())
+}
+
+/// Loads an image as 0..=1 luma (Rec. 709 weights on the encoded values).
+fn load_luma(path: &std::path::Path) -> Result<calotype_image::Plane<f32>> {
+    let img = image::open(path)
+        .with_context(|| format!("reading {}", path.display()))?
+        .to_rgb32f();
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    let rgb = calotype_image::Plane::from_vec(w, h, img.pixels().map(|p| p.0).collect());
+    Ok(calotype_image::metrics::luma(&rgb))
+}
+
+fn compare(a: &std::path::Path, b: &std::path::Path, metrics: &[String]) -> Result<()> {
+    let (la, lb) = (load_luma(a)?, load_luma(b)?);
+    if (la.width, la.height) != (lb.width, lb.height) {
+        bail!(
+            "sizes differ: {}x{} vs {}x{}",
+            la.width,
+            la.height,
+            lb.width,
+            lb.height
+        );
+    }
+    for m in metrics {
+        match m.trim() {
+            "psnr" => println!("psnr {:.3}", calotype_image::metrics::psnr(&la, &lb)),
+            "ssim" => println!("ssim {:.5}", calotype_image::metrics::ssim(&la, &lb)),
+            other => bail!("unknown metric {other:?} (psnr, ssim)"),
+        }
     }
     Ok(())
 }
