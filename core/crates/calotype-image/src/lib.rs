@@ -1,2 +1,192 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Image and metadata types for the Calotype pipeline.
+//! Image and metadata types shared by every pipeline stage.
+
+/// A row-major 2-D buffer of `T`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Plane<T> {
+    pub width: usize,
+    pub height: usize,
+    pub data: Vec<T>,
+}
+
+impl<T: Copy> Plane<T> {
+    pub fn new(width: usize, height: usize, fill: T) -> Self {
+        Self {
+            width,
+            height,
+            data: vec![fill; width * height],
+        }
+    }
+
+    /// Wraps `data`; panics if its length is not `width * height`.
+    pub fn from_vec(width: usize, height: usize, data: Vec<T>) -> Self {
+        assert_eq!(data.len(), width * height, "plane size mismatch");
+        Self {
+            width,
+            height,
+            data,
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, x: usize, y: usize) -> T {
+        self.data[y * self.width + x]
+    }
+
+    #[inline]
+    pub fn set(&mut self, x: usize, y: usize, v: T) {
+        self.data[y * self.width + x] = v;
+    }
+
+    /// Value at (x, y) with coordinates clamped to the plane.
+    #[inline]
+    pub fn get_clamped(&self, x: isize, y: isize) -> T {
+        let x = x.clamp(0, self.width as isize - 1) as usize;
+        let y = y.clamp(0, self.height as isize - 1) as usize;
+        self.get(x, y)
+    }
+
+    pub fn map<U: Copy>(&self, f: impl Fn(T) -> U) -> Plane<U> {
+        Plane {
+            width: self.width,
+            height: self.height,
+            data: self.data.iter().map(|&v| f(v)).collect(),
+        }
+    }
+}
+
+/// A Bayer mosaic: one sample per pixel, colour given by the [`Cfa`].
+pub type BayerPlane<T> = Plane<T>;
+
+/// Colour of a Bayer site.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Channel {
+    R,
+    G,
+    B,
+}
+
+/// The 2×2 colour filter pattern, named by its top-left quad read row by row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Cfa {
+    Rggb,
+    Grbg,
+    Gbrg,
+    Bggr,
+}
+
+impl Cfa {
+    /// From the DNG `CFAPattern` values (0 = R, 1 = G, 2 = B) of a 2×2 repeat.
+    pub fn from_dng(pattern: [u8; 4]) -> Option<Self> {
+        match pattern {
+            [0, 1, 1, 2] => Some(Cfa::Rggb),
+            [1, 0, 2, 1] => Some(Cfa::Grbg),
+            [1, 2, 0, 1] => Some(Cfa::Gbrg),
+            [2, 1, 1, 0] => Some(Cfa::Bggr),
+            _ => None,
+        }
+    }
+
+    pub fn to_dng(self) -> [u8; 4] {
+        match self {
+            Cfa::Rggb => [0, 1, 1, 2],
+            Cfa::Grbg => [1, 0, 2, 1],
+            Cfa::Gbrg => [1, 2, 0, 1],
+            Cfa::Bggr => [2, 1, 1, 0],
+        }
+    }
+
+    /// Colour of the site at (x, y).
+    #[inline]
+    pub fn channel(self, x: usize, y: usize) -> Channel {
+        let idx = (y & 1) * 2 + (x & 1);
+        match self.to_dng()[idx] {
+            0 => Channel::R,
+            1 => Channel::G,
+            _ => Channel::B,
+        }
+    }
+
+    /// Index 0..4 of the site within the 2×2 quad (used for per-site black levels).
+    #[inline]
+    pub fn site(x: usize, y: usize) -> usize {
+        (y & 1) * 2 + (x & 1)
+    }
+}
+
+/// One RAW capture with the metadata the pipeline needs.
+#[derive(Clone, Debug)]
+pub struct RawFrame {
+    pub data: BayerPlane<u16>,
+    pub cfa: Cfa,
+    /// Black level per 2×2 site, in [`Cfa::site`] order.
+    pub black: [f32; 4],
+    pub white: f32,
+    pub exposure_ns: u64,
+    pub iso: u32,
+    pub timestamp_ns: u64,
+    /// XYZ (D65) → camera, row-major (DNG `ColorMatrix` for a D65 illuminant).
+    pub color_matrix: [f32; 9],
+    /// Camera-space white of the scene illuminant (DNG `AsShotNeutral`).
+    pub as_shot_neutral: [f32; 3],
+    /// "Make Model", e.g. "Xiaomi Redmi Note 14 5G/24094RAD4G".
+    pub device: String,
+}
+
+impl RawFrame {
+    /// Black-subtracted samples scaled to 0..=1 (values may slightly exceed the range).
+    pub fn normalized(&self) -> BayerPlane<f32> {
+        let p = &self.data;
+        let mut out = Plane::new(p.width, p.height, 0.0f32);
+        for y in 0..p.height {
+            for x in 0..p.width {
+                let b = self.black[Cfa::site(x, y)];
+                out.set(x, y, (p.get(x, y) as f32 - b) / (self.white - b));
+            }
+        }
+        out
+    }
+}
+
+/// Linear or display RGB, 16 bits per channel.
+pub type Rgb16Image = Plane<[u16; 3]>;
+/// Linear RGB in floating point; the working format after demosaic.
+pub type RgbF32Image = Plane<[f32; 3]>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cfa_round_trips_through_dng_pattern() {
+        for cfa in [Cfa::Rggb, Cfa::Grbg, Cfa::Gbrg, Cfa::Bggr] {
+            assert_eq!(Cfa::from_dng(cfa.to_dng()), Some(cfa));
+        }
+        assert_eq!(Cfa::from_dng([0, 0, 0, 0]), None);
+    }
+
+    #[test]
+    fn cfa_channel_reads_the_pattern() {
+        assert_eq!(Cfa::Gbrg.channel(0, 0), Channel::G);
+        assert_eq!(Cfa::Gbrg.channel(1, 0), Channel::B);
+        assert_eq!(Cfa::Gbrg.channel(0, 1), Channel::R);
+        assert_eq!(Cfa::Gbrg.channel(3, 3), Channel::G);
+    }
+
+    #[test]
+    fn normalized_subtracts_black_and_scales_to_white() {
+        let f = RawFrame {
+            data: Plane::from_vec(2, 1, vec![64, 1023]),
+            cfa: Cfa::Rggb,
+            black: [64.0; 4],
+            white: 1023.0,
+            exposure_ns: 0,
+            iso: 100,
+            timestamp_ns: 0,
+            color_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            as_shot_neutral: [1.0; 3],
+            device: String::new(),
+        };
+        assert_eq!(f.normalized().data, vec![0.0, 1.0]);
+    }
+}
