@@ -7,7 +7,6 @@ members = ["crates/*"]
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
-repository = "https://calotype.codeaiforge.com"
 publish = false
 
 # The product name lives here and in android/gradle.properties (app.displayName).
@@ -33,6 +32,7 @@ clap = { version = "4.6.10", features = ["derive"] }
 rayon = "1.12.0"
 proptest = "1.12.0"
 criterion = "0.8.2"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

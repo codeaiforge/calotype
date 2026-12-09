@@ -1,4 +1,97 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `calotype`: develop, bench and compare RAW bursts on a desktop.
 
-fn main() {}
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, bail};
+use calotype_pipeline::{AuxInputs, Settings};
+use clap::{Parser, Subcommand};
+
+#[derive(Parser)]
+#[command(name = "calotype", version, about = "Calotype desktop pipeline")]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Develop a burst of DNG frames into one photo.
+    Develop {
+        /// DNG frames; the first is the alignment reference unless the pipeline picks another.
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// Output image (.jpg or .png).
+        #[arg(short, long)]
+        output: PathBuf,
+        /// Write the processing record as JSON.
+        #[arg(long)]
+        record: Option<PathBuf>,
+    },
+}
+
+fn main() -> Result<()> {
+    match Cli::parse().cmd {
+        Cmd::Develop {
+            inputs,
+            output,
+            record,
+        } => develop(&inputs, &output, record.as_deref()),
+    }
+}
+
+fn develop(
+    inputs: &[PathBuf],
+    output: &std::path::Path,
+    record: Option<&std::path::Path>,
+) -> Result<()> {
+    let burst = inputs
+        .iter()
+        .map(|p| calotype_dng::read_dng(p).with_context(|| format!("reading {}", p.display())))
+        .collect::<Result<Vec<_>>>()?;
+    let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &Settings::default())?;
+    write_image(&dev.image, output)?;
+    if let Some(r) = record {
+        std::fs::write(r, serde_json::to_string_pretty(&dev.record)?)
+            .with_context(|| format!("writing {}", r.display()))?;
+    }
+    let total: f64 = dev.record.steps.iter().map(|s| s.duration_ms).sum();
+    eprintln!(
+        "{} → {} ({}×{}, {} of {} frames merged, {total:.0} ms)",
+        inputs.len(),
+        output.display(),
+        dev.image.width,
+        dev.image.height,
+        dev.record.frames_merged,
+        dev.record.frames_captured
+    );
+    Ok(())
+}
+
+fn write_image(img: &calotype_image::Rgb16Image, path: &std::path::Path) -> Result<()> {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase);
+    let (w, h) = (img.width as u32, img.height as u32);
+    match ext.as_deref() {
+        Some("jpg" | "jpeg") => {
+            let bytes: Vec<u8> = img
+                .data
+                .iter()
+                .flat_map(|p| p.map(|v| (v >> 8) as u8))
+                .collect();
+            let buf = image::RgbImage::from_raw(w, h, bytes).context("image buffer")?;
+            let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 95).encode_image(&buf)?;
+        }
+        Some("png") => {
+            let data: Vec<u16> = img.data.iter().flat_map(|p| *p).collect();
+            let buf = image::ImageBuffer::<image::Rgb<u16>, _>::from_raw(w, h, data)
+                .context("image buffer")?;
+            buf.save(path)?;
+        }
+        _ => bail!("output must end in .jpg or .png"),
+    }
+    Ok(())
+}

@@ -1,2 +1,236 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Pipeline orchestration and the ProcessingRecord.
+//! Pipeline orchestration. Every stage appends one [`Step`] to the [`ProcessingRecord`];
+//! the app shows only what the record says (ADR-0008, ADR-0010).
+
+use std::time::Instant;
+
+use calotype_image::{RawFrame, Rgb16Image};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value, json};
+
+/// Pipeline version written into every record. `CALOTYPE_GIT_HASH` may be set at build time.
+pub fn pipeline_version() -> String {
+    match option_env!("CALOTYPE_GIT_HASH") {
+        Some(h) if !h.is_empty() => format!("{}+git.{h}", env!("CARGO_PKG_VERSION")),
+        _ => env!("CARGO_PKG_VERSION").to_string(),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Step {
+    pub name: String,
+    pub params: Map<String, Value>,
+    pub duration_ms: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ModelUse {
+    pub name: String,
+    pub version: String,
+    /// "segmentation", "wb" or "faces".
+    pub purpose: String,
+}
+
+/// What was done to a photo. Single source of truth for the UI's record sheet and C2PA.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProcessingRecord {
+    pub pipeline_version: String,
+    pub frames_captured: u8,
+    pub frames_merged: u8,
+    pub exposure_ns: u64,
+    pub iso: u32,
+    pub steps: Vec<Step>,
+    pub ml_models: Vec<ModelUse>,
+    /// MUST be false: the pipeline never generates image content (ADR-0008).
+    pub generative: bool,
+    pub device: String,
+}
+
+impl ProcessingRecord {
+    /// Runs `f`, timing it, and appends a step with the params it returns.
+    fn step<T>(&mut self, name: &str, f: impl FnOnce() -> (T, Value)) -> T {
+        let t = Instant::now();
+        let (out, params) = f();
+        let params = match params {
+            Value::Object(m) => m,
+            Value::Null => Map::new(),
+            v => Map::from_iter([("value".to_string(), v)]),
+        };
+        self.steps.push(Step {
+            name: name.into(),
+            params,
+            duration_ms: t.elapsed().as_secs_f64() * 1e3,
+        });
+        out
+    }
+}
+
+/// Inputs computed outside the core (on-device ML). Empty on desktop.
+#[derive(Clone, Debug, Default)]
+pub struct AuxInputs {
+    /// Camera-space illuminant from the WB model; overrides the DNG `AsShotNeutral`.
+    pub illuminant: Option<[f32; 3]>,
+    pub models: Vec<ModelUse>,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Settings {}
+
+pub struct Developed {
+    /// sRGB-encoded, 16 bits per channel.
+    pub image: Rgb16Image,
+    pub record: ProcessingRecord,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DevelopError {
+    #[error("empty burst")]
+    EmptyBurst,
+    #[error("frames differ in size or CFA layout")]
+    MismatchedFrames,
+}
+
+/// Develops a burst into one photo.
+pub fn develop(
+    burst: &[RawFrame],
+    aux: &AuxInputs,
+    _settings: &Settings,
+) -> Result<Developed, DevelopError> {
+    let reference = burst.first().ok_or(DevelopError::EmptyBurst)?;
+    if burst.iter().any(|f| {
+        f.data.width != reference.data.width
+            || f.data.height != reference.data.height
+            || f.cfa != reference.cfa
+    }) {
+        return Err(DevelopError::MismatchedFrames);
+    }
+
+    let mut rec = ProcessingRecord {
+        pipeline_version: pipeline_version(),
+        frames_captured: burst.len().min(u8::MAX as usize) as u8,
+        frames_merged: 1,
+        exposure_ns: reference.exposure_ns,
+        iso: reference.iso,
+        steps: Vec::new(),
+        ml_models: aux.models.clone(),
+        generative: false,
+        device: reference.device.clone(),
+    };
+
+    let mosaic = rec.step("normalize", || {
+        (
+            reference.normalized(),
+            json!({ "black": reference.black, "white": reference.white }),
+        )
+    });
+    let rgb = rec.step("demosaic", || {
+        (
+            calotype_finish::demosaic(&mosaic, reference.cfa),
+            json!({ "method": "bilinear", "cfa": reference.cfa }),
+        )
+    });
+    let neutral = aux.illuminant.unwrap_or(reference.as_shot_neutral);
+    let rgb = rec.step("white_balance_ccm", || {
+        let (img, gains) = calotype_finish::apply_wb_ccm(&rgb, neutral, &reference.color_matrix);
+        let source = if aux.illuminant.is_some() {
+            "ml"
+        } else {
+            "as_shot_neutral"
+        };
+        (
+            img,
+            json!({ "illuminant_source": source, "gains": gains, "output": "linear sRGB D65" }),
+        )
+    });
+    let rgb = rec.step("tone_global", || {
+        let (img, gain) = calotype_finish::tone_global(&rgb);
+        (
+            img,
+            json!({ "exposure_gain": gain, "curve": "linear + highlight shoulder above 0.8" }),
+        )
+    });
+    let image = rec.step("encode", || {
+        (
+            calotype_finish::encode_srgb16(&rgb),
+            json!({ "transfer": "sRGB", "bits": 16 }),
+        )
+    });
+
+    debug_assert!(!rec.generative);
+    Ok(Developed { image, record: rec })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use calotype_image::{Cfa, Plane};
+
+    fn frame(v: u16) -> RawFrame {
+        RawFrame {
+            data: Plane::new(16, 12, v),
+            cfa: Cfa::Rggb,
+            black: [64.0; 4],
+            white: 1023.0,
+            exposure_ns: 10_000_000,
+            iso: 100,
+            timestamp_ns: 0,
+            color_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
+            as_shot_neutral: [1.0; 3],
+            device: "Test Cam".into(),
+        }
+    }
+
+    /// ADR-0008: no code path may mark output as generated. Covers every public entry point.
+    #[test]
+    fn record_is_never_generative() {
+        let aux = AuxInputs {
+            illuminant: Some([0.5, 1.0, 0.7]),
+            ..Default::default()
+        };
+        for burst in [vec![frame(300)], vec![frame(300), frame(310), frame(290)]] {
+            for aux in [AuxInputs::default(), aux.clone()] {
+                let d = develop(&burst, &aux, &Settings::default()).unwrap();
+                assert!(!d.record.generative);
+                let json = serde_json::to_value(&d.record).unwrap();
+                assert_eq!(json["generative"], Value::Bool(false));
+            }
+        }
+    }
+
+    #[test]
+    fn record_lists_every_stage_in_order() {
+        let d = develop(&[frame(500)], &AuxInputs::default(), &Settings::default()).unwrap();
+        let names: Vec<_> = d.record.steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "normalize",
+                "demosaic",
+                "white_balance_ccm",
+                "tone_global",
+                "encode"
+            ]
+        );
+        assert_eq!(d.record.frames_captured, 1);
+        assert_eq!(d.record.device, "Test Cam");
+        assert_eq!((d.image.width, d.image.height), (16, 12));
+    }
+
+    #[test]
+    fn rejects_empty_and_mismatched_bursts() {
+        assert!(matches!(
+            develop(&[], &AuxInputs::default(), &Settings::default()),
+            Err(DevelopError::EmptyBurst)
+        ));
+        let mut odd = frame(300);
+        odd.cfa = Cfa::Bggr;
+        assert!(matches!(
+            develop(
+                &[frame(300), odd],
+                &AuxInputs::default(),
+                &Settings::default()
+            ),
+            Err(DevelopError::MismatchedFrames)
+        ));
+    }
+}

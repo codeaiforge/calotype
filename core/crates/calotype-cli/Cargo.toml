@@ -7,6 +7,15 @@ edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[dependencies]
+calotype-image = { workspace = true }
+calotype-dng = { workspace = true }
+calotype-pipeline = { workspace = true }
+anyhow = { workspace = true }
+clap = { workspace = true }
+image = { workspace = true }
+serde_json = { workspace = true }
+
 [[bin]]
 name = "calotype"
 path = "src/main.rs"
