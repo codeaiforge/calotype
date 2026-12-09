@@ -20,6 +20,11 @@ core/target/
 **/*.rs.bk
 
 # Android / Gradle
+# IDE compiler output (VS Code Java/Kotlin, Eclipse)
+bin/
+.classpath
+.project
+.settings/
 .gradle/
 .kotlin/
 build/
