@@ -4,7 +4,10 @@
 
 use std::time::Instant;
 
+use calotype_align::AlignParams;
+use calotype_image::bayer::luma_half;
 use calotype_image::{RawFrame, Rgb16Image};
+use calotype_merge::MergeParams;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -96,11 +99,9 @@ pub fn develop(
     aux: &AuxInputs,
     _settings: &Settings,
 ) -> Result<Developed, DevelopError> {
-    let reference = burst.first().ok_or(DevelopError::EmptyBurst)?;
+    let first = burst.first().ok_or(DevelopError::EmptyBurst)?;
     if burst.iter().any(|f| {
-        f.data.width != reference.data.width
-            || f.data.height != reference.data.height
-            || f.cfa != reference.cfa
+        f.data.width != first.data.width || f.data.height != first.data.height || f.cfa != first.cfa
     }) {
         return Err(DevelopError::MismatchedFrames);
     }
@@ -109,20 +110,63 @@ pub fn develop(
         pipeline_version: pipeline_version(),
         frames_captured: burst.len().min(u8::MAX as usize) as u8,
         frames_merged: 1,
-        exposure_ns: reference.exposure_ns,
-        iso: reference.iso,
+        exposure_ns: first.exposure_ns,
+        iso: first.iso,
         steps: Vec::new(),
         ml_models: aux.models.clone(),
         generative: false,
-        device: reference.device.clone(),
+        device: first.device.clone(),
     };
 
-    let mosaic = rec.step("normalize", || {
-        (
-            reference.normalized(),
-            json!({ "black": reference.black, "white": reference.white }),
-        )
+    let mosaics: Vec<_> = rec.step("normalize", || {
+        let m = burst.iter().map(RawFrame::normalized).collect();
+        (m, json!({ "black": first.black, "white": first.white }))
     });
+
+    let (mosaic, reference) = if burst.len() == 1 {
+        (mosaics.into_iter().next().expect("one frame"), first)
+    } else {
+        let lumas: Vec<_> = mosaics.iter().map(luma_half).collect();
+        let r = rec.step("reference_selection", || {
+            let scores: Vec<f32> = lumas.iter().map(calotype_align::sharpness).collect();
+            let r = (0..scores.len())
+                .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+                .expect("non-empty");
+            (
+                r,
+                json!({ "method": "gradient energy", "reference_index": r }),
+            )
+        });
+        let params = AlignParams::default();
+        let offsets: Vec<_> = rec.step("align", || {
+            let o = lumas
+                .iter()
+                .map(|l| calotype_align::align(&lumas[r], l, &params))
+                .collect();
+            (
+                o,
+                json!({ "levels": params.levels, "tile_px": params.tile * 2, "domain": "half-resolution luma" }),
+            )
+        });
+        let noise = burst[r]
+            .noise
+            .unwrap_or_else(|| calotype_merge::estimate_noise(&mosaics[r]));
+        let merged = rec.step("merge", || {
+            let m = calotype_merge::merge(&mosaics, r, &offsets, &MergeParams::with_noise(noise));
+            let p = json!({
+                "method": "robust spatial weights",
+                "noise_model": noise,
+                "noise_source": if burst[r].noise.is_some() { "dng_noise_profile" } else { "estimated" },
+                "effective_frames": m.effective_frames,
+            });
+            (m, p)
+        });
+        rec.frames_merged = burst.len().min(u8::MAX as usize) as u8;
+        rec.exposure_ns = burst[r].exposure_ns;
+        rec.iso = burst[r].iso;
+        (merged.data, &burst[r])
+    };
+
     let rgb = rec.step("demosaic", || {
         (
             calotype_finish::demosaic(&mosaic, reference.cfa),
@@ -177,6 +221,7 @@ mod tests {
             color_matrix: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
             as_shot_neutral: [1.0; 3],
             device: "Test Cam".into(),
+            noise: None,
         }
     }
 
@@ -214,6 +259,31 @@ mod tests {
         assert_eq!(d.record.frames_captured, 1);
         assert_eq!(d.record.device, "Test Cam");
         assert_eq!((d.image.width, d.image.height), (16, 12));
+    }
+
+    #[test]
+    fn burst_records_selection_alignment_and_merge() {
+        let d = develop(
+            &[frame(500), frame(510), frame(490)],
+            &AuxInputs::default(),
+            &Settings::default(),
+        )
+        .unwrap();
+        let names: Vec<_> = d.record.steps.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "normalize",
+                "reference_selection",
+                "align",
+                "merge",
+                "demosaic",
+                "white_balance_ccm",
+                "tone_global",
+                "encode"
+            ]
+        );
+        assert_eq!(d.record.frames_merged, 3);
     }
 
     #[test]

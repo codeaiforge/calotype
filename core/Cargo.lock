@@ -193,13 +193,20 @@ dependencies = [
 [[package]]
 name = "calotype-merge"
 version = "0.2.0"
+dependencies = [
+ "calotype-align",
+ "calotype-image",
+ "rayon",
+]
 
 [[package]]
 name = "calotype-pipeline"
 version = "0.2.0"
 dependencies = [
+ "calotype-align",
  "calotype-finish",
  "calotype-image",
+ "calotype-merge",
  "serde",
  "serde_json",
  "thiserror",

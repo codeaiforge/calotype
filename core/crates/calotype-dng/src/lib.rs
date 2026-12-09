@@ -55,6 +55,7 @@ mod tag {
     pub const AS_SHOT_NEUTRAL: u16 = 50728;
     pub const ILLUMINANT_1: u16 = 50778;
     pub const ILLUMINANT_2: u16 = 50779;
+    pub const NOISE_PROFILE: u16 = 51041;
 }
 
 const PHOTOMETRIC_CFA: u64 = 32803;
@@ -86,6 +87,14 @@ impl<'a> Tiff<'a> {
             u16::from_le_bytes(s)
         } else {
             u16::from_be_bytes(s)
+        })
+    }
+    fn u64(&self, at: usize) -> Result<u64> {
+        let s: [u8; 8] = self.bytes(at, 8)?.try_into().unwrap();
+        Ok(if self.le {
+            u64::from_le_bytes(s)
+        } else {
+            u64::from_be_bytes(s)
         })
     }
     fn u32(&self, at: usize) -> Result<u32> {
@@ -141,6 +150,7 @@ impl<'a> Tiff<'a> {
                             / nonzero(self.u32(e.at + 8 * i + 4)? as i32 as f64)
                     }
                     11 => f32::from_bits(self.u32(e.at + 4 * i)?) as f64,
+                    12 => f64::from_bits(self.u64(e.at + 8 * i)?),
                     t => {
                         return Err(DngError::Unsupported(format!(
                             "TIFF type {t} in tag {}",
@@ -327,6 +337,18 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         .transpose()?
         .unwrap_or(vec![1.0; 3]);
 
+    // NoiseProfile: (S, O) per colour plane, variance = S·x + O on normalised data.
+    // ponytail: one model for all planes (their mean); per-plane noise if colour noise needs it.
+    let noise = match lookup(tag::NOISE_PROFILE).map(|e| t.nums(e)).transpose()? {
+        Some(v) if v.len() >= 2 && v.len() % 2 == 0 => {
+            let n = (v.len() / 2) as f64;
+            let s = v.iter().step_by(2).sum::<f64>() / n;
+            let o = v.iter().skip(1).step_by(2).sum::<f64>() / n;
+            Some([s as f32, o as f32])
+        }
+        _ => None,
+    };
+
     let make = lookup(tag::MAKE)
         .map(|e| t.ascii(e))
         .transpose()?
@@ -350,6 +372,7 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         color_matrix: std::array::from_fn(|i| cm[i] as f32),
         as_shot_neutral: std::array::from_fn(|i| neutral.get(i).copied().unwrap_or(1.0) as f32),
         device: format!("{make} {model}").trim().to_string(),
+        noise,
     })
 }
 
@@ -369,6 +392,7 @@ pub fn write_dng_bytes(frame: &RawFrame) -> Vec<u8> {
         Ascii(String),
         Rational(Vec<(u32, u32)>),
         SRational(Vec<(i32, i32)>),
+        Double(Vec<f64>),
     }
     let rat = |v: f64| ((v * 1_000_000.0).round().max(0.0) as u32, 1_000_000u32);
     let srat = |v: f32| ((v as f64 * 65536.0).round() as i32, 65536i32);
@@ -424,6 +448,10 @@ pub fn write_dng_bytes(frame: &RawFrame) -> Vec<u8> {
         ),
         (tag::ILLUMINANT_1, V::Short(vec![ILLUMINANT_D65 as u16])),
     ];
+    if let Some([ns, no]) = frame.noise {
+        let v = [ns as f64, no as f64];
+        tags.push((tag::NOISE_PROFILE, V::Double(v.repeat(3))));
+    }
     tags.sort_by_key(|(t, _)| *t);
 
     let ifd_len = 2 + 12 * tags.len() + 4;
@@ -454,6 +482,11 @@ pub fn write_dng_bytes(frame: &RawFrame) -> Vec<u8> {
                 x.iter()
                     .flat_map(|(n, d)| [n.to_le_bytes(), d.to_le_bytes()].concat())
                     .collect(),
+            ),
+            V::Double(x) => (
+                12,
+                x.len(),
+                x.iter().flat_map(|v| v.to_le_bytes()).collect(),
             ),
         };
         ifd.extend(t.to_le_bytes());
@@ -504,6 +537,7 @@ mod tests {
             ],
             as_shot_neutral: [0.566, 1.0, 0.704],
             device: "Xiaomi Redmi Note 14 5G/24094RAD4G".into(),
+            noise: Some([2.5e-4, 1.2e-6]),
         }
     }
 
@@ -518,6 +552,7 @@ mod tests {
         assert_eq!(g.iso, f.iso);
         assert_eq!(g.exposure_ns, f.exposure_ns);
         assert_eq!(g.device, f.device);
+        assert_eq!(g.noise, f.noise);
         for (a, b) in g.color_matrix.iter().zip(&f.color_matrix) {
             assert!((a - b).abs() < 1e-4, "{a} vs {b}");
         }

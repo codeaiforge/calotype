@@ -8,6 +8,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+calotype-align = { workspace = true }
+calotype-merge = { workspace = true }
 calotype-image = { workspace = true }
 calotype-finish = { workspace = true }
 serde = { workspace = true }
