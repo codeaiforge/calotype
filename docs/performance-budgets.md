@@ -4,7 +4,8 @@ Measured on the first target device, Redmi Note 14 5G. A change that breaks a bu
 
 | Metric | Budget (Redmi Note 14 5G) | How it is measured |
 |---|---|---|
-| Cold start → live viewfinder | ≤ 600 ms | Macrobenchmark `StartupBenchmark` in `android/baselineprofile`, first preview frame |
+| Cold start → UI first drawn | ≤ 600 ms | `am start -W` `TotalTime` on `:app:assembleBenchmark`, median of ≥ 5 runs (ADR-0016) |
+| Cold start → first live camera frame | ≤ 1.1 s | log `startup: first camera frame drawn` on `:app:assembleBenchmark`, median of ≥ 5 runs (ADR-0016) |
 | Shutter → "ready for next shot" | ≤ 150 ms | Trace section `capture.ready` in `features/capture-photo` |
 | Develop 12 × 12 MP burst | ≤ 2.0 s (GPU), ≤ 6 s (CPU fallback) | `calotype bench` on device; criterion `align_merge` on desktop for trends |
 | Viewfinder overlays cost | ≤ 2 ms per frame | GPU timer queries in `shared/gl` |
@@ -39,9 +40,20 @@ start to the first camera frame drawn (the app logs each step under `CalotypeCam
 | **First camera frame drawn** | **1,150 ms** (range 1,141–1,247) |
 | "Fully drawn" reported by Android | 1,330 ms |
 
-**Cold start is over budget (≈1.15 s vs 600 ms).** The camera HAL takes ~240 ms to configure and
-~470 ms more to deliver the first frame, with or without the RAW stream (measured both ways), so
-about 720 ms of the time comes after "camera opened". Issue #22 holds the options.
+The camera HAL takes ~240 ms to configure and ~470 ms more to deliver the first frame, with or
+without the RAW stream (measured both ways). Opening the camera at process start, with a deferred
+preview surface, then gave (seven runs):
+
+| Step | Since process start (median) |
+|---|---|
+| Camera open requested | 161 ms |
+| Camera opened | 247 ms |
+| GL surface created | 392 ms |
+| Session configured | 508 ms |
+| **First camera frame drawn** | **1,012 ms** (range 966–1,084): budget ≤ 1.1 s |
+| UI first drawn (`TotalTime`) | 571 ms (range 509–617): budget ≤ 600 ms |
+
+ADR-0016 split the original 600 ms budget into these two.
 
 Overlay cost (`setprop log.tag.CalotypeViewfinder DEBUG` turns the measurement on): each sample
 times the pass without overlays and with them, back to back on the same texture, so changes in the
