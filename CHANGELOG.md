@@ -1,0 +1,84 @@
+# Changelog
+
+All notable changes to Calotype are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, each minor version is one
+milestone (M1 → 0.1.0 … M9 → 0.9.0).
+
+## [Unreleased]
+
+## [0.4.0] — 2026-12-09
+
+The Android app's foundations (milestone M4): the build, one module per Feature-Sliced Design
+slice with its rules enforced, and the design system from Figma. The app opens to a placeholder;
+the viewfinder comes in 0.5.0.
+
+### Added
+
+- **Android build**: Gradle 9.9.3, AGP 9.5.3 with built-in Kotlin, Kotlin 2.5.0, Compose BOM
+  2026.12.00; every version in `android/gradle/libs.versions.toml`. Convention plugins in
+  `build-logic`; the Gradle daemon runs on JDK 21, which Gradle downloads itself (#13).
+- **One module per FSD slice**: 44 modules plus the app. A module that depends on a higher layer or
+  on a sibling slice fails the build at configuration (#14).
+- **FSD rules checked on source**: `./gradlew konsistTest` checks downward-only imports, no
+  imports between sibling slices, imports through `api` packages only, no business words in
+  `shared`, no frame buffers outside `shared/gl`, `shared/native` and `shared/camera`, and an
+  accessibility test for every page with a screen (#15).
+- **Design system** in `shared/ui`: colour, radius and text-style tokens under their Figma
+  variable names; Inter and Space Grotesk bundled (SIL OFL 1.1); Back button, Badge, Switch and
+  Tool chip, each labelled for TalkBack with a touch target of at least 48 dp (#16).
+- **Screenshot tests** with Roborazzi (ADR-0015) and an Android job in CI (#17, #18).
+- The UI's single source of truth is the Figma file "Calotype — App UI" (ADR-0014,
+  `docs/ui-design.md`).
+- Release workflow: pushing a tag checks the version, this changelog and the release notes,
+  builds and tests the tagged code, and publishes the release.
+
+### Changed
+
+- compileSdk is 37.1, because the Compose BOM needs it; targetSdk stays 36, so the app's behaviour
+  on the phone is unchanged (ADR-0013 #10).
+- The Back button is 48 × 48 dp; Figma draws it at 44 (ADR-0013 #13).
+- Version 0.4.0 in `core/Cargo.toml` and `android/gradle.properties`; earlier builds reported
+  0.1.0.
+
+## [0.3.0] — 2026-12-09
+
+The merge on the GPU (milestone M3), with the CPU as the reference it must match.
+
+### Added
+
+- **GPU merge** (`calotype-gpu`): one `Backend` trait with a CPU implementation and a wgpu one (Vulkan,
+  then GLES). The GPU is used only after a start-up self-test matches the CPU within a relative
+  error of 1e-3; measured 3.75e-7 on a GTX 1060 and 6.09e-7 on Intel UHD 630 and lavapipe (#11).
+- `develop()` takes a backend choice (auto, cpu, gpu) and records which backend ran (#11).
+- **`calotype bench`**: align + merge timing per backend; 12 × 12 MP on an i9-10900K took 1792 ms on the
+  CPU and 1522 ms with the merge on a GTX 1060. Criterion benches for CI trends (#12).
+
+## [0.2.0] — 2026-12-09
+
+Multi-frame merge (milestone M2): a burst of RAW frames becomes one cleaner photo.
+
+### Added
+
+- **Alignment** (`calotype-align`): tile pyramid on half-resolution luma with Lucas–Kanade sub-pixel
+  refinement; known synthetic shifts are recovered within ±0.25 px (#8).
+- **Merge** (`calotype-merge`): frames averaged with weights from the noise model, so moving objects
+  leave no ghost; 8 frames lower the noise 3.79× (#9).
+- The sharpest frame is chosen as the reference; the processing record lists reference
+  selection, alignment and merge (#9).
+- Noise comes from the DNG `NoiseProfile`, or an estimate when it is missing (#9).
+- **`calotype compare`** with PSNR and SSIM, and golden tests on two synthetic scenes (#10).
+
+## [0.1.0] — 2026-12-09
+
+The first working pipeline (milestone M1): one DNG in, one JPEG and its processing record out.
+
+### Added
+
+- **`calotype develop`**: reads a DNG from Android's `DngCreator`, demosaics it, applies white balance
+  and the colour matrix, tones it and writes a JPEG or PNG (#7).
+- **Processing record**: every stage appends a step with its parameters and duration;
+  `generative` is always false and a test enforces it (ADR-0008) (#7).
+- DNG reader and writer for uncompressed 16-bit CFA data (#6).
+- Repository skeleton: documentation, ADRs 0001–0013, CI for the Rust workspace and licence
+  headers, CamProbe device tests (#1–#5).

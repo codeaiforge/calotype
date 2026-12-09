@@ -12,6 +12,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 namespace = namespaceFor(path)
                 defaultConfig.applicationId = providers.gradleProperty("app.applicationId").get()
                 defaultConfig.targetSdk = libs.v("targetSdk").toInt()
+                defaultConfig.versionName = providers.gradleProperty("app.versionName").get()
+                defaultConfig.versionCode = providers.gradleProperty("app.versionCode").get().toInt()
                 buildFeatures.resValues = true
                 defaultConfig.resValue("string", "app_name", providers.gradleProperty("app.displayName").get())
                 // arm64 only (docs/VERSIONS.md): no 32-bit builds.
