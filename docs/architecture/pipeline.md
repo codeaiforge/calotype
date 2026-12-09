@@ -1,0 +1,66 @@
+# Image pipeline (Rust core)
+
+The pipeline lives in the Cargo workspace under `core/`. It runs unchanged in two hosts:
+`calotype-cli` on a desktop (DNG files in, JPEG + record out) and the Android app through `calotype-ffi`.
+Every image-quality change is made and measured on desktop first ([ADR-0003](../adr/0003-rust-image-core.md)).
+
+For the stage diagram see [overview §5.4](overview.md#54-processing-pipeline-rust).
+
+## Crates
+
+| Crate | Responsibility | Key public items |
+|---|---|---|
+| `calotype-image` | Image and metadata types shared by every stage | `RawFrame { data: BayerPlane<u16>, cfa: Cfa, black: [f32;4], white: f32, exposure_ns, iso, timestamp_ns, color_matrix, as_shot_neutral }`, `Plane<T>`, `Rgb16Image` |
+| `calotype-dng` | Read DNGs on desktop; write them for tests | `read_dng(path) -> RawFrame`, `write_dng(...)` |
+| `calotype-align` | Tile-based coarse-to-fine pyramid alignment | `align(reference, frame, &AlignParams) -> TileOffsets` |
+| `calotype-merge` | Robust merge with per-tile weights and ghost rejection; super-resolution | `merge(burst, offsets, &MergeParams) -> MergedRaw`, `super_resolve(...)` |
+| `calotype-finish` | Everything after the merge | `demosaic`, `apply_wb_ccm`, `tone_map_local(masks)`, `denoise_sharpen(face_mask)`, `lens_correct(profile)` |
+| `calotype-gpu` | Compute backends behind one trait | `trait Backend { fn align(..); fn merge(..); ... }`, `WgpuBackend`, `CpuBackend` (Rayon + NEON) |
+| `calotype-pipeline` | Orchestration; writes the `ProcessingRecord` | `develop(burst, aux: AuxInputs, settings) -> Developed { image, record }` |
+| `calotype-ffi` | UniFFI interface for Android | `develop_from_hardware_buffers(...)`, `capabilities() -> GpuReport`, `version()` |
+| `calotype-cli` | Desktop tool | `calotype develop`, `calotype bench`, `calotype compare a.jpg b.jpg --metrics psnr,ssim` |
+
+Dependency direction: `calotype-image` ← `calotype-dng`, `calotype-align`, `calotype-merge`, `calotype-finish` ← `calotype-gpu` ← `calotype-pipeline` ← `calotype-cli`, `calotype-ffi`.
+No crate depends on a crate to its right.
+
+## Stages
+
+1. **Reference frame selection.** Pick the sharpest frame (gradient energy; gyro when the host provides it). All other frames align to it.
+2. **Alignment.** Build a 4-level Gaussian pyramid of each frame's luma (2×2 Bayer quads averaged). At each level search tile offsets around the upsampled estimate from the coarser level; 16 px tiles at the finest level, 32 px above. Sub-pixel refinement fits a parabola to the error surface.
+3. **Merge.** For each tile, accumulate aligned frames with weights that fall off with the per-tile difference to the reference relative to the expected noise (shot + read noise). Large differences (motion, occlusion) get weight ≈ 0: this is ghost rejection. The output is a merged Bayer mosaic with the reference's geometry.
+4. **Super-resolution** (only when zoom > 1.4×). Accumulate frames on a finer grid using their sub-pixel offsets instead of demosaicing.
+5. **Demosaic.** Bilinear first (reference implementation); better kernels replace it behind the same signature.
+6. **White balance + colour matrix.** From DNG `AsShotNeutral` and `ColorMatrix`, or the on-device ML illuminant when present.
+7. **Local tone mapping.** Exposure fusion of synthetic exposures; segmentation masks bias it.
+8. **Face-aware denoise + sharpen.** Never smooths skin texture.
+9. **Lens corrections.** Distortion and shading from the lens profile (in-app calibration for the ultra-wide).
+10. **Output.** sRGB 8-bit JPEG (desktop) or the app's HEIC/JPEG encoder, plus the record.
+
+## ProcessingRecord: the single source of truth for honesty
+
+```rust
+pub struct ProcessingRecord {
+    pub pipeline_version: String,      // e.g. "0.3.0+git.abc123"
+    pub frames_captured: u8,
+    pub frames_merged: u8,
+    pub exposure_ns: u64, pub iso: u32,
+    pub steps: Vec<Step>,              // ordered, each with name, params, duration_ms
+    pub ml_models: Vec<ModelUse>,      // name, version, purpose (segmentation/wb/faces)
+    pub generative: bool,              // MUST be false; enforced by a test
+    pub device: String,                // "Xiaomi 24094RAD4G"
+}
+```
+
+- Every stage appends one `Step` with its parameters and duration. A stage that is skipped appends nothing; the UI shows only what the record contains.
+- `generative` is always `false` ([ADR-0008](../adr/0008-no-generative-content.md)). A unit test in `calotype-pipeline` fails if any code path sets it.
+- The C2PA manifest is built from the same record ([ADR-0010](../adr/0010-c2pa-from-processing-record.md)).
+- Serialised as JSON (`calotype develop --record out.json`).
+
+## Quality and tests
+
+- **Golden tests.** `testdata/bursts/<scene>/` → `calotype develop` → compared with `golden/<scene>.png`; pass at SSIM ≥ 0.98. `tools/scripts/golden-update.sh` regenerates goldens deliberately; the diff is reviewed like code.
+- **Property tests** (proptest): alignment recovers known synthetic shifts within ±0.25 px.
+- **Noise test:** merging a synthetic burst lowers noise ≥ 2.5× against a single frame.
+- **GPU parity:** `WgpuBackend` output matches `CpuBackend` within a maximum relative error of 1e-3.
+- **Benchmarks** (criterion): align + merge 12 × 12 MP; results uploaded as CI artifacts.
+- `#![forbid(unsafe_code)]` in every crate except `calotype-gpu` (NEON) and `calotype-ffi` (HardwareBuffer). There, every `unsafe` block carries a `// SAFETY:` comment.

@@ -1,0 +1,30 @@
+# Privacy data inventory
+
+Principle: all user data stays on the device by default ([ADR-0007](../adr/0007-privacy-by-default.md)).
+This table is the source for the in-app "What leaves your phone" ledger and the hosted privacy policy. Change both when you change it.
+
+| Data | Where it lives | Leaves the phone? | Basis |
+|---|---|---|---|
+| Photos, DNG bursts | App storage / MediaStore | Only when the user shares | User action |
+| ML inference | On device (LiteRT) | Never | — |
+| Face detection | On device, not stored, no identification | Never | Not biometric identification (no unique identification) |
+| Online description (Assist) | — | Opt-in, per tap, one downscaled photo, no location | Explicit consent screen (canvas 17) |
+| Crash reports | — | Off by default; opt-in | Consent |
+| Location | EXIF only | Stripped on share by default | Pre-permission explanation (canvas 18) |
+
+## Retention
+- DNG bursts: 7 days by default, user-configurable, size shown in Settings ([ADR-0011](../adr/0011-keep-raw-bursts.md)).
+- Processing records: kept with their photo; deleted with it.
+- Consent choices: kept until changed or until "Delete all app data".
+
+## Where network access is allowed
+Only `features/describe-scene` (online path, behind consent) and opt-in crash reporting. Any other network call is a bug.
+
+## Required artifacts
+| Artifact | Where | Status |
+|---|---|---|
+| In-app Privacy & legal page (canvas 16) | `pages/legal` | M7 |
+| Hosted privacy policy | https://calotype.codeaiforge.com/privacy (Play Console + in app) | to write |
+| Terms of Service (Google Play trader declaration) | https://calotype.codeaiforge.com/terms | to write |
+| Open-source licences screen | OSS licenses Gradle plugin + `cargo about` for Rust | M7 |
+| "Delete all app data" action | `pages/settings` via `features/manage-storage` | M7 |
