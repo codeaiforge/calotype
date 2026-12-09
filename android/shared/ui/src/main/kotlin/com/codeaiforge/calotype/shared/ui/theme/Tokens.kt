@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.shared.ui.theme
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+/*
+ * Design tokens from the Figma file "Calotype — App UI" (ADR-0014, docs/ui-design.md).
+ * Each token carries its Figma variable name, so it can be traced both ways.
+ * Change a value in Figma first, then here.
+ */
+
+/** Figma `color/…` variables. */
+object CalotypeColor {
+    /** color/bg/canvas */
+    val BgCanvas = Color(0xFF0B0B0C)
+
+    /** color/surface/1 */
+    val Surface1 = Color(0xFF151518)
+
+    /** color/surface/2 */
+    val Surface2 = Color(0xFF1A1A1D)
+
+    /** color/surface/4 */
+    val Surface4 = Color(0xFF1F1F23)
+
+    /** color/surface/6 */
+    val Surface6 = Color(0xFF26262B)
+
+    /** color/text/primary */
+    val TextPrimary = Color(0xFFF2F2F2)
+
+    /** color/text/secondary */
+    val TextSecondary = Color(0xFFA1A1AA)
+
+    /** color/text/tertiary */
+    val TextTertiary = Color(0xFF8A8A93)
+
+    /** color/border/default */
+    val BorderDefault = Color(0xFF2A2A30)
+
+    /** color/border/strong */
+    val BorderStrong = Color(0xFF3A3A42)
+
+    /** color/accent/default: used only for what is active. */
+    val AccentDefault = Color(0xFFFFB020)
+
+    /** color/accent/tint-12 */
+    val AccentTint12 = Color(0x1FFFB020)
+
+    /** color/scrim/60 */
+    val Scrim60 = Color(0x990B0B0C)
+
+    /** color/scrim/75 */
+    val Scrim75 = Color(0xBF0B0B0C)
+
+    /** color/scrim/80 */
+    val Scrim80 = Color(0xCC0B0B0C)
+
+    /** color/white/20 */
+    val White20 = Color(0x33FFFFFF)
+}
+
+/** Figma `radius/…` variables. */
+object CalotypeRadius {
+    /** radius/6 */
+    val R6 = 6.dp
+
+    /** radius/8 */
+    val R8 = 8.dp
+
+    /** radius/12 */
+    val R12 = 12.dp
+
+    /** radius/16 */
+    val R16 = 16.dp
+
+    /** radius/22 */
+    val R22 = 22.dp
+
+    /** radius/40: screen corners */
+    val R40 = 40.dp
+}
+
+/** Smallest touch target for any control (docs/architecture/fsd-guide.md rule 7). */
+val MinTouchTarget = 48.dp
