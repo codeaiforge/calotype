@@ -49,13 +49,40 @@ jobs:
           name: criterion
           path: core/target/criterion
 
+  native-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: android
+      # NDK and cargo-ndk versions: docs/VERSIONS.md.
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "ndk;30.0.16248370"
+      - run: cargo install cargo-ndk --version 4.1.2 --locked
+      - run: ./tools/scripts/build-native.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: native-android
+          path: |
+            android/shared/native/src/main/jniLibs
+            android/shared/native/build/generated/uniffi
+          if-no-files-found: error
+
   android:
+    needs: native-android
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: android
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: native-android
+          path: android/shared/native
       # Gradle downloads the daemon JDK (21) pinned in gradle/gradle-daemon-jvm.properties.
       - uses: actions/setup-java@v6
         with:
