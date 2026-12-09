@@ -10,6 +10,14 @@
 
 > Status: pre-alpha. First target device: Xiaomi Redmi Note 14 5G.
 
+## Why it matters
+- **Good photos should not need a flagship.** Most people carry mid-range phones. Their sensors can capture far more than the stock camera delivers: on the Redmi Note 14 5G the stock app smears faces indoors and gives a soft 3× zoom. Merging a burst of RAW frames recovers that detail from hardware people already own.
+- **People should know what a camera did to their photo.** Phone cameras now quietly smooth skin, invent texture and rewrite scenes. Calotype never generates content. It records every step it took, in plain language and as Content Credentials (C2PA) that anyone can verify.
+- **Photos should get better after they are taken.** Calotype keeps the raw frames, so an old photo can be developed again with a newer pipeline instead of being stuck with the day it was shot.
+- **A camera should work for blind and low-vision people too.** Assist mode gives spoken framing guidance and uses the same pipeline, not a reduced mode.
+- **Privacy should be the default, not a setting.** All AI runs on the phone. Nothing leaves it unless the user turns that feature on, one feature at a time.
+- **The claims can be checked.** The image pipeline (`core/`) is open source under Apache-2.0, so anyone can verify the quality and honesty claims.
+
 ## Repository
 | Path | What | Licence |
 |---|---|---|

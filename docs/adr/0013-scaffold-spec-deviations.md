@@ -16,6 +16,7 @@ The scaffold specification (v0.1, 2026-12-09) says: where a requirement conflict
 | 4 | `core/` has a `benches/` directory | Criterion benches live in each crate's own `benches/`; `core/benches/` holds a README pointing to them | Cargo runs benches per package; a workspace-root bench folder needs a separate package for no gain. |
 | 5 | Synthetic bursts live in `core/testdata/` | Synthetic bursts are generated in the tests from a seed; `testdata/` holds real-capture placeholders and goldens | Generated data cannot drift from its generator and costs no repository space. |
 | 6 | CI has four jobs from M0 | Jobs are added when their code exists (rust + licence-headers at M0; native-android and android at M4/M6) | "CI passes on empty modules": a job with nothing to build would fail rather than pass. |
+| 7 | README.md copied verbatim | Added a "Why it matters" section after the status line | Requested by the owner on 2026-12-09. |
 
 ## Consequences
 ### Positive

@@ -139,7 +139,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "calotype-align"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calotype-image",
  "proptest",
@@ -148,7 +148,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-cli"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "anyhow",
  "calotype-dng",
@@ -161,7 +161,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-dng"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calotype-image",
  "thiserror",
@@ -169,11 +169,11 @@ dependencies = [
 
 [[package]]
 name = "calotype-ffi"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "calotype-finish"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calotype-image",
  "rayon",
@@ -181,18 +181,18 @@ dependencies = [
 
 [[package]]
 name = "calotype-gpu"
-version = "0.2.0"
+version = "0.3.0"
 
 [[package]]
 name = "calotype-image"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "calotype-merge"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calotype-align",
  "calotype-image",
@@ -201,7 +201,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-pipeline"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "calotype-align",
  "calotype-finish",
