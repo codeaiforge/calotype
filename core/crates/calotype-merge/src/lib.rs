@@ -12,6 +12,7 @@ use calotype_align::TileOffsets;
 use calotype_image::bayer::{join_sites, sample_bilinear, split_sites};
 use calotype_image::{BayerPlane, Plane};
 use rayon::prelude::*;
+use std::borrow::Cow;
 
 #[derive(Clone, Debug)]
 pub struct MergeParams {
@@ -39,29 +40,28 @@ pub struct MergedRaw {
     pub effective_frames: f32,
 }
 
-/// Merges `burst` (normalised mosaics, same size) onto `burst[reference]`.
-/// `offsets[i]` maps reference half-resolution pixels into frame `i`; the reference's own
-/// entry is ignored.
-pub fn merge(
-    burst: &[BayerPlane<f32>],
+/// Merges a burst of `offsets.len()` normalised mosaics (same size) onto frame `reference`.
+/// `frame(i)` yields frame `i`; it is called once per frame, so callers can produce frames
+/// on demand and only one is held at a time. `offsets[i]` maps reference half-resolution
+/// pixels into frame `i`; the reference's own entry is ignored.
+pub fn merge<'a>(
+    frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
     reference: usize,
     offsets: &[TileOffsets],
     params: &MergeParams,
 ) -> MergedRaw {
-    assert_eq!(burst.len(), offsets.len(), "one offset field per frame");
-    let ref_sites = split_sites(&burst[reference]);
+    let ref_sites = split_sites(&frame(reference));
     let (w, h) = (ref_sites[0].width, ref_sites[0].height);
     let ref_luma = luma(&ref_sites);
 
     let mut acc: [Plane<f32>; 4] = ref_sites.clone();
     let mut wsum = Plane::new(w, h, 1.0f32);
 
-    for (i, frame) in burst.iter().enumerate() {
+    for (i, off) in offsets.iter().enumerate() {
         if i == reference {
             continue;
         }
-        let sites = split_sites(frame);
-        let off = &offsets[i];
+        let sites = split_sites(&frame(i));
         // Warp the frame's sites onto the reference grid.
         let warped: [Plane<f32>; 4] = std::array::from_fn(|s| {
             let data = (0..w * h)
@@ -186,7 +186,12 @@ mod tests {
             .iter()
             .map(|l| align(&lumas[0], l, &AlignParams::default()))
             .collect();
-        merge(&mosaics, 0, &offsets, &MergeParams::with_noise(noise))
+        merge(
+            &|i| Cow::Borrowed(&mosaics[i]),
+            0,
+            &offsets,
+            &MergeParams::with_noise(noise),
+        )
     }
 
     /// Crop away borders, where shifted content falls outside the frame.

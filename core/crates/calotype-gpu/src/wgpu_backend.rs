@@ -4,6 +4,7 @@
 use calotype_align::{AlignParams, TileOffsets};
 use calotype_image::{BayerPlane, Plane};
 use calotype_merge::{MergeParams, MergedRaw};
+use std::borrow::Cow;
 use wgpu::util::DeviceExt;
 
 use crate::{Backend, CpuBackend, MAX_REL_ERROR, max_rel_error, self_test_burst};
@@ -166,9 +167,10 @@ impl WgpuBackend {
     /// the GPU matches; Err((error if measured, reason)) otherwise.
     pub fn self_test(&self) -> Result<f32, (Option<f32>, String)> {
         let (burst, offsets, params) = self_test_burst();
-        let cpu = CpuBackend.merge(&burst, 0, &offsets, &params);
+        let frame = |i: usize| Cow::Borrowed(&burst[i]);
+        let cpu = CpuBackend.merge(&frame, 0, &offsets, &params);
         let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.merge(&burst, 0, &offsets, &params)
+            self.merge(&frame, 0, &offsets, &params)
         }))
         .map_err(|_| (None, "GPU merge panicked".to_string()))?;
         let err = max_rel_error(&gpu.data.data, &cpu.data.data);
@@ -206,17 +208,18 @@ impl Backend for WgpuBackend {
         CpuBackend.align(reference, frame, params)
     }
 
-    fn merge(
+    fn merge<'a>(
         &self,
-        burst: &[BayerPlane<f32>],
+        frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
         reference: usize,
         offsets: &[TileOffsets],
         params: &MergeParams,
     ) -> MergedRaw {
-        assert_eq!(burst.len(), offsets.len(), "one offset field per frame");
-        let (w, h) = (burst[reference].width / 2, burst[reference].height / 2);
+        let reference_frame = frame(reference);
+        let (w, h) = (reference_frame.width / 2, reference_frame.height / 2);
         let n = w * h;
-        let ref_q = quads(&burst[reference]);
+        let ref_q = quads(&reference_frame);
+        drop(reference_frame);
         let copy = wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
 
         let ref_buf = self.storage(
@@ -271,17 +274,19 @@ impl Backend for WgpuBackend {
             })
         };
 
-        for (i, frame) in burst.iter().enumerate() {
+        for (i, o) in offsets.iter().enumerate() {
             if i == reference {
                 continue;
             }
-            let o = &offsets[i];
             let ubuf = params_buf(o);
+            // Separate statement: the normalised frame is freed before the upload buffer exists.
+            let q = quads(&frame(i));
             let fq = self.storage(
                 "frame",
-                bytemuck::cast_slice(&quads(frame)),
+                bytemuck::cast_slice(&q),
                 wgpu::BufferUsages::empty(),
             );
+            drop(q);
             let ob = self.storage(
                 "offsets",
                 bytemuck::cast_slice(&o.offsets),

@@ -1,21 +1,26 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bayer helpers: half-resolution luma and per-site planes.
 
+use rayon::prelude::*;
+
 use crate::{BayerPlane, Plane};
 
 /// Mean of each 2×2 quad: a half-resolution luma-like plane, independent of the CFA.
 pub fn luma_half(m: &BayerPlane<f32>) -> Plane<f32> {
     let (w, h) = (m.width / 2, m.height / 2);
     let mut out = Plane::new(w, h, 0.0);
-    for y in 0..h {
-        for x in 0..w {
-            let s = m.get(2 * x, 2 * y)
-                + m.get(2 * x + 1, 2 * y)
-                + m.get(2 * x, 2 * y + 1)
-                + m.get(2 * x + 1, 2 * y + 1);
-            out.set(x, y, s * 0.25);
-        }
-    }
+    out.data
+        .par_chunks_mut(w.max(1))
+        .enumerate()
+        .for_each(|(y, row)| {
+            for (x, o) in row.iter_mut().enumerate() {
+                let s = m.get(2 * x, 2 * y)
+                    + m.get(2 * x + 1, 2 * y)
+                    + m.get(2 * x, 2 * y + 1)
+                    + m.get(2 * x + 1, 2 * y + 1);
+                *o = s * 0.25;
+            }
+        });
     out
 }
 
@@ -25,11 +30,14 @@ pub fn split_sites(m: &BayerPlane<f32>) -> [Plane<f32>; 4] {
     std::array::from_fn(|s| {
         let (ox, oy) = (s & 1, s >> 1);
         let mut p = Plane::new(w, h, 0.0);
-        for y in 0..h {
-            for x in 0..w {
-                p.set(x, y, m.get(2 * x + ox, 2 * y + oy));
-            }
-        }
+        p.data
+            .par_chunks_mut(w.max(1))
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, o) in row.iter_mut().enumerate() {
+                    *o = m.get(2 * x + ox, 2 * y + oy);
+                }
+            });
         p
     })
 }

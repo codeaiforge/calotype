@@ -29,6 +29,7 @@ impl Default for AlignParams {
             tile: 16,
             coarse_tile: 16,
             coarse_radius: 4,
+            // ±1 here lowers the chart golden to SSIM 0.93; ±2 keeps it at ≥0.98.
             fine_radius: 2,
         }
     }
@@ -82,25 +83,23 @@ impl TileOffsets {
 fn downsample(p: &Plane<f32>) -> Plane<f32> {
     const K: [f32; 5] = [1.0 / 16.0, 4.0 / 16.0, 6.0 / 16.0, 4.0 / 16.0, 1.0 / 16.0];
     let (w, h) = ((p.width / 2).max(1), (p.height / 2).max(1));
-    // Horizontal pass at the output columns only.
+    // Horizontal pass at the output columns only. Rows are independent: one task per row.
     let mut tmp = Plane::new(w, p.height, 0.0);
-    for y in 0..p.height {
-        for x in 0..w {
-            let v = (0..5)
+    tmp.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, v) in row.iter_mut().enumerate() {
+            *v = (0..5)
                 .map(|k| K[k] * p.get_clamped(2 * x as isize + k as isize - 2, y as isize))
                 .sum();
-            tmp.set(x, y, v);
         }
-    }
+    });
     let mut out = Plane::new(w, h, 0.0);
-    for y in 0..h {
-        for x in 0..w {
-            let v = (0..5)
+    out.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, v) in row.iter_mut().enumerate() {
+            *v = (0..5)
                 .map(|k| K[k] * tmp.get_clamped(x as isize, 2 * y as isize + k as isize - 2))
                 .sum();
-            out.set(x, y, v);
         }
-    }
+    });
     out
 }
 
@@ -118,6 +117,32 @@ fn pyramid(p: &Plane<f32>, levels: usize) -> Vec<Plane<f32>> {
 /// half the tile does: clamped edge pixels must never win the search.
 fn ssd(r: &Plane<f32>, f: &Plane<f32>, x0: usize, y0: usize, size: usize, dx: i32, dy: i32) -> f32 {
     let (x1, y1) = ((x0 + size).min(r.width), (y0 + size).min(r.height));
+    let (fx0, fy0) = (x0 as isize + dx as isize, y0 as isize + dy as isize);
+    let inside = fx0 >= 0
+        && fy0 >= 0
+        && fx0 as usize + (x1 - x0) <= f.width
+        && fy0 as usize + (y1 - y0) <= f.height;
+    if inside {
+        // Fast path, almost every tile: whole rows, eight lanes so the loop vectorises.
+        let w = x1 - x0;
+        let mut lanes = [0.0f32; 8];
+        let mut tail = 0.0f32;
+        for y in y0..y1 {
+            let rr = &r.data[y * r.width + x0..][..w];
+            let fr = &f.data[(fy0 as usize + y - y0) * f.width + fx0 as usize..][..w];
+            let ((rc, rt), (fc, ft)) = (rr.as_chunks::<8>(), fr.as_chunks::<8>());
+            for (a, b) in rt.iter().zip(ft) {
+                tail += (a - b) * (a - b);
+            }
+            for (a, b) in rc.iter().zip(fc) {
+                for k in 0..8 {
+                    let d = a[k] - b[k];
+                    lanes[k] += d * d;
+                }
+            }
+        }
+        return (lanes.iter().sum::<f32>() + tail) / ((y1 - y0) * w) as f32;
+    }
     let (mut s, mut n) = (0.0f32, 0usize);
     for y in y0..y1 {
         let fy = y as isize + dy as isize;
@@ -157,6 +182,8 @@ fn refine(
     start: [f32; 2],
 ) -> [f32; 2] {
     let (x1, y1) = ((x0 + size).min(r.width), (y0 + size).min(r.height));
+    // Reference gradients and values, computed once per tile (inverse-compositional style).
+    let mut px = Vec::with_capacity((x1 - x0) * (y1 - y0));
     let (mut hxx, mut hxy, mut hyy) = (0.0f32, 0.0f32, 0.0f32);
     for y in y0..y1 {
         for x in x0..x1 {
@@ -166,6 +193,7 @@ fn refine(
             hxx += gx * gx;
             hxy += gx * gy;
             hyy += gy * gy;
+            px.push((x as f32, y as f32, gx, gy, r.get(x, y)));
         }
     }
     let lambda = 1e-3 * (hxx + hyy) + 1e-9;
@@ -174,15 +202,10 @@ fn refine(
     let mut d = start;
     for _ in 0..4 {
         let (mut bx, mut by) = (0.0f32, 0.0f32);
-        for y in y0..y1 {
-            for x in x0..x1 {
-                let (xi, yi) = (x as isize, y as isize);
-                let gx = 0.5 * (r.get_clamped(xi + 1, yi) - r.get_clamped(xi - 1, yi));
-                let gy = 0.5 * (r.get_clamped(xi, yi + 1) - r.get_clamped(xi, yi - 1));
-                let e = sample_bilinear(f, x as f32 + d[0], y as f32 + d[1]) - r.get(x, y);
-                bx += gx * e;
-                by += gy * e;
-            }
+        for &(x, y, gx, gy, v) in &px {
+            let e = sample_bilinear(f, x + d[0], y + d[1]) - v;
+            bx += gx * e;
+            by += gy * e;
         }
         let step = [-(hyy * bx - hxy * by) / det, -(hxx * by - hxy * bx) / det];
         d = [
@@ -223,6 +246,15 @@ pub fn align(reference: &Plane<f32>, frame: &Plane<f32>, params: &AlignParams) -
         };
         let mut out = TileOffsets::zero(r.width, r.height, tile);
         let tiles_x = out.tiles_x;
+        // The median offset of the coarser level is a robust extra candidate for every tile.
+        let median = prev.as_ref().map(|p| {
+            let med = |k: usize| {
+                let mut v: Vec<f32> = p.offsets.iter().map(|o| o[k]).collect();
+                let m = v.len() / 2;
+                (*v.select_nth_unstable_by(m, f32::total_cmp).1 * 2.0).round() as i32
+            };
+            (med(0), med(1))
+        });
         out.offsets.par_iter_mut().enumerate().for_each(|(i, o)| {
             let (x0, y0) = ((i % tiles_x) * tile, (i / tiles_x) * tile);
             // Candidate guesses: the offsets of the coarse tile under this tile's centre and of
@@ -232,13 +264,7 @@ pub fn align(reference: &Plane<f32>, frame: &Plane<f32>, params: &AlignParams) -
                 None => (0, 0),
                 Some(p) => {
                     let (cx, cy) = ((x0 + tile / 2) / 2 / p.tile, (y0 + tile / 2) / 2 / p.tile);
-                    // The median offset of the coarser level is a robust extra candidate.
-                    let med = |k: usize| {
-                        let mut v: Vec<f32> = p.offsets.iter().map(|o| o[k]).collect();
-                        let m = v.len() / 2;
-                        (*v.select_nth_unstable_by(m, f32::total_cmp).1 * 2.0).round() as i32
-                    };
-                    let (mx, my) = (med(0), med(1));
+                    let (mx, my) = median.expect("set with prev");
                     let mut best = (ssd(r, f, x0, y0, tile, mx, my), mx, my);
                     for j in -1..=1isize {
                         for i in -1..=1isize {

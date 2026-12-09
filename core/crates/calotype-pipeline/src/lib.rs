@@ -2,6 +2,7 @@
 //! Pipeline orchestration. Every stage appends one [`Step`] to the [`ProcessingRecord`];
 //! the app shows only what the record says (ADR-0008, ADR-0010).
 
+use std::borrow::Cow;
 use std::time::Instant;
 
 use std::sync::OnceLock;
@@ -93,6 +94,8 @@ pub enum BackendChoice {
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     pub backend: BackendChoice,
+    /// Clockwise rotation (0, 90, 180, 270) that makes the photo upright; lossless.
+    pub rotation_degrees: u16,
 }
 
 static AUTO: OnceLock<(Box<dyn Backend>, GpuReport)> = OnceLock::new();
@@ -154,65 +157,84 @@ pub fn develop(
         device: first.device.clone(),
     };
 
-    let mosaics: Vec<_> = rec.step("normalize", || {
-        let m = burst.iter().map(RawFrame::normalized).collect();
-        (m, json!({ "black": first.black, "white": first.white }))
+    // Bursts keep only the half-resolution lumas here; merge normalises each frame again as
+    // it consumes it, so at most one full-resolution float frame is alive at a time.
+    // ponytail: normalising twice costs one cheap pass per frame; cache if it shows up.
+    let normalized = rec.step("normalize", || {
+        let n = if burst.len() == 1 {
+            Ok(first.normalized())
+        } else {
+            Err(burst
+                .iter()
+                .map(|f| luma_half(&f.normalized()))
+                .collect::<Vec<_>>())
+        };
+        (n, json!({ "black": first.black, "white": first.white }))
     });
 
     let be = backend(settings.backend)?;
-    let (mosaic, reference) = if burst.len() == 1 {
-        (mosaics.into_iter().next().expect("one frame"), first)
-    } else {
-        let lumas: Vec<_> = mosaics.iter().map(luma_half).collect();
-        let r = rec.step("reference_selection", || {
-            let scores: Vec<f32> = lumas.iter().map(calotype_align::sharpness).collect();
-            let r = (0..scores.len())
-                .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
-                .expect("non-empty");
-            (
-                r,
-                json!({ "method": "gradient energy", "reference_index": r }),
-            )
-        });
-        let params = AlignParams::default();
-        let offsets: Vec<_> = rec.step("align", || {
-            let o = lumas
-                .iter()
-                .map(|l| be.align(&lumas[r], l, &params))
-                .collect();
-            (
-                o,
-                json!({ "levels": params.levels, "tile_px": params.tile * 2, "domain": "half-resolution luma", "backend": be.name() }),
-            )
-        });
-        let noise = burst[r]
-            .noise
-            .unwrap_or_else(|| calotype_merge::estimate_noise(&mosaics[r]));
-        let merged = rec.step("merge", || {
-            let m = be.merge(&mosaics, r, &offsets, &MergeParams::with_noise(noise));
-            let p = json!({
-                "method": "robust spatial weights",
-                "backend": be.name(),
-                "noise_model": noise,
-                "noise_source": if burst[r].noise.is_some() { "dng_noise_profile" } else { "estimated" },
-                "effective_frames": m.effective_frames,
+    let (mosaic, reference) = match normalized {
+        Ok(single) => (single, first),
+        Err(lumas) => {
+            let r = rec.step("reference_selection", || {
+                let scores: Vec<f32> = lumas.iter().map(calotype_align::sharpness).collect();
+                let r = (0..scores.len())
+                    .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+                    .expect("non-empty");
+                (
+                    r,
+                    json!({ "method": "gradient energy", "reference_index": r }),
+                )
             });
-            (m, p)
-        });
-        rec.frames_merged = burst.len().min(u8::MAX as usize) as u8;
-        rec.exposure_ns = burst[r].exposure_ns;
-        rec.iso = burst[r].iso;
-        (merged.data, &burst[r])
+            let params = AlignParams::default();
+            let offsets: Vec<_> = rec.step("align", || {
+                let o = lumas
+                    .iter()
+                    .map(|l| be.align(&lumas[r], l, &params))
+                    .collect();
+                (
+                    o,
+                    json!({
+                        "levels": params.levels,
+                        "tile_px": params.tile * 2,
+                        "domain": "half-resolution luma",
+                        "backend": be.name(),
+                    }),
+                )
+            });
+            // Only alignment needs the lumas; free them before merge allocates.
+            drop(lumas);
+            let noise = burst[r]
+                .noise
+                .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
+            let merged = rec.step("merge", || {
+                let frame = |i: usize| Cow::Owned(burst[i].normalized());
+                let m = be.merge(&frame, r, &offsets, &MergeParams::with_noise(noise));
+                let p = json!({
+                    "method": "robust spatial weights",
+                    "backend": be.name(),
+                    "noise_model": noise,
+                    "noise_source": if burst[r].noise.is_some() { "dng_noise_profile" } else { "estimated" },
+                    "effective_frames": m.effective_frames,
+                });
+                (m, p)
+            });
+            rec.frames_merged = burst.len().min(u8::MAX as usize) as u8;
+            rec.exposure_ns = burst[r].exposure_ns;
+            rec.iso = burst[r].iso;
+            (merged.data, &burst[r])
+        }
     };
 
-    let rgb = rec.step("demosaic", || {
+    // `move`: each finishing step consumes its input, so only two images are alive at once.
+    let rgb = rec.step("demosaic", move || {
         (
             calotype_finish::demosaic(&mosaic, reference.cfa),
             json!({ "method": "bilinear", "cfa": reference.cfa }),
         )
     });
     let neutral = aux.illuminant.unwrap_or(reference.as_shot_neutral);
-    let rgb = rec.step("white_balance_ccm", || {
+    let rgb = rec.step("white_balance_ccm", move || {
         let (img, gains) = calotype_finish::apply_wb_ccm(&rgb, neutral, &reference.color_matrix);
         let source = if aux.illuminant.is_some() {
             "ml"
@@ -224,19 +246,30 @@ pub fn develop(
             json!({ "illuminant_source": source, "gains": gains, "output": "linear sRGB D65" }),
         )
     });
-    let rgb = rec.step("tone_global", || {
+    let rgb = rec.step("tone_global", move || {
         let (img, gain) = calotype_finish::tone_global(&rgb);
         (
             img,
             json!({ "exposure_gain": gain, "curve": "linear + highlight shoulder above 0.8" }),
         )
     });
-    let image = rec.step("encode", || {
+    let image = rec.step("encode", move || {
         (
             calotype_finish::encode_srgb16(&rgb),
             json!({ "transfer": "sRGB", "bits": 16 }),
         )
     });
+
+    let image = if settings.rotation_degrees.is_multiple_of(360) {
+        image
+    } else {
+        rec.step("orient", move || {
+            (
+                image.rotated(settings.rotation_degrees),
+                json!({ "rotation_degrees": settings.rotation_degrees % 360, "lossless": true }),
+            )
+        })
+    };
 
     debug_assert!(!rec.generative);
     Ok(Developed { image, record: rec })

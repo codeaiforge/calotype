@@ -6,38 +6,82 @@ use rayon::prelude::*;
 
 pub type Mat3 = [f32; 9];
 
+/// Generic version: the mean of same-colour sites in the 3×3 window. Used at the border and as
+/// the reference the fast path is tested against.
+fn demosaic_pixel(mosaic: &BayerPlane<f32>, cfa: Cfa, x: usize, y: usize) -> [f32; 3] {
+    let (w, h) = (mosaic.width, mosaic.height);
+    let mut sum = [0.0f32; 3];
+    let mut n = [0u32; 3];
+    for dy in -1..=1isize {
+        for dx in -1..=1isize {
+            let (sx, sy) = (x as isize + dx, y as isize + dy);
+            if sx < 0 || sy < 0 || sx >= w as isize || sy >= h as isize {
+                continue;
+            }
+            let c = idx(cfa.channel(sx as usize, sy as usize));
+            sum[c] += mosaic.get(sx as usize, sy as usize);
+            n[c] += 1;
+        }
+    }
+    let own = idx(cfa.channel(x, y));
+    std::array::from_fn(|c| {
+        if c == own {
+            mosaic.get(x, y)
+        } else {
+            sum[c] / n[c].max(1) as f32
+        }
+    })
+}
+
 /// Bilinear demosaic: each missing colour is the mean of the same-colour sites in the 3×3
-/// neighbourhood (for a Bayer pattern that is exactly bilinear interpolation).
+/// neighbourhood. Inside the image that is: at a red or blue site, green from the four direct
+/// neighbours and the opposite colour from the four diagonals; at a green site, one colour from
+/// the horizontal pair and the other from the vertical pair. The one-pixel border uses
+/// [`demosaic_pixel`].
 ///
 /// ponytail: bilinear is the reference implementation; a better kernel replaces it behind
 /// the same signature when the golden tests show the gain.
 pub fn demosaic(mosaic: &BayerPlane<f32>, cfa: Cfa) -> RgbF32Image {
     let (w, h) = (mosaic.width, mosaic.height);
+    let m = &mosaic.data;
     let mut out = vec![[0.0f32; 3]; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        for (x, px) in row.iter_mut().enumerate() {
-            let mut sum = [0.0f32; 3];
-            let mut n = [0u32; 3];
-            for dy in -1..=1isize {
-                for dx in -1..=1isize {
-                    let (sx, sy) = (x as isize + dx, y as isize + dy);
-                    if sx < 0 || sy < 0 || sx >= w as isize || sy >= h as isize {
-                        continue;
-                    }
-                    let c = idx(cfa.channel(sx as usize, sy as usize));
-                    sum[c] += mosaic.get(sx as usize, sy as usize);
-                    n[c] += 1;
-                }
+        if y == 0 || y + 1 >= h || w < 3 {
+            for (x, px) in row.iter_mut().enumerate() {
+                *px = demosaic_pixel(mosaic, cfa, x, y);
             }
-            let own = idx(cfa.channel(x, y));
-            for c in 0..3 {
-                px[c] = if c == own {
-                    mosaic.get(x, y)
-                } else {
-                    sum[c] / n[c].max(1) as f32
-                };
-            }
+            return;
         }
+        let (up, mid, down) = (
+            &m[(y - 1) * w..y * w],
+            &m[y * w..(y + 1) * w],
+            &m[(y + 1) * w..(y + 2) * w],
+        );
+        // Colour of the first two sites in this row and of the row's horizontal neighbours.
+        let site = [idx(cfa.channel(0, y)), idx(cfa.channel(1, y))];
+        for x in 1..w - 1 {
+            let own = site[x & 1];
+            let v = mid[x];
+            let cross = 0.25 * (mid[x - 1] + mid[x + 1] + up[x] + down[x]);
+            let diag = 0.25 * (up[x - 1] + up[x + 1] + down[x - 1] + down[x + 1]);
+            let horiz = 0.5 * (mid[x - 1] + mid[x + 1]);
+            let vert = 0.5 * (up[x] + down[x]);
+            row[x] = match own {
+                0 => [v, cross, diag],
+                2 => [diag, cross, v],
+                // Green: the horizontal neighbours carry this row's other colour.
+                _ => {
+                    let h_colour = site[(x + 1) & 1];
+                    if h_colour == 0 {
+                        [horiz, v, vert]
+                    } else {
+                        [vert, v, horiz]
+                    }
+                }
+            };
+        }
+        row[0] = demosaic_pixel(mosaic, cfa, 0, y);
+        row[w - 1] = demosaic_pixel(mosaic, cfa, w - 1, y);
     });
     Plane::from_vec(w, h, out)
 }
@@ -159,12 +203,30 @@ pub fn srgb_encode(v: f32) -> f32 {
     }
 }
 
+const LUT_SIZE: usize = 4096;
+
+/// sRGB encoding sampled at 4097 points; linear interpolation between them is within about 1.2
+/// code values of 65535 of the exact curve (it is steepest just above the linear segment).
+fn srgb_lut() -> &'static [f32; LUT_SIZE + 1] {
+    static LUT: std::sync::OnceLock<[f32; LUT_SIZE + 1]> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| std::array::from_fn(|i| srgb_encode(i as f32 / LUT_SIZE as f32)))
+}
+
+#[inline]
+fn srgb_encode_fast(lut: &[f32; LUT_SIZE + 1], v: f32) -> f32 {
+    let t = v.clamp(0.0, 1.0) * LUT_SIZE as f32;
+    let i = (t as usize).min(LUT_SIZE - 1);
+    let f = t - i as f32;
+    lut[i] + (lut[i + 1] - lut[i]) * f
+}
+
 /// Linear sRGB → sRGB-encoded 16-bit.
 pub fn encode_srgb16(img: &RgbF32Image) -> Rgb16Image {
+    let lut = srgb_lut();
     let data = img
         .data
         .par_iter()
-        .map(|p| p.map(|v| (srgb_encode(v) * 65535.0).round() as u16))
+        .map(|p| p.map(|v| (srgb_encode_fast(lut, v) * 65535.0).round() as u16))
         .collect();
     Plane::from_vec(img.width, img.height, data)
 }
@@ -202,6 +264,37 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn fast_demosaic_equals_the_generic_rule() {
+        let mut rng = calotype_image::synth::Rng::new(4);
+        let m = Plane::from_vec(9, 7, (0..63).map(|_| rng.uniform()).collect());
+        for cfa in [Cfa::Rggb, Cfa::Grbg, Cfa::Gbrg, Cfa::Bggr] {
+            let fast = demosaic(&m, cfa);
+            for y in 0..7 {
+                for x in 0..9 {
+                    let a = fast.get(x, y);
+                    let b = demosaic_pixel(&m, cfa, x, y);
+                    for c in 0..3 {
+                        assert!(
+                            (a[c] - b[c]).abs() < 1e-6,
+                            "{cfa:?} ({x},{y}) channel {c}: {a:?} vs {b:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lut_encoding_matches_the_exact_curve() {
+        let lut = srgb_lut();
+        let worst = (0..=100_000)
+            .map(|i| i as f32 / 100_000.0)
+            .map(|v| ((srgb_encode_fast(lut, v) - srgb_encode(v)) * 65535.0).abs())
+            .fold(0.0f32, f32::max);
+        assert!(worst < 1.5, "worst error {worst} code values");
     }
 
     #[test]

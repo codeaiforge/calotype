@@ -184,7 +184,12 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
             .collect();
         let align_ms = t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
-        let m = b.merge(&mosaics, 0, &offsets, &params);
+        let m = b.merge(
+            &|i| std::borrow::Cow::Borrowed(&mosaics[i]),
+            0,
+            &offsets,
+            &params,
+        );
         let merge_ms = t.elapsed().as_secs_f64() * 1e3;
         println!(
             "{:<48} align {align_ms:>8.0} ms   merge {merge_ms:>8.0} ms   total {:>8.0} ms   effective frames {:.2}",

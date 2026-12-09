@@ -8,6 +8,7 @@
 //! are. Move align to WGSL when on-device profiling shows it dominates. NEON intrinsics are
 //! not hand-written yet: the CPU code relies on auto-vectorisation, so `unsafe` stays forbidden.
 
+use std::borrow::Cow;
 use std::fmt;
 
 use calotype_align::{AlignParams, TileOffsets};
@@ -27,9 +28,10 @@ pub trait Backend: Send + Sync {
         frame: &Plane<f32>,
         params: &AlignParams,
     ) -> TileOffsets;
-    fn merge(
+    /// See [`calotype_merge::merge`]: frames come from `frame(i)`, one at a time.
+    fn merge<'a>(
         &self,
-        burst: &[BayerPlane<f32>],
+        frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
         reference: usize,
         offsets: &[TileOffsets],
         params: &MergeParams,
@@ -51,14 +53,14 @@ impl Backend for CpuBackend {
     ) -> TileOffsets {
         calotype_align::align(reference, frame, params)
     }
-    fn merge(
+    fn merge<'a>(
         &self,
-        burst: &[BayerPlane<f32>],
+        frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
         reference: usize,
         offsets: &[TileOffsets],
         params: &MergeParams,
     ) -> MergedRaw {
-        calotype_merge::merge(burst, reference, offsets, params)
+        calotype_merge::merge(frame, reference, offsets, params)
     }
 }
 
@@ -190,8 +192,8 @@ mod tests {
             }
         };
         let (burst, offsets, params) = self_test_burst();
-        let cpu = CpuBackend.merge(&burst, 0, &offsets, &params);
-        let g = gpu.merge(&burst, 0, &offsets, &params);
+        let cpu = CpuBackend.merge(&|i| Cow::Borrowed(&burst[i]), 0, &offsets, &params);
+        let g = gpu.merge(&|i| Cow::Borrowed(&burst[i]), 0, &offsets, &params);
         let err = max_rel_error(&g.data.data, &cpu.data.data);
         eprintln!("{}: max rel. error {err:.2e}", gpu.name());
         assert!(err < MAX_REL_ERROR, "GPU differs from CPU: {err:.2e}");

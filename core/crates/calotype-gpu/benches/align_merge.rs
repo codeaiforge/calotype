@@ -7,6 +7,7 @@ use calotype_gpu::{Backend, CpuBackend, WgpuBackend};
 use calotype_image::bayer::luma_half;
 use calotype_merge::MergeParams;
 use criterion::{Criterion, criterion_group, criterion_main};
+use std::borrow::Cow;
 
 fn bench(c: &mut Criterion) {
     let frames = calotype_image::synth::fast_burst(1632, 1224, 12, 1);
@@ -34,7 +35,7 @@ fn bench(c: &mut Criterion) {
             })
         });
         group.bench_function(format!("merge/{}", b.name()), |bn| {
-            bn.iter(|| b.merge(&mosaics, 0, &offsets, &params))
+            bn.iter(|| b.merge(&|i| Cow::Borrowed(&mosaics[i]), 0, &offsets, &params))
         });
     }
     group.finish();

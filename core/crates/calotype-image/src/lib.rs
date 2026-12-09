@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Image and metadata types shared by every pipeline stage.
 
+use rayon::prelude::*;
+
 /// A row-major 2-D buffer of `T`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plane<T> {
@@ -44,6 +46,25 @@ impl<T: Copy> Plane<T> {
         let x = x.clamp(0, self.width as isize - 1) as usize;
         let y = y.clamp(0, self.height as isize - 1) as usize;
         self.get(x, y)
+    }
+
+    /// The plane rotated clockwise by `degrees` (0, 90, 180 or 270). Lossless.
+    pub fn rotated(&self, degrees: u16) -> Plane<T> {
+        let (w, h) = (self.width, self.height);
+        match degrees % 360 {
+            90 => Plane::from_vec(
+                h,
+                w,
+                (0..w * h).map(|i| self.get(i / h, h - 1 - i % h)).collect(),
+            ),
+            180 => Plane::from_vec(w, h, self.data.iter().rev().copied().collect()),
+            270 => Plane::from_vec(
+                h,
+                w,
+                (0..w * h).map(|i| self.get(w - 1 - i / h, i % h)).collect(),
+            ),
+            _ => self.clone(),
+        }
     }
 
     pub fn map<U: Copy>(&self, f: impl Fn(T) -> U) -> Plane<U> {
@@ -141,12 +162,16 @@ impl RawFrame {
     pub fn normalized(&self) -> BayerPlane<f32> {
         let p = &self.data;
         let mut out = Plane::new(p.width, p.height, 0.0f32);
-        for y in 0..p.height {
-            for x in 0..p.width {
-                let b = self.black[Cfa::site(x, y)];
-                out.set(x, y, (p.get(x, y) as f32 - b) / (self.white - b));
-            }
-        }
+        out.data
+            .par_chunks_mut(p.width)
+            .zip(p.data.par_chunks(p.width))
+            .enumerate()
+            .for_each(|(y, (o, i))| {
+                for (x, (o, &v)) in o.iter_mut().zip(i).enumerate() {
+                    let b = self.black[Cfa::site(x, y)];
+                    *o = (v as f32 - b) / (self.white - b);
+                }
+            });
         out
     }
 }
@@ -178,6 +203,24 @@ mod tests {
         assert_eq!(Cfa::Gbrg.channel(1, 0), Channel::B);
         assert_eq!(Cfa::Gbrg.channel(0, 1), Channel::R);
         assert_eq!(Cfa::Gbrg.channel(3, 3), Channel::G);
+    }
+
+    #[test]
+    fn rotation_turns_clockwise_and_round_trips() {
+        // 2×3 plane:  1 2 3
+        //             4 5 6
+        let p = Plane::from_vec(3, 2, vec![1, 2, 3, 4, 5, 6]);
+        assert_eq!(p.rotated(90), Plane::from_vec(2, 3, vec![4, 1, 5, 2, 6, 3]));
+        assert_eq!(
+            p.rotated(180),
+            Plane::from_vec(3, 2, vec![6, 5, 4, 3, 2, 1])
+        );
+        assert_eq!(
+            p.rotated(270),
+            Plane::from_vec(2, 3, vec![3, 6, 2, 5, 1, 4])
+        );
+        assert_eq!(p.rotated(90).rotated(270), p);
+        assert_eq!(p.rotated(0), p);
     }
 
     #[test]
