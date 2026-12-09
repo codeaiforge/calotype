@@ -45,10 +45,10 @@ private const val MAX_PREVIEW_LONG_EDGE = 1920
  * Camera2 session on the main back camera: a live preview plus a RAW stream kept in a
  * [FrameRing] for zero-shutter-lag capture (docs/architecture/overview.md §5.2).
  *
- * Every Camera2 callback runs on one camera thread. Call [open] once the preview surface
- * exists and [close] when the screen stops; [release] ends the camera thread.
+ * Every Camera2 callback runs on one camera thread. Call [start] as early as possible,
+ * [attachPreview] once the preview surface exists, and [close] when the screen stops.
  */
-class CameraController(context: Context, ringCapacity: Int = 12) {
+class CameraController private constructor(context: Context, ringCapacity: Int = 12) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     private val thread = HandlerThread("calotype-camera").apply { start() }
@@ -71,7 +71,7 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
     /** The newest preview surface; the GL view can replace it while the camera is opening. */
     private var preview: Surface? = null
 
-    /** Preview size to give the SurfaceTexture before [open], in sensor orientation (landscape). */
+    /** Preview size to give the SurfaceTexture before [attachPreview], in sensor orientation (landscape). */
     val previewSize: Size by lazy { choosePreviewSize() }
 
     /** Sensor rotation relative to the device's natural (portrait) orientation, in degrees. */
@@ -110,19 +110,19 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
         ?.getOutputSizes(ImageFormat.RAW_SENSOR)
         ?.maxByOrNull { it.width * it.height }
 
+    /**
+     * Opens the camera and configures the session without waiting for the preview surface
+     * (a deferred output), so camera start-up overlaps the UI's. Safe to call repeatedly.
+     */
     @SuppressLint("MissingPermission") // checked just below
-    fun open(preview: Surface) {
+    fun start() {
         val id = cameraId ?: return fail("This phone has no back camera Calotype can use.")
         if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             return fail("Camera access is off.")
         }
         handler.post {
-            this.preview = preview
-            device?.let {
-                // Already open: move the session to the new surface.
-                restartSession(it)
-                return@post
-            }
+            if (device != null || opening) return@post
+            opening = true
             mutableState.value = CameraState.Opening
             mark("openCamera requested")
             try {
@@ -130,9 +130,10 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
                     id,
                     object : CameraDevice.StateCallback() {
                         override fun onOpened(camera: CameraDevice) {
+                            opening = false
                             device = camera
                             mark("camera opened")
-                            restartSession(camera)
+                            configure(camera, withRaw = true)
                         }
 
                         override fun onDisconnected(camera: CameraDevice) {
@@ -148,26 +149,42 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
                     handler
                 )
             } catch (e: CameraAccessException) {
+                opening = false
                 fail("The camera is not available: ${e.reason}.")
             }
         }
     }
 
-    private fun restartSession(camera: CameraDevice) {
+    /**
+     * Gives the session its preview surface (from a SurfaceTexture sized [previewSize]). Starts the
+     * camera if needed. A new surface (the GL view restarted) replaces the old one.
+     */
+    fun attachPreview(surface: Surface) {
+        start()
+        handler.post {
+            val old = preview
+            preview = surface
+            val camera = device ?: return@post // onOpened will configure, then attach
+            when {
+                old == null || old === surface -> attachIfReady(camera)
+                // The previous surface is gone: a finalised output cannot change, so reconfigure.
+                else -> configure(camera, withRaw = rawReader != null || pendingConfig == null)
+            }
+        }
+    }
+
+    /** Deferred preview output waiting for its surface, and whether it has been finalised. */
+    private var pendingConfig: OutputConfiguration? = null
+    private var finalized = false
+    private var opening = false
+
+    private fun configure(camera: CameraDevice, withRaw: Boolean) {
         session?.close()
         session = null
+        finalized = false
         frames.clear()
         rawReader?.close()
         rawReader = null
-        preview?.let { startSession(camera, it, withRaw = true) }
-    }
-
-    private fun startSession(camera: CameraDevice, preview: Surface, withRaw: Boolean) {
-        if (!preview.isValid) {
-            // The GL view replaced its texture; open() will bring the new surface.
-            Log.i(TAG, "preview surface gone; waiting for the next one")
-            return
-        }
         val raw = if (withRaw) rawSize() else null
         val reader =
             raw?.let {
@@ -177,20 +194,15 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
                 }
             }
         rawReader = reader
+        val previewConfig = OutputConfiguration(previewSize, SurfaceTexture::class.java)
+        pendingConfig = previewConfig
+        val outputs = listOfNotNull(previewConfig, reader?.let { OutputConfiguration(it.surface) })
         val callback =
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
                     mark("session configured (raw=${raw != null})")
                     session = s
-                    // Measured on the Redmi: adding RAW after the first preview frame did not
-                    // shorten start-up (docs/performance-budgets.md), so both start together.
-                    val request =
-                        camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                            addTarget(preview)
-                            reader?.let { addTarget(it.surface) }
-                        }
-                    s.setRepeatingRequest(request.build(), null, handler)
-                    mutableState.value = CameraState.Previewing(previewSize, raw)
+                    attachIfReady(camera)
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
@@ -199,20 +211,46 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
                     if (withRaw) {
                         // Graceful degradation: preview without the RAW ring.
                         Log.w(TAG, "RAW + preview session refused; continuing with preview only")
-                        startSession(camera, preview, withRaw = false)
+                        configure(camera, withRaw = false)
                     } else {
                         mutableState.value = CameraState.Failed("The camera refused the preview.")
                     }
                 }
             }
         try {
-            val outputs = listOfNotNull(OutputConfiguration(preview), reader?.let { OutputConfiguration(it.surface) })
             camera.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor, callback))
+        } catch (e: CameraAccessException) {
+            fail("The camera is not available: ${e.reason}.")
+        }
+    }
+
+    /** Once both the session and the surface exist: finalise the deferred output and stream. */
+    private fun attachIfReady(camera: CameraDevice) {
+        val s = session ?: return
+        val surface = preview ?: return
+        val config = pendingConfig ?: return
+        if (!surface.isValid) {
+            Log.i(TAG, "preview surface gone; waiting for the next one")
+            return
+        }
+        try {
+            if (!finalized) {
+                config.addSurface(surface)
+                s.finalizeOutputConfigurations(listOf(config))
+                finalized = true
+            }
+            val request =
+                camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    addTarget(surface)
+                    rawReader?.let { addTarget(it.surface) }
+                }
+            s.setRepeatingRequest(request.build(), null, handler)
+            mutableState.value = CameraState.Previewing(previewSize, rawReader?.let { Size(it.width, it.height) })
         } catch (e: IllegalArgumentException) {
-            // Surface abandoned between the check above and here: wait for the next one.
-            Log.i(TAG, "preview surface abandoned during setup: ${e.message}")
-            reader?.close()
-            rawReader = null
+            // Surface abandoned between the check and here: the next attachPreview brings a new one.
+            Log.i(TAG, "preview surface abandoned while attaching: ${e.message}")
+        } catch (e: IllegalStateException) {
+            Log.i(TAG, "session closed while attaching: ${e.message}")
         } catch (e: CameraAccessException) {
             fail("The camera is not available: ${e.reason}.")
         }
@@ -227,23 +265,30 @@ class CameraController(context: Context, ringCapacity: Int = 12) {
         session = null
         device?.close()
         device = null
+        opening = false
         preview = null
+        pendingConfig = null
+        finalized = false
         frames.clear()
         rawReader?.close()
         rawReader = null
         mutableState.value = CameraState.Closed
     }
 
-    /** Closes the camera and ends the camera thread; the controller cannot be reused. */
-    fun release() {
-        handler.post {
-            closeOnCameraThread()
-            thread.quitSafely()
-        }
-    }
-
     private fun fail(reason: String) {
         Log.w(TAG, reason)
         mutableState.value = CameraState.Failed(reason)
+    }
+
+    companion object {
+        @Volatile private var instance: CameraController? = null
+
+        /**
+         * One controller per process, so the activity can start the camera before the UI exists
+         * and the viewfinder page finds it already opening. Its camera thread lives with the
+         * process; [close] releases the camera itself.
+         */
+        fun get(context: Context): CameraController =
+            instance ?: synchronized(this) { instance ?: CameraController(context).also { instance = it } }
     }
 }

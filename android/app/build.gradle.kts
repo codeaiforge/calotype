@@ -14,6 +14,7 @@ dependencies {
     implementation(project(":pages:redevelop"))
     implementation(project(":pages:assist"))
     implementation(project(":shared:ui"))
+    implementation(project(":shared:camera"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
 }

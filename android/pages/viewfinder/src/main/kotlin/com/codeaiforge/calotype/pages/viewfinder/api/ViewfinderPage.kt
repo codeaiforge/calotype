@@ -5,7 +5,6 @@ import android.view.Surface
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,8 +33,9 @@ fun ViewfinderPage() {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val access = rememberCameraAccess()
-    val camera = remember { CameraController(context) }
-    DisposableEffect(camera) { onDispose { camera.release() } }
+    // Shared with MainActivity, which may already have started it (cold-start budget).
+    val camera = remember { CameraController.get(context) }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { if (access.granted) camera.start() }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
 
     val state by camera.state.collectAsStateWithLifecycle()
@@ -70,7 +70,7 @@ fun ViewfinderPage() {
                 onSurfaceTexture = { texture ->
                     texture.setDefaultBufferSize(preview.width, preview.height)
                     surface?.release()
-                    surface = Surface(texture).also(camera::open)
+                    surface = Surface(texture).also(camera::attachPreview)
                 },
                 onFirstFrame = { activity?.reportFullyDrawn() },
                 modifier = Modifier.fillMaxSize()
