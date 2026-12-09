@@ -7,6 +7,30 @@ milestone (M1 → 0.1.0 … M9 → 0.9.0).
 
 ## [Unreleased]
 
+## [0.6.0] — 2026-12-09
+
+Taking photos (milestone M6): the shutter takes the newest RAW burst, the Rust core merges and
+develops it on the phone, and the photo lands in the gallery with its processing record.
+
+### Added
+
+- **Native core on Android** (`calotype-ffi`, `shared/native`): UniFFI bindings for the Rust core;
+  RAW16 frames are copied out of the camera's HardwareBuffers once, so the camera gets them back at
+  once, then developed to JPEG with the ProcessingRecord (#23).
+- `tools/scripts/build-native.sh` builds the core for arm64 and generates the Kotlin bindings; CI
+  builds them in a new `native-android` job and the Android job uses them (#24).
+- **Capture** (`features/capture-photo`, `widgets/shutter-bar`): the shutter on the viewfinder is
+  ready for the next shot in 0.2–0.3 ms (budget 150 ms); copying, developing and saving run in the
+  background. Photos go to Pictures/Calotype; the record stays in app-private storage (#25).
+- New `orient` step: the photo is turned upright by the sensor angle, losslessly.
+
+### Changed
+
+- Develop on the Redmi Note 14 5G: 12 × 12 MP in 7.2 s (was 15.0 s on the first run) with merge on
+  the GPU; peak native heap 595 MB (was 1.46 GB, budget 700 MB). Faster demosaic, encoding and
+  alignment, frames normalised one at a time, and finishing steps that free their input (#26).
+- The 2.0 s develop budget is not met yet; the plan is milestone M6.1 (#52–#55).
+
 ## [0.5.0] — 2026-12-09
 
 The live viewfinder (milestone M5): the main camera streams into a GPU viewfinder with four overlays,
