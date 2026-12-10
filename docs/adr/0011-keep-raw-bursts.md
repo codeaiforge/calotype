@@ -18,3 +18,14 @@ Store the DNG burst (default 7 days, user-configurable, size shown) and the pipe
 
 ## Alternatives considered
 _None recorded._
+
+## Implementation (M9, #35)
+- Every photo keeps its burst in app-private storage (`files/kept/<photo>/`): each frame a DNG
+  compressed losslessly with zstd (level 1, about 3× smaller: ~100 MB for 12 × 12 MP), plus
+  `kept.json` (rotation, camera, pipeline version, size). Not in the gallery, not backed up.
+- Kept for 7 days (pruned after each capture); Settings shows the period, the Photos footer the
+  size, and "Manage" frees them after a confirmation (screen 21).
+- Re-develop (screen 12) offers photos whose pipeline version differs from the app's; "Use new
+  versions" replaces the gallery photo in place, "Keep both" adds the new one next to it, each with
+  Undo (screen 23).
+

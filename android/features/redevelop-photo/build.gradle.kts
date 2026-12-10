@@ -2,3 +2,11 @@
 plugins {
     alias(libs.plugins.calotype.fsd.slice)
 }
+
+dependencies {
+    // RedevelopJob carries the KeptBurst.
+    api(project(":entities:burst"))
+    implementation(project(":entities:photo"))
+    implementation(project(":shared:native"))
+    implementation(project(":shared:ml"))
+}

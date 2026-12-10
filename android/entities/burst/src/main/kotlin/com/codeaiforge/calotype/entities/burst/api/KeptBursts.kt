@@ -1,0 +1,96 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.entities.burst.api
+
+import java.io.File
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+
+/** How long a photo's RAW burst is kept for re-developing (ADR-0011; Settings shows it). */
+const val KEEP_DAYS = 7L
+
+/**
+ * A photo's RAW burst kept for re-developing (ADR-0011): its frames as zstd-compressed DNGs in
+ * [dir], and what is needed to develop them again.
+ */
+data class KeptBurst(
+    /** The photo's name (entities/photo `Photo.name`). */
+    val photo: String,
+    val dir: File,
+    val frames: Int,
+    val bytes: Long,
+    /** Milliseconds since the epoch. */
+    val keptAt: Long,
+    /** Clockwise rotation that makes the photo upright. */
+    val rotation: Int,
+    /** The record's device line, naming the camera. */
+    val device: String,
+    /** The pipeline that developed the photo now in the gallery. */
+    val pipelineVersion: String
+)
+
+/** Kept bursts in app-private storage, `files/kept/<photo>/`. Not in the gallery, not backed up. */
+class KeptBursts(private val root: File) {
+    /** The folder for [photo]'s frames, created empty. */
+    fun newDir(photo: String): File = File(root, photo).apply {
+        deleteRecursively()
+        mkdirs()
+    }
+
+    /** Records a burst written to [dir] (see `CopiedFrames.keepBurst`). */
+    fun saved(burst: KeptBurst) {
+        File(burst.dir, META).writeText(
+            JSONObject()
+                .put("photo", burst.photo)
+                .put("frames", burst.frames)
+                .put("bytes", burst.bytes)
+                .put("kept_at", burst.keptAt)
+                .put("rotation", burst.rotation)
+                .put("device", burst.device)
+                .put("pipeline_version", burst.pipelineVersion)
+                .toString()
+        )
+    }
+
+    /** Every kept burst, newest first. Folders without metadata (a write cut short) are skipped. */
+    fun all(): List<KeptBurst> = root.listFiles().orEmpty().mapNotNull(::read).sortedByDescending { it.keptAt }
+
+    fun totalBytes(): Long = all().sumOf { it.bytes }
+
+    /** Kept photos the current pipeline would develop differently. */
+    fun redevelopable(currentVersion: String): List<KeptBurst> = all().filter { it.pipelineVersion != currentVersion }
+
+    /** After the gallery photo was replaced by a re-developed one. */
+    fun developedWith(burst: KeptBurst, version: String) = saved(burst.copy(pipelineVersion = version))
+
+    fun delete(photo: String) = File(root, photo).deleteRecursively()
+
+    fun deleteAll() = root.deleteRecursively()
+
+    /** Drops bursts kept longer than [KEEP_DAYS]; returns how many. */
+    fun prune(now: Long = System.currentTimeMillis()): Int {
+        val old = all().filter { now - it.keptAt > TimeUnit.DAYS.toMillis(KEEP_DAYS) }
+        old.forEach { delete(it.photo) }
+        return old.size
+    }
+
+    private fun read(dir: File): KeptBurst? = runCatching {
+        val j = JSONObject(File(dir, META).readText())
+        KeptBurst(
+            photo = j.getString("photo"),
+            dir = dir,
+            frames = j.getInt("frames"),
+            bytes = j.getLong("bytes"),
+            keptAt = j.getLong("kept_at"),
+            rotation = j.getInt("rotation"),
+            device = j.getString("device"),
+            pipelineVersion = j.getString("pipeline_version")
+        )
+    }.getOrNull()
+
+    companion object {
+        private const val META = "kept.json"
+
+        /** The app's store. */
+        fun of(filesDir: File) = KeptBursts(File(filesDir, "kept"))
+    }
+}

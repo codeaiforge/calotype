@@ -1,0 +1,64 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.shared.ml
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import uniffi.calotype_ffi.CopiedFrames
+import uniffi.calotype_ffi.FaceRect
+import uniffi.calotype_ffi.MlInputs
+import uniffi.calotype_ffi.ModelInfo
+
+private const val TAG = "CalotypeModels"
+
+/** Longer side of the models' preview, in px: above both inputs (256 and 128). */
+private const val PREVIEW_SIDE = 512u
+private const val HALF = 0.5f
+
+/**
+ * The on-device models for a burst, shared by capture and re-develop: compiled once per process
+ * (seconds the first time) and run by one caller at a time.
+ */
+object FrameModels {
+    private val lock = Any()
+    private var compiled: OnDeviceModels? = null
+
+    private fun models(context: Context) = compiled ?: OnDeviceModels(context.applicationContext).also { compiled = it }
+
+    /** Compiles the models ahead of the first photo; failures are logged and retried later. */
+    fun warmUp(context: Context) = synchronized(lock) {
+        runCatching { models(context) }.onFailure { Log.w(TAG, "model warm-up failed", it) }
+        Unit
+    }
+
+    /**
+     * Runs the models (models/README.md) on a small upright preview of [frames]. Any failure only
+     * costs the skin- and face-aware processing: null, and the photo develops without it.
+     */
+    fun analyse(context: Context, frames: CopiedFrames, rotation: UShort): MlInputs? = try {
+        val start = SystemClock.elapsedRealtime()
+        val preview = frames.preview(PREVIEW_SIDE, rotation)
+        val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
+        val found = synchronized(lock) { models(context).analyse(image) }
+        Log.i(
+            TAG,
+            "models found ${found.faces.size} faces (scores ${found.faces.map { "%.2f".format(it.score) }}) in " +
+                "${SystemClock.elapsedRealtime() - start} ms; skin max %.2f, share > 0.5 %.3f".format(
+                    found.skin.max(),
+                    found.skin.count { it > HALF }.toFloat() / found.skin.size
+                )
+        )
+        MlInputs(
+            skinWidth = found.skinWidth.toUInt(),
+            skinHeight = found.skinHeight.toUInt(),
+            skin = found.skin.toList(),
+            faces = found.faces.map { FaceRect(it.x0, it.y0, it.x1, it.y1, it.score) },
+            models = OnDeviceModels.cards.map { ModelInfo(it.name, it.version, it.purpose) }
+        )
+    } catch (
+        @Suppress("TooGenericExceptionCaught") e: Exception
+    ) {
+        Log.w(TAG, "on-device models failed; developing without them", e)
+        null
+    }
+}

@@ -2,12 +2,17 @@
 package com.codeaiforge.calotype.shared.nativebridge
 
 import android.hardware.HardwareBuffer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.FrameMeta
 import uniffi.calotype_ffi.GpuReport
 import uniffi.calotype_ffi.capabilities as ffiCapabilities
 import uniffi.calotype_ffi.ingestHardwareBuffers
+import uniffi.calotype_ffi.loadKeptBurst
 import uniffi.calotype_ffi.version as ffiVersion
+import uniffi.calotype_ffi.whatChanged
 
 /** The Rust image pipeline (core/), reached through UniFFI. Blocking: call off the main thread. */
 object CalotypeCore {
@@ -22,4 +27,16 @@ object CalotypeCore {
      */
     fun ingest(frames: List<HardwareBuffer>, metadata: List<FrameMeta>, device: String): CopiedFrames =
         HardwareBuffers.use(frames) { handles -> ingestHardwareBuffers(handles, metadata, device) }
+
+    /** Frames kept by [CopiedFrames.keepBurst], read back from [dir] for re-developing. */
+    fun loadKept(dir: String, device: String): CopiedFrames = loadKeptBurst(dir, device)
+
+    /** What this pipeline version changes, for the re-develop screen. */
+    val whatChanged: String get() = whatChanged()
+
+    /**
+     * One develop at a time, for the whole app: capture and re-develop share it, so two bursts
+     * (about 560 MB each) are never in memory together (docs/performance-budgets.md).
+     */
+    val queue = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
 }

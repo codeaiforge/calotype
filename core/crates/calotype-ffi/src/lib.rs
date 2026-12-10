@@ -30,6 +30,12 @@ pub fn version() -> String {
     calotype_pipeline::pipeline_version()
 }
 
+/// What this pipeline version changes, for the re-develop screen.
+#[uniffi::export]
+pub fn what_changed() -> String {
+    calotype_pipeline::WHAT_CHANGED.to_string()
+}
+
 /// Which compute backend the pipeline will use on this device, and why.
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct GpuReport {
@@ -319,15 +325,22 @@ impl CopiedFrames {
         }
     }
 
-    /// Writes every frame as a DNG (`00.dng`, `01.dng`, …) into `dir`, which must exist. For
-    /// debug builds: real bursts to tune the pipeline on the desktop (tools/scripts/pull-bursts.sh).
-    pub fn save_dngs(&self, dir: String) -> Result<u32, FfiError> {
+    /// Keeps the burst for re-developing (ADR-0011): every frame as a zstd-compressed DNG
+    /// (`00.dng.zst`, …) in `dir`, which must exist. Lossless, about a third of the DNG size.
+    /// Returns the bytes written.
+    pub fn keep_burst(&self, dir: String) -> Result<u64, FfiError> {
+        let mut total = 0;
         for (i, f) in self.frames.iter().enumerate() {
-            let path = std::path::Path::new(&dir).join(format!("{i:02}.dng"));
-            calotype_dng::write_dng(&path, f)
+            let packed = zstd::bulk::compress(&calotype_dng::write_dng_bytes(f), KEEP_LEVEL)
                 .map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+            std::fs::write(
+                std::path::Path::new(&dir).join(format!("{i:02}.dng.zst")),
+                &packed,
+            )
+            .map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+            total += packed.len() as u64;
         }
-        Ok(self.frames.len() as u32)
+        Ok(total)
     }
 
     /// The "before" of the review screen's comparison: frame `reference` developed on its own
@@ -349,6 +362,39 @@ impl CopiedFrames {
             Some(max_side),
         )
     }
+}
+
+/// zstd level for kept bursts: level 1 is within 6 % of level 3's size at a third of the time.
+const KEEP_LEVEL: i32 = 1;
+
+/// A burst kept by [`CopiedFrames::keep_burst`], read back for re-developing. `device` names the
+/// camera in the new record, as at capture.
+#[uniffi::export]
+pub fn load_kept_burst(
+    dir: String,
+    device: String,
+) -> Result<std::sync::Arc<CopiedFrames>, FfiError> {
+    let mut paths: Vec<_> = std::fs::read_dir(&dir)
+        .map_err(|e| invalid(format!("{dir}: {e}")))?
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".dng.zst"))
+        .collect();
+    paths.sort();
+    if paths.is_empty() {
+        return Err(invalid(format!("no kept frames in {dir}")));
+    }
+    let frames = paths
+        .iter()
+        .map(|p| {
+            let packed = std::fs::read(p).map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+            let dng = zstd::stream::decode_all(packed.as_slice())
+                .map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+            let mut f = calotype_dng::read_dng_bytes(&dng).map_err(|e| invalid(e.to_string()))?;
+            f.device = device.clone();
+            Ok(f)
+        })
+        .collect::<Result<Vec<_>, FfiError>>()?;
+    Ok(std::sync::Arc::new(CopiedFrames { frames }))
 }
 
 /// Copies RAW frames handed over as `AHardwareBuffer` handles (from `HardwareBuffers.use` in
@@ -642,34 +688,47 @@ mod tests {
     }
 
     #[test]
-    fn saved_dngs_read_back_as_the_same_frames() {
+    fn kept_bursts_load_back_bit_exact_and_smaller() {
         let spec = BurstSpec {
-            width: 32,
-            height: 24,
-            frames: 2,
+            width: 64,
+            height: 48,
+            frames: 3,
             cfa: Cfa::Rggb,
             max_shift: 1.0,
             exposure: 0.5,
             noise: [0.002, 0.0004],
-            seed: 4,
+            seed: 5,
             moving_square: false,
         };
-        let (frames, _) = synth::burst(&Waves::new(3), &spec);
-        let dir = std::env::temp_dir().join(format!("calotype-ffi-dng-{}", std::process::id()));
+        let (frames, _) = synth::burst(&Waves::new(4), &spec);
+        let dir = std::env::temp_dir().join(format!("calotype-ffi-kept-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let copied = CopiedFrames {
+        let path = dir.to_string_lossy().into_owned();
+        let bytes = CopiedFrames {
             frames: frames.clone(),
-        };
-        assert_eq!(
-            copied
-                .save_dngs(dir.to_string_lossy().into_owned())
-                .unwrap(),
-            2
-        );
-        let back = calotype_dng::read_dng(dir.join("01.dng")).unwrap();
-        assert_eq!(
-            (back.data, back.cfa),
-            (frames[1].data.clone(), frames[1].cfa)
+        }
+        .keep_burst(path.clone())
+        .unwrap();
+        let raw: usize = frames
+            .iter()
+            .map(|f| calotype_dng::write_dng_bytes(f).len())
+            .sum();
+        assert!((bytes as usize) < raw, "{bytes} vs {raw}");
+        let back = load_kept_burst(path, "Test · back camera".into()).unwrap();
+        assert_eq!(back.count(), 3);
+        for (a, b) in back.frames.iter().zip(&frames) {
+            assert_eq!(
+                (&a.data, a.cfa, a.exposure_ns),
+                (&b.data, b.cfa, b.exposure_ns)
+            );
+            assert_eq!(a.device, "Test · back camera");
+        }
+        assert!(
+            load_kept_burst(
+                dir.join("missing").to_string_lossy().into_owned(),
+                String::new()
+            )
+            .is_err()
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

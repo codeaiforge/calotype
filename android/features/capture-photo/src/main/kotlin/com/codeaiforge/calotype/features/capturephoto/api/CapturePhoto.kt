@@ -2,7 +2,6 @@
 package com.codeaiforge.calotype.features.capturephoto.api
 
 import android.content.Context
-import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
@@ -11,16 +10,17 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.codeaiforge.calotype.entities.burst.api.KEEP_DAYS
+import com.codeaiforge.calotype.entities.burst.api.KeptBurst
+import com.codeaiforge.calotype.entities.burst.api.KeptBursts
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.capturephoto.data.frameMeta
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.TakenFrames
-import com.codeaiforge.calotype.shared.ml.OnDeviceModels
-import com.codeaiforge.calotype.shared.ml.RgbImage
+import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -32,19 +32,11 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.calotype_ffi.CopiedFrames
-import uniffi.calotype_ffi.FaceRect
-import uniffi.calotype_ffi.MlInputs
-import uniffi.calotype_ffi.ModelInfo
 
 private const val TAG = "CalotypeCapture"
 private const val NS_PER_MS = 1e6
 private const val HEAP_SAMPLE_MS = 20L
 private const val BYTES_PER_MB = 1L shl 20
-
-private const val HALF = 0.5f
-
-/** Longer side of the models' preview, in px: above both inputs (256 and 128). */
-private const val PREVIEW_SIDE = 512u
 
 /** Longer side of the review screen's single-frame "before" image, in px: enough for the screen. */
 private const val BEFORE_MAX_SIDE = 1600u
@@ -85,13 +77,14 @@ sealed interface CaptureStatus {
 class CapturePhoto internal constructor(context: Context, private val camera: CameraController) {
     private val library = PhotoLibrary(context)
     private val appContext = context.applicationContext
+    private val kept = KeptBursts.of(context.filesDir)
     private val mutableStatus = MutableStateFlow<CaptureStatus>(CaptureStatus.Idle)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
 
     init {
         // Compiling the models takes seconds the first time: do it while the user frames the shot.
         // A failure here is logged and retried at capture, where analyse() falls back without them.
-        worker.launch { runCatching { models(appContext) }.onFailure { Log.w(TAG, "model warm-up failed", it) } }
+        worker.launch { FrameModels.warmUp(appContext) }
     }
 
     /** Takes the frames; false if the ring was empty. Cheap enough for the 150 ms budget. */
@@ -123,7 +116,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             // The app is portrait-only: the sensor orientation turns the image upright.
             val rotation = camera.sensorOrientation.toUShort()
             copied.use { frames ->
-                val ml = analyse(frames, rotation)
+                val ml = FrameModels.analyse(appContext, frames, rotation)
                 val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
@@ -131,7 +124,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 report(result.recordJson, t1 - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
                 saveBefore(frames, photo, result.recordJson, rotation)
-                if (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) saveBurst(frames, photo)
+                keepBurst(frames, photo, rotation, JSONObject(result.recordJson))
             }
         } catch (
             // Any failure (camera, core, storage) must resume RAW and tell the user.
@@ -141,37 +134,6 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             camera.resumeRaw()
             mutableStatus.value = CaptureStatus.Failed("Could not save the photo: ${e.message}")
         }
-    }
-
-    /**
-     * Runs the on-device models (models/README.md) on a small upright preview of the burst. Any
-     * failure only costs the skin- and face-aware processing: the photo develops without it.
-     */
-    private fun analyse(frames: CopiedFrames, rotation: UShort): MlInputs? = try {
-        val start = SystemClock.elapsedRealtime()
-        val preview = frames.preview(PREVIEW_SIDE, rotation)
-        val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
-        val found = models(appContext).analyse(image)
-        Log.i(
-            TAG,
-            "capture: models found ${found.faces.size} faces (scores ${found.faces.map { "%.2f".format(it.score) }}) in " +
-                "${SystemClock.elapsedRealtime() - start} ms; skin max %.2f, share > 0.5 %.3f".format(
-                    found.skin.max(),
-                    found.skin.count { it > HALF }.toFloat() / found.skin.size
-                )
-        )
-        MlInputs(
-            skinWidth = found.skinWidth.toUInt(),
-            skinHeight = found.skinHeight.toUInt(),
-            skin = found.skin.toList(),
-            faces = found.faces.map { FaceRect(it.x0, it.y0, it.x1, it.y1, it.score) },
-            models = OnDeviceModels.cards.map { ModelInfo(it.name, it.version, it.purpose) }
-        )
-    } catch (
-        @Suppress("TooGenericExceptionCaught") e: Exception
-    ) {
-        Log.w(TAG, "on-device models failed; developing without them", e)
-        null
     }
 
     /**
@@ -190,17 +152,30 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     }
 
     /**
-     * Debug builds only: the RAW burst as DNGs in files/bursts/<photo>/, for tuning the pipeline
-     * on the desktop (tools/scripts/pull-bursts.sh). App-private, never in the gallery.
+     * Keeps the RAW burst for re-developing (ADR-0011), zstd-compressed, and drops bursts older
+     * than [KEEP_DAYS]. If it fails, only re-developing this photo is lost.
      */
-    private fun saveBurst(frames: CopiedFrames, photo: Photo) {
+    private fun keepBurst(frames: CopiedFrames, photo: Photo, rotation: UShort, record: JSONObject) {
         try {
-            val dir = File(appContext.getExternalFilesDir("bursts"), photo.name).apply { mkdirs() }
-            Log.i(TAG, "capture: saved ${frames.saveDngs(dir.path)} DNGs to bursts/${dir.name}")
+            val dir = kept.newDir(photo.name)
+            val bytes = frames.keepBurst(dir.path)
+            kept.saved(
+                KeptBurst(
+                    photo = photo.name,
+                    dir = dir,
+                    frames = frames.count().toInt(),
+                    bytes = bytes.toLong(),
+                    keptAt = System.currentTimeMillis(),
+                    rotation = rotation.toInt(),
+                    device = record.getString("device"),
+                    pipelineVersion = record.getString("pipeline_version")
+                )
+            )
+            Log.i(TAG, "capture: kept ${frames.count()} frames, ${bytes.toLong() / BYTES_PER_MB} MB; pruned ${kept.prune()}")
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception
         ) {
-            Log.w(TAG, "burst save failed", e)
+            Log.w(TAG, "keeping the burst failed", e)
         }
     }
 
@@ -249,14 +224,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     }
 
     private companion object {
-        /** One capture at a time, outliving the screen. */
-        val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
+        /** One develop at a time across the app (re-develop shares it), outliving the screen. */
+        val worker = CalotypeCore.queue
         val sampling = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-        // Compiled once and kept for the process. Touched only on [worker], so no locking.
-        private var compiled: OnDeviceModels? = null
-
-        fun models(context: Context): OnDeviceModels = compiled ?: OnDeviceModels(context).also { compiled = it }
     }
 }
 

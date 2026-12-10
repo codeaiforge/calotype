@@ -14,6 +14,10 @@ use calotype_merge::MergeParams;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+/// What this pipeline version does differently from the previous release, for the re-develop
+/// screen ("What changes"). Plain words; update it with every release that changes the look.
+pub const WHAT_CHANGED: &str = "Sharper detail from a better demosaic and sharpening that leaves grain alone · white balance gently refined from the scene · same colours";
+
 /// Pipeline version written into every record. `CALOTYPE_GIT_HASH` may be set at build time.
 pub fn pipeline_version() -> String {
     match option_env!("CALOTYPE_GIT_HASH") {

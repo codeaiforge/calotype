@@ -8,6 +8,8 @@ import com.codeaiforge.calotype.shared.storage.appFile
 import com.codeaiforge.calotype.shared.storage.appFiles
 import com.codeaiforge.calotype.shared.storage.deleteFromGallery
 import com.codeaiforge.calotype.shared.storage.galleryUri
+import com.codeaiforge.calotype.shared.storage.overwriteInGallery
+import com.codeaiforge.calotype.shared.storage.readFromGallery
 import com.codeaiforge.calotype.shared.storage.saveAppBytes
 import com.codeaiforge.calotype.shared.storage.saveAppText
 import com.codeaiforge.calotype.shared.storage.saveJpegToGallery
@@ -44,11 +46,16 @@ data class Photo(val name: String) {
     }
 }
 
+/** A developed photo: its JPEG and ProcessingRecord. */
+class PhotoVersion(val jpeg: ByteArray, val recordJson: String)
+
 /**
  * Where a photo's parts live: the JPEG in the phone's gallery (Pictures/Calotype), and in
  * app-private storage its ProcessingRecord and the single-frame "before" image for the review
  * screen. The records list the photos; nothing leaves the phone.
  */
+// The one owner of a photo's parts (gallery JPEG, record, before image): add, read, replace, trash.
+@Suppress("TooManyFunctions")
 class PhotoLibrary(private val context: Context) {
     /** Saves a new photo's JPEG and record; returns its gallery entry. */
     fun add(photo: Photo, jpeg: ByteArray, recordJson: String): Uri {
@@ -95,6 +102,20 @@ class PhotoLibrary(private val context: Context) {
         if (uri != null && !deleteFromGallery(context, uri)) return false
         appFile(context, RECORDS, photo.recordName).delete()
         before(photo).delete()
+        return true
+    }
+
+    /** What the gallery shows for [photo] now, to put back after [replace]; null if unreadable. */
+    fun current(photo: Photo): PhotoVersion? {
+        val jpeg = jpeg(photo)?.let { readFromGallery(context, it) } ?: return null
+        return PhotoVersion(jpeg, recordJson(photo) ?: return null)
+    }
+
+    /** Replaces the photo's JPEG (same gallery entry) and record. False if the gallery refused. */
+    fun replace(photo: Photo, version: PhotoVersion): Boolean {
+        val uri = jpeg(photo) ?: return false
+        if (!overwriteInGallery(context, uri, version.jpeg)) return false
+        saveAppText(context, RECORDS, photo.recordName, version.recordJson)
         return true
     }
 

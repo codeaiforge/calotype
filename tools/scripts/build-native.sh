@@ -18,6 +18,8 @@ native="$root/android/shared/native"
 cd "$root/core"
 # UniFFI reads its metadata from the library's symbols: build unstripped, generate the bindings,
 # then strip only the copy that goes into the app.
+# The pipeline version names the exact build (records, re-develop): "0.8.0+git.<hash>".
+export CALOTYPE_GIT_HASH="$(git rev-parse --short HEAD)$(git diff --quiet HEAD -- core || echo -dirty)"
 CARGO_PROFILE_RELEASE_STRIP=false cargo ndk -t arm64-v8a -P 31 -o "$native/src/main/jniLibs" build --release -p calotype-ffi
 lib="target/aarch64-linux-android/release/libcalotype_ffi.so"
 rm -rf "$native/build/generated/uniffi"

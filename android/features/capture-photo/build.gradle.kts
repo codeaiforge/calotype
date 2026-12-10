@@ -7,6 +7,7 @@ dependencies {
     // CaptureStatus.Saved carries the Photo.
     api(project(":entities:photo"))
     implementation(project(":entities:processing-record"))
+    implementation(project(":entities:burst"))
     implementation(project(":shared:camera"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))

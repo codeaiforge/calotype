@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":entities:burst"))
     implementation(project(":entities:processing-record"))
     implementation(project(":shared:config"))
 }

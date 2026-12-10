@@ -29,12 +29,19 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 
 /**
- * Screen 9, Settings (Figma node 6:166). Only settings that already do something are shown:
- * Capture, Lenses, Accessibility and the Content Credentials switch arrive with their features
- * (M8, M9). Under Privacy, "Online features" and "Location in photos" arrive with those features.
+ * Screen 9, Settings (Figma node 6:166). Only settings that already do something are shown. Under
+ * Capture, "Keep raw frames for re-developing" shows the period (fixed at [keepDays] for now);
+ * "Save RAW with every photo" and "Processing" arrive with their features, as do Lenses,
+ * Accessibility, the Content Credentials switch, "Online features" and "Location in photos".
  */
 @Composable
-fun SettingsScreen(showRecord: Boolean, onShowRecordChange: (Boolean) -> Unit, onBack: () -> Unit, onPrivacy: () -> Unit = {}) {
+fun SettingsScreen(
+    showRecord: Boolean,
+    onShowRecordChange: (Boolean) -> Unit,
+    onBack: () -> Unit,
+    onPrivacy: () -> Unit = {},
+    keepDays: Long = 7
+) {
     Column(
         Modifier
             .fillMaxSize()
@@ -42,6 +49,20 @@ fun SettingsScreen(showRecord: Boolean, onShowRecordChange: (Boolean) -> Unit, o
             .verticalScroll(rememberScrollState())
     ) {
         PageTopBar("Settings", onBack)
+        Section("Capture") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {}
+            ) {
+                Text(
+                    "Keep raw frames for re-developing",
+                    style = CalotypeType.Text14Regular,
+                    color = CalotypeColor.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Text("$keepDays days", style = CalotypeType.Text14Regular, color = CalotypeColor.TextSecondary)
+            }
+        }
         Section("Honesty") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,

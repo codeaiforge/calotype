@@ -16,6 +16,7 @@ import com.codeaiforge.calotype.pages.onboarding.api.CameraOffPage
 import com.codeaiforge.calotype.pages.onboarding.api.FirstLaunchPage
 import com.codeaiforge.calotype.pages.onboarding.api.StartScreen
 import com.codeaiforge.calotype.pages.onboarding.api.startScreen
+import com.codeaiforge.calotype.pages.redevelop.api.RedevelopPage
 import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
@@ -57,7 +58,11 @@ class MainActivity : ComponentActivity() {
                         ViewfinderPage(onOpenPhotos = { nav.navigate(PHOTOS) }, onOpenSettings = { nav.navigate(SETTINGS) })
                     }
                     composable(PHOTOS) {
-                        GalleryPage(onBack = { nav.popBackStack() }, onOpenPhoto = { nav.navigate("$REVIEW/${it.name}") })
+                        GalleryPage(
+                            onBack = { nav.popBackStack() },
+                            onOpenPhoto = { nav.navigate("$REVIEW/${it.name}") },
+                            onRedevelop = { nav.navigate(REDEVELOP) }
+                        )
                     }
                     composable(SETTINGS) { SettingsPage(onBack = { nav.popBackStack() }, onPrivacy = { nav.navigate(LEGAL) }) }
                     composable(LEGAL) {
@@ -69,6 +74,7 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     composable(LICENCES) { LicencesPage(onBack = { nav.popBackStack() }) }
+                    composable(REDEVELOP) { RedevelopPage(onBack = { nav.popBackStack() }) }
                     composable("$REVIEW/{$NAME}") { entry ->
                         val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
                         ReviewPage(photo, onBack = { nav.popBackStack() }, onDeleted = { nav.popBackStack() })
@@ -87,6 +93,7 @@ class MainActivity : ComponentActivity() {
         const val LEGAL = "legal"
         const val LICENCES = "licences"
         const val REVIEW = "review"
+        const val REDEVELOP = "redevelop"
         const val NAME = "name"
     }
 }

@@ -27,6 +27,7 @@ image = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 uniffi = { workspace = true }
+zstd = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
 ndk-sys = { workspace = true }

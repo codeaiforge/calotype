@@ -21,6 +21,9 @@ object CalotypeColor {
     /** color/surface/2 */
     val Surface2 = Color(0xFF1A1A1D)
 
+    /** color/surface/3 */
+    val Surface3 = Color(0xFF1C1C21)
+
     /** color/surface/4 */
     val Surface4 = Color(0xFF1F1F23)
 
@@ -53,6 +56,9 @@ object CalotypeColor {
 
     /** color/accent/default: used only for what is active. */
     val AccentDefault = Color(0xFFFFB020)
+
+    /** color/accent/subtle: amber-tinted cards (re-develop banner, Working status). */
+    val AccentSubtle = Color(0xFF2A2410)
 
     /** color/accent/tint-12 */
     val AccentTint12 = Color(0x1FFFB020)

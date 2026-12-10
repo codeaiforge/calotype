@@ -36,6 +36,9 @@ object CalotypeType {
     /** Text/11 Regular */
     val Text11Regular = style(Inter, 11, FontWeight.Normal)
 
+    /** Text/11 Semibold */
+    val Text11Semibold = style(Inter, 11, FontWeight.SemiBold)
+
     /** Text/12 Regular */
     val Text12Regular = style(Inter, 12, FontWeight.Normal)
 

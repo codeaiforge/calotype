@@ -33,6 +33,7 @@ android {
 configurations.configureEach { exclude(group = "com.google.android.play") }
 
 dependencies {
+    implementation(project(":shared:native"))
     implementation(libs.litert)
     implementation(libs.litert.gpu)
 }
