@@ -9,8 +9,8 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 
 | Page | Holds |
 |---|---|
-| Screens | The 18 screens, one frame each, named `<page slice> — <number> · <title>` |
-| Components | Shared components, mapped to widgets and `shared/ui` |
+| Screens | Screens 1–18, one frame each, named `<page slice> — <number> · <title>` |
+| Components | Shared components, mapped to widgets and `shared/ui`; also holds screens 19–23 (confirmations and undo) and the confirmation rule |
 | Read me | Designer notes (empty at 2026-12-09) |
 
 ## Screens
@@ -35,6 +35,11 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 | 16 | [Privacy & legal](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=9-119) | legal |
 | 17 | [Online feature opt-in](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=9-166) | legal (online opt-in) |
 | 18 | [Location explanation](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=7-173) | legal (location) |
+| 19 | [Delete photo → Undo](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-124) | review (deleted, undo) |
+| 20 | [Delete all app data](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-180) | legal (confirm delete) |
+| 21 | [Free kept raw frames](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-241) | viewfinder (alerts, confirm) |
+| 22 | [Stop calibration](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-278) | calibration (confirm cancel) |
+| 23 | [Use new versions → Undo](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-367) | redevelop (applied, undo) |
 
 ## Components
 
@@ -55,6 +60,8 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 | [Mode strip](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=2-48) | `widgets/mode-strip` |
 | [Histogram](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=2-59) | `shared/gl (drawn as an overlay shader, ADR-0006)` |
 | [Lens switcher](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=2-80) | `widgets/lens-switcher` |
+| [Dialog](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-119) | `shared/ui` (`CalotypeDialog`, `DialogTone`) |
+| [Snackbar / Undo](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-120) | `shared/ui` (`UndoSnackbar`) |
 
 ## Tokens
 
@@ -68,3 +75,7 @@ Figma variables and text styles are implemented in `android/shared/ui` under the
 | Readout (Space Grotesk, every exposure reading) | `Readout/11 Semibold`, `Readout/12 Regular`, `Readout/13 Regular` |
 
 Character: an honest instrument. Dark, quiet chrome; one amber accent (`color/accent/default`) used only for what is active.
+
+## Confirmations (Figma rule, Components page)
+A dialog only for what cannot be undone (delete all data, delete kept raw frames, discard calibration
+progress). Everything recoverable uses the Undo snackbar instead (delete → trash, replace versions).
