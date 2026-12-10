@@ -82,6 +82,9 @@ jobs:
         working-directory: android
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The on-device models in models/ are Git LFS files (shared/ml copies them into the app).
+          lfs: true
       - uses: actions/download-artifact@v8
         with:
           name: native-android

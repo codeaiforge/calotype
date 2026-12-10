@@ -16,6 +16,8 @@ import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.capturephoto.data.frameMeta
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.TakenFrames
+import com.codeaiforge.calotype.shared.ml.OnDeviceModels
+import com.codeaiforge.calotype.shared.ml.RgbImage
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -28,11 +30,17 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.calotype_ffi.CopiedFrames
+import uniffi.calotype_ffi.FaceRect
+import uniffi.calotype_ffi.MlInputs
+import uniffi.calotype_ffi.ModelInfo
 
 private const val TAG = "CalotypeCapture"
 private const val NS_PER_MS = 1e6
 private const val HEAP_SAMPLE_MS = 20L
 private const val BYTES_PER_MB = 1L shl 20
+
+/** Longer side of the models' preview, in px: above both inputs (256 and 128). */
+private const val PREVIEW_SIDE = 512u
 
 /** Longer side of the review screen's single-frame "before" image, in px: enough for the screen. */
 private const val BEFORE_MAX_SIDE = 1600u
@@ -64,8 +72,15 @@ sealed interface CaptureStatus {
  */
 class CapturePhoto internal constructor(context: Context, private val camera: CameraController) {
     private val library = PhotoLibrary(context)
+    private val appContext = context.applicationContext
     private val mutableStatus = MutableStateFlow<CaptureStatus>(CaptureStatus.Idle)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
+
+    init {
+        // Compiling the models takes seconds the first time: do it while the user frames the shot.
+        // A failure here is logged and retried at capture, where analyse() falls back without them.
+        worker.launch { runCatching { models(appContext) }.onFailure { Log.w(TAG, "model warm-up failed", it) } }
+    }
 
     /** Takes the frames; false if the ring was empty. Cheap enough for the 150 ms budget. */
     fun capture(): Boolean {
@@ -95,7 +110,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             // The app is portrait-only: the sensor orientation turns the image upright.
             val rotation = camera.sensorOrientation.toUShort()
             copied.use { frames ->
-                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation) }
+                val ml = analyse(frames, rotation)
+                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
                 val uri = library.add(photo, result.jpeg, result.recordJson)
@@ -111,6 +127,30 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             camera.resumeRaw()
             mutableStatus.value = CaptureStatus.Failed("Could not save the photo: ${e.message}")
         }
+    }
+
+    /**
+     * Runs the on-device models (models/README.md) on a small upright preview of the burst. Any
+     * failure only costs the skin- and face-aware processing: the photo develops without it.
+     */
+    private fun analyse(frames: CopiedFrames, rotation: UShort): MlInputs? = try {
+        val start = SystemClock.elapsedRealtime()
+        val preview = frames.preview(PREVIEW_SIDE, rotation)
+        val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
+        val found = models(appContext).analyse(image)
+        Log.i(TAG, "capture: models found ${found.faces.size} faces in ${SystemClock.elapsedRealtime() - start} ms")
+        MlInputs(
+            skinWidth = found.skinWidth.toUInt(),
+            skinHeight = found.skinHeight.toUInt(),
+            skin = found.skin.toList(),
+            faces = found.faces.map { FaceRect(it.x0, it.y0, it.x1, it.y1, it.score) },
+            models = OnDeviceModels.cards.map { ModelInfo(it.name, it.version, it.purpose) }
+        )
+    } catch (
+        @Suppress("TooGenericExceptionCaught") e: Exception
+    ) {
+        Log.w(TAG, "on-device models failed; developing without them", e)
+        null
     }
 
     /**
@@ -173,6 +213,11 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         /** One capture at a time, outliving the screen. */
         val worker = CoroutineScope(SupervisorJob() + Dispatchers.Default.limitedParallelism(1))
         val sampling = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+        // Compiled once and kept for the process. Touched only on [worker], so no locking.
+        private var compiled: OnDeviceModels? = null
+
+        fun models(context: Context): OnDeviceModels = compiled ?: OnDeviceModels(context).also { compiled = it }
     }
 }
 

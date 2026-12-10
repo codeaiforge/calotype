@@ -8,7 +8,7 @@ use std::sync::OnceLock;
 
 use calotype_align::AlignParams;
 use calotype_gpu::{Backend, CpuBackend, GpuReport};
-use calotype_image::{RawFrame, Rgb16Image};
+use calotype_image::{Cfa, Plane, RawFrame, Rgb16Image};
 use calotype_merge::MergeParams;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -70,12 +70,65 @@ impl ProcessingRecord {
     }
 }
 
-/// Inputs computed outside the core (on-device ML). Empty on desktop.
+/// Inputs computed outside the core (on-device ML, models/README.md). Empty on desktop.
+///
+/// Masks and boxes describe the upright [`preview`] the models saw: they cover the whole frame,
+/// whatever its aspect ratio, and are turned back to the sensor's orientation where used.
 #[derive(Clone, Debug, Default)]
 pub struct AuxInputs {
-    /// Camera-space illuminant from the WB model; overrides the DNG `AsShotNeutral`.
+    /// Camera-space illuminant from a WB model; overrides the DNG `AsShotNeutral`.
     pub illuminant: Option<[f32; 3]>,
+    /// Probability that each pixel is skin (face or body), 0..=1.
+    pub skin: Option<Plane<f32>>,
+    pub faces: Vec<FaceBox>,
     pub models: Vec<ModelUse>,
+}
+
+/// A detected face: a box in 0..=1 coordinates of the upright frame, and the detector's score.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FaceBox {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub score: f32,
+}
+
+/// A small, upright sRGB view of a RAW frame for the on-device models: 2×2 quads averaged into
+/// RGB, box-downscaled to at most `max_side`, then the same white balance, colour matrix, tone
+/// curve and encoding as a developed photo, so the models see what the photo will look like.
+pub fn preview(frame: &RawFrame, max_side: usize, rotation_degrees: u16) -> Plane<[u8; 3]> {
+    use calotype_image::Channel;
+    let p = &frame.data;
+    let (qw, qh) = (p.width / 2, p.height / 2);
+    let k = qw.max(qh).div_ceil(max_side.max(1)).max(1);
+    let (w, h) = ((qw / k).max(1), (qh / k).max(1));
+    let scale: [f32; 4] = std::array::from_fn(|s| 1.0 / (frame.white - frame.black[s]).max(1.0));
+    let mut rgb = Plane::new(w, h, [0.0f32; 3]);
+    for (i, out) in rgb.data.iter_mut().enumerate() {
+        let (ox, oy) = ((i % w) * k * 2, (i / w) * k * 2);
+        let (mut sum, mut n) = ([0.0f32; 3], [0.0f32; 3]);
+        for y in oy..oy + 2 * k {
+            for x in ox..ox + 2 * k {
+                let site = Cfa::site(x, y);
+                let v = (p.get(x, y) as f32 - frame.black[site]) * scale[site];
+                let c = match frame.cfa.channel(x, y) {
+                    Channel::R => 0,
+                    Channel::G => 1,
+                    Channel::B => 2,
+                };
+                sum[c] += v;
+                n[c] += 1.0;
+            }
+        }
+        *out = std::array::from_fn(|c| sum[c] / n[c].max(1.0));
+    }
+    let colour = calotype_finish::Colour::new(frame.as_shot_neutral, &frame.color_matrix);
+    let gain = calotype_finish::tone_gain(&rgb, &colour);
+    let encoded = calotype_finish::finish_srgb16(&rgb, &colour, gain);
+    encoded
+        .map(|px| px.map(|v| (v >> 8) as u8))
+        .rotated(rotation_degrees)
 }
 
 /// Which compute backend runs align and merge.

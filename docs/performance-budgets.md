@@ -195,3 +195,14 @@ The output is unchanged: the same f32 operations in the same order, and the gold
 | tone_global | 24 ms |
 | encode | 232 ms |
 | orient | 137 ms |
+
+### M8 #32: on-device models before develop (Redmi, PowerVR BXM-8-256)
+Face detector and person segmenter (models/README.md) run on a 512 px preview through LiteRT
+(OpenCL, every node delegated), inside the develop time.
+
+| Step | Time |
+|---|---|
+| Model compile, once per process, at camera open | about 4 s, off the shutter path |
+| preview + both models (warm) | 279 ms |
+| **Develop total, models included** | **4.25 s**: budget ≤ 4.5 s, met |
+| **Peak native heap** | **557 MB**: budget ≤ 700 MB |

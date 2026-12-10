@@ -8,7 +8,7 @@
 uniffi::setup_scaffolding!();
 
 use calotype_image::{Cfa, Plane, RawFrame};
-use calotype_pipeline::{AuxInputs, Settings};
+use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, Settings};
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
@@ -84,6 +84,82 @@ pub struct DevelopResult {
     pub record_json: String,
 }
 
+/// A small upright sRGB image for the on-device models (8 bits per channel, RGB, row-major).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct PreviewImage {
+    pub width: u32,
+    pub height: u32,
+    pub rgb: Vec<u8>,
+}
+
+/// A face box in 0..=1 coordinates of the upright preview, with the detector's score.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FaceRect {
+    pub x0: f32,
+    pub y0: f32,
+    pub x1: f32,
+    pub y1: f32,
+    pub score: f32,
+}
+
+/// A model that produced part of [`MlInputs`], as its model card names it (models/).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ModelInfo {
+    pub name: String,
+    pub version: String,
+    /// "segmentation" or "faces".
+    pub purpose: String,
+}
+
+/// What the on-device models found in the preview (masks cover the whole upright frame).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct MlInputs {
+    pub skin_width: u32,
+    pub skin_height: u32,
+    /// Probability of skin per pixel, row-major, `skin_width * skin_height` values.
+    pub skin: Vec<f32>,
+    pub faces: Vec<FaceRect>,
+    pub models: Vec<ModelInfo>,
+}
+
+fn aux_from(ml: MlInputs) -> Result<AuxInputs, FfiError> {
+    let (w, h) = (ml.skin_width as usize, ml.skin_height as usize);
+    let skin = if ml.skin.is_empty() {
+        None
+    } else if ml.skin.len() == w * h {
+        Some(Plane::from_vec(w, h, ml.skin))
+    } else {
+        return Err(invalid(format!(
+            "{} skin values for a {w}x{h} mask",
+            ml.skin.len()
+        )));
+    };
+    Ok(AuxInputs {
+        illuminant: None,
+        skin,
+        faces: ml
+            .faces
+            .into_iter()
+            .map(|f| FaceBox {
+                x0: f.x0,
+                y0: f.y0,
+                x1: f.x1,
+                y1: f.y1,
+                score: f.score,
+            })
+            .collect(),
+        models: ml
+            .models
+            .into_iter()
+            .map(|m| ModelUse {
+                name: m.name,
+                version: m.version,
+                purpose: m.purpose,
+            })
+            .collect(),
+    })
+}
+
 /// Builds a [`RawFrame`] from metadata and the frame's samples (row-major, no padding).
 fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<RawFrame, FfiError> {
     let (w, h) = (meta.width as usize, meta.height as usize);
@@ -133,6 +209,7 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
 /// `max_side` when given; shared by the Android entry points and tests.
 fn develop_frames(
     burst: &[RawFrame],
+    aux: &AuxInputs,
     rotation_degrees: u16,
     max_side: Option<u32>,
 ) -> Result<DevelopResult, FfiError> {
@@ -140,7 +217,7 @@ fn develop_frames(
         rotation_degrees,
         ..Settings::default()
     };
-    let mut dev = calotype_pipeline::develop(burst, &AuxInputs::default(), &settings)
+    let mut dev = calotype_pipeline::develop(burst, aux, &settings)
         .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
     // Downscaling and JPEG encoding are a step too: the record's times add up to the develop.
     let started = std::time::Instant::now();
@@ -221,8 +298,25 @@ impl CopiedFrames {
 
     /// Aligns, merges and finishes the frames into a JPEG plus its processing record, rotated
     /// clockwise by `rotation_degrees` to be upright.
-    pub fn develop(&self, rotation_degrees: u16) -> Result<DevelopResult, FfiError> {
-        develop_frames(&self.frames, rotation_degrees, None)
+    /// `ml` carries what the on-device models found in [`Self::preview`]; None develops without it.
+    pub fn develop(
+        &self,
+        rotation_degrees: u16,
+        ml: Option<MlInputs>,
+    ) -> Result<DevelopResult, FfiError> {
+        let aux = ml.map(aux_from).transpose()?.unwrap_or_default();
+        develop_frames(&self.frames, &aux, rotation_degrees, None)
+    }
+
+    /// The first frame as a small upright sRGB image, for the on-device models. The masks they
+    /// return line up with the merged photo to within the alignment shift, far below a mask pixel.
+    pub fn preview(&self, max_side: u32, rotation_degrees: u16) -> PreviewImage {
+        let img = calotype_pipeline::preview(&self.frames[0], max_side as usize, rotation_degrees);
+        PreviewImage {
+            width: img.width as u32,
+            height: img.height as u32,
+            rgb: img.data.iter().flatten().copied().collect(),
+        }
     }
 
     /// The "before" of the review screen's comparison: frame `reference` developed on its own
@@ -239,6 +333,7 @@ impl CopiedFrames {
             .ok_or_else(|| invalid(format!("no frame {reference} of {}", self.frames.len())))?;
         develop_frames(
             std::slice::from_ref(frame),
+            &AuxInputs::default(),
             rotation_degrees,
             Some(max_side),
         )
@@ -461,7 +556,7 @@ mod tests {
             moving_square: false,
         };
         let (frames, _) = synth::burst(&Waves::new(2), &spec);
-        let r = develop_frames(&frames, 90, None).unwrap();
+        let r = develop_frames(&frames, &AuxInputs::default(), 90, None).unwrap();
         assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
         assert_eq!((r.width, r.height), (64, 96), "rotated to portrait");
         let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
@@ -474,6 +569,41 @@ mod tests {
 
         // The review's "before": one frame, no merge, fitted into 40 px by a whole factor.
         let copied = CopiedFrames { frames };
+
+        // The models' preview is upright and small; their findings are listed in the record.
+        let p = copied.preview(20, 90);
+        assert_eq!(
+            (p.width, p.height, p.rgb.len()),
+            (10, 16, 10 * 16 * 3),
+            "48x32 quads / 3 to fit 20 px, rotated"
+        );
+        let ml = MlInputs {
+            skin_width: 2,
+            skin_height: 2,
+            skin: vec![0.0, 1.0, 0.5, 0.0],
+            faces: vec![FaceRect {
+                x0: 0.1,
+                y0: 0.1,
+                x1: 0.4,
+                y1: 0.5,
+                score: 0.9,
+            }],
+            models: vec![ModelInfo {
+                name: "face".into(),
+                version: "v1".into(),
+                purpose: "faces".into(),
+            }],
+        };
+        let rec: serde_json::Value =
+            serde_json::from_str(&copied.develop(90, Some(ml.clone())).unwrap().record_json)
+                .unwrap();
+        assert_eq!(rec["ml_models"][0]["version"], "v1");
+        assert_eq!(rec["generative"], false);
+        let bad = MlInputs {
+            skin: vec![0.0; 3],
+            ..ml
+        };
+        assert!(copied.develop(90, Some(bad)).is_err());
         let b = copied.develop_single(1, 90, 40).unwrap();
         assert_eq!((b.width, b.height), (21, 32), "96 px / 3, rotated");
         let rec: serde_json::Value = serde_json::from_str(&b.record_json).unwrap();

@@ -9,4 +9,5 @@ dependencies {
     implementation(project(":entities:processing-record"))
     implementation(project(":shared:camera"))
     implementation(project(":shared:native"))
+    implementation(project(":shared:ml"))
 }
