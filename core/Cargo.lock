@@ -359,6 +359,7 @@ dependencies = [
  "criterion",
  "pollster",
  "proptest",
+ "rayon",
  "serde",
  "wgpu",
 ]

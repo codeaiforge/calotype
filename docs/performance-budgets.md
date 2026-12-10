@@ -143,3 +143,23 @@ drops the chart golden to SSIM 0.93. The budget is therefore 4.5 s:
 - 1.7 s align;
 - merge ≤ 0.8 s after #53;
 - normalise and the finishing steps ≤ 2.0 s with #55.
+
+### Redmi Note 14 5G, 2026-12-10 (M6.1, #53)
+Merge uploads RAW16 and normalises on the GPU:
+- Frames are written straight into GPU-visible storage buffers (`MAPPABLE_PRIMARY_BUFFERS`, shared
+  memory). That memory is uncached, about 400 MB/s from one core, so the copy is split across cores.
+- Warp reads RAW16 and normalises the four corners itself, with the same f32 operations as
+  `RawFrame::normalized`.
+- The robust weight reads f32 luma planes, not 3×3 neighbourhoods of quads.
+- The accumulator starts on the GPU and is read back in place, in parallel.
+
+Merge matches the CPU within 1.6e-6.
+
+| Merge, 12 × 12 MP | Test binary over adb | In the app |
+|---|---|---|
+| Before (normalise and repack on the CPU) | 1.93 s | 2,554 ms |
+| After | 0.93 s | 1,316 ms |
+
+In the test binary, each frame costs about 68 ms, nearly all of it GPU warp and accumulate; the fixed
+cost is about 180 ms. In the app the camera preview shares the GPU. App develop is now **4.96 s**
+(budget ≤ 4.5 s) with align 1,553 ms (CPU), and the peak native heap is 601 MB.

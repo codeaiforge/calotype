@@ -2,9 +2,9 @@
 //! wgpu (Vulkan, then GLES) implementation of [`Backend`].
 
 use calotype_align::{AlignParams, TileOffsets};
-use calotype_image::{BayerPlane, Plane};
+use calotype_image::{BayerPlane, Plane, RawFrame};
 use calotype_merge::{MergeParams, MergedRaw};
-use std::borrow::Cow;
+use rayon::prelude::*;
 use wgpu::util::DeviceExt;
 
 use crate::{Backend, CpuBackend, MAX_REL_ERROR, max_rel_error, self_test_burst};
@@ -17,6 +17,10 @@ pub struct WgpuBackend {
     warp: wgpu::ComputePipeline,
     accumulate: wgpu::ComputePipeline,
     normalize: wgpu::ComputePipeline,
+    prepare: wgpu::ComputePipeline,
+    unpack: wgpu::ComputePipeline,
+    /// Uploads map storage buffers directly (MAPPABLE_PRIMARY_BUFFERS on shared memory).
+    direct_upload: bool,
     down_h: wgpu::ComputePipeline,
     down_v: wgpu::ComputePipeline,
     guess_strips: wgpu::ComputePipeline,
@@ -31,6 +35,16 @@ pub struct WgpuBackend {
 const ALIGN_TILE: usize = 16;
 const STRIPS: usize = 4;
 const GUESSES: usize = 10;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct UnpackParams {
+    w: u32,
+    h: u32,
+    white: f32,
+    _pad: u32,
+    black: [f32; 4],
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -78,36 +92,32 @@ struct Params {
     noise_o: f32,
     full_below: f32,
     zero_above: f32,
+    /// The frame's black level per CFA site and white level (warp normalises RAW16).
+    black: [f32; 4],
+    white: f32,
+    _pad2: [u32; 3],
 }
 
-/// Packs the four CFA sites of each Bayer quad into one `[f32; 4]`.
-fn quads(m: &BayerPlane<f32>) -> Vec<[f32; 4]> {
-    let (w, h) = (m.width / 2, m.height / 2);
-    let mut v = Vec::with_capacity(w * h);
-    for y in 0..h {
-        for x in 0..w {
-            v.push([
-                m.get(2 * x, 2 * y),
-                m.get(2 * x + 1, 2 * y),
-                m.get(2 * x, 2 * y + 1),
-                m.get(2 * x + 1, 2 * y + 1),
-            ]);
-        }
-    }
-    v
-}
-
+/// Quads back to a mosaic, one quad row (two mosaic rows) per task: `q` is mapped GPU memory,
+/// uncached, so the reads are split across cores.
 fn unquads(q: &[[f32; 4]], w: usize, h: usize) -> BayerPlane<f32> {
     let mut m = Plane::new(w * 2, h * 2, 0.0);
-    for y in 0..h {
-        for x in 0..w {
-            let [a, b, c, d] = q[y * w + x];
-            m.set(2 * x, 2 * y, a);
-            m.set(2 * x + 1, 2 * y, b);
-            m.set(2 * x, 2 * y + 1, c);
-            m.set(2 * x + 1, 2 * y + 1, d);
-        }
-    }
+    m.data
+        .par_chunks_mut(4 * w)
+        .zip(q.par_chunks(w))
+        .for_each(|(rows, quads)| {
+            let (top, bottom) = rows.split_at_mut(2 * w);
+            for ((t, b), &[p0, p1, p2, p3]) in top
+                .as_chunks_mut::<2>()
+                .0
+                .iter_mut()
+                .zip(bottom.as_chunks_mut::<2>().0)
+                .zip(quads)
+            {
+                *t = [p0, p1];
+                *b = [p2, p3];
+            }
+        });
     m
 }
 
@@ -142,9 +152,15 @@ impl WgpuBackend {
         {
             return Err(format!("{} has no compute shaders", info.name));
         }
+        // Shared CPU/GPU memory: RAW16 frames are written straight into storage buffers.
+        let direct_features = if info.device_type == wgpu::DeviceType::IntegratedGpu {
+            adapter.features() & wgpu::Features::MAPPABLE_PRIMARY_BUFFERS
+        } else {
+            wgpu::Features::empty()
+        };
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             label: Some("calotype-gpu"),
-            required_features: wgpu::Features::empty(),
+            required_features: direct_features,
             required_limits: adapter.limits(),
             default_queue: wgpu::QueueDescriptor { label: None },
             experimental_features: wgpu::ExperimentalFeatures::disabled(),
@@ -176,6 +192,8 @@ impl WgpuBackend {
                 entry(4, rw),
                 entry(5, rw),
                 entry(6, rw),
+                entry(7, rw),
+                entry(8, rw),
             ],
         });
         let pl = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -194,6 +212,7 @@ impl WgpuBackend {
             })
         };
         let (warp, accumulate, normalize) = (pipe("warp"), pipe("accumulate"), pipe("normalize"));
+        let prepare = pipe("prepare");
         let align_module = device.create_shader_module(wgpu::include_wgsl!("align.wgsl"));
         // Each alignment entry point gets the layout of the bindings it uses.
         let auto = |entry: &str| {
@@ -207,6 +226,15 @@ impl WgpuBackend {
             })
         };
         let (down_h, down_v) = (auto("down_h"), auto("down_v"));
+        let unpack_module = device.create_shader_module(wgpu::include_wgsl!("unpack.wgsl"));
+        let unpack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+            label: Some("unpack"),
+            layout: None,
+            module: &unpack_module,
+            entry_point: Some("unpack"),
+            compilation_options: wgpu::PipelineCompilationOptions::default(),
+            cache: None,
+        });
         let (guess_strips, guess_pick) = (auto("guess_strips"), auto("guess_pick"));
         let (search_strips, search_pick) = (auto("search_strips"), auto("search_pick"));
         let refine = auto("refine");
@@ -218,6 +246,9 @@ impl WgpuBackend {
             warp,
             accumulate,
             normalize,
+            prepare,
+            unpack,
+            direct_upload: !direct_features.is_empty(),
             down_h,
             down_v,
             guess_strips,
@@ -236,10 +267,9 @@ impl WgpuBackend {
     /// the GPU matches; Err((error if measured, reason)) otherwise.
     pub fn self_test(&self) -> Result<f32, (Option<f32>, String)> {
         let (burst, offsets, params) = self_test_burst();
-        let frame = |i: usize| Cow::Borrowed(&burst[i]);
-        let cpu = CpuBackend.merge(&frame, 0, &offsets, &params);
+        let cpu = CpuBackend.merge(&burst, 0, &offsets, &params);
         let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.merge(&frame, 0, &offsets, &params)
+            self.merge(&burst, 0, &offsets, &params)
         }))
         .map_err(|_| (None, "GPU merge panicked".to_string()))?;
         let err = max_rel_error(&gpu.data.data, &cpu.data.data);
@@ -500,36 +530,85 @@ impl Backend for WgpuBackend {
             .collect()
     }
 
-    fn merge<'a>(
+    fn merge(
         &self,
-        frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
+        frames: &[RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
         params: &MergeParams,
     ) -> MergedRaw {
-        let reference_frame = frame(reference);
-        let (w, h) = (reference_frame.width / 2, reference_frame.height / 2);
-        let n = w * h;
-        let ref_q = quads(&reference_frame);
-        drop(reference_frame);
-        let copy = wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST;
-
-        let ref_buf = self.storage(
-            "ref",
-            bytemuck::cast_slice(&ref_q),
-            wgpu::BufferUsages::empty(),
+        let (w, h) = (
+            frames[reference].data.width / 2,
+            frames[reference].data.height / 2,
         );
-        let acc = self.storage("acc", bytemuck::cast_slice(&ref_q), copy);
-        let wsum = self.storage("wsum", bytemuck::cast_slice(&vec![1.0f32; n]), copy);
+        let n = w * h;
+
+        // RAW16 goes up as is (half the bytes of float quads); warp normalises it on the GPU.
+        let upload = |f: &RawFrame| -> wgpu::Buffer {
+            assert_eq!(
+                (f.data.width, f.data.height),
+                (2 * w, 2 * h),
+                "size mismatch"
+            );
+            let src: &[u8] = bytemuck::cast_slice(&f.data.data);
+            if !self.direct_upload {
+                return self.storage("raw16", src, wgpu::BufferUsages::empty());
+            }
+            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("raw16 mapped"),
+                size: src.len() as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::MAP_WRITE,
+                mapped_at_creation: true,
+            });
+            // Uncached GPU-visible memory: one core writes ~400 MB/s, so split the copy.
+            const CHUNK: usize = 1 << 20;
+            src.par_chunks(CHUNK).enumerate().for_each(|(k, s)| {
+                let at = (k * CHUNK) as u64;
+                buf.slice(at..at + s.len() as u64)
+                    .get_mapped_range_mut()
+                    .expect("mapped")
+                    .copy_from_slice(s);
+            });
+            buf.unmap();
+            buf
+        };
+        let ref_buf = self.scratch("ref", n * 16, wgpu::BufferUsages::empty());
+        {
+            let f = &frames[reference];
+            let raw = upload(f);
+            let u = self.uniform(&UnpackParams {
+                w: w as u32,
+                h: h as u32,
+                white: f.white,
+                _pad: 0,
+                black: f.black,
+            });
+            let bg = self.bind(&self.unpack, &[(0, &u), (1, &raw), (2, &ref_buf)]);
+            self.run(
+                &self.unpack,
+                &bg,
+                ((w as u32).div_ceil(8), (h as u32).div_ceil(8)),
+            );
+        }
+        // On shared memory the results are mapped in place; otherwise copied out.
+        let out = if self.direct_upload {
+            wgpu::BufferUsages::MAP_READ
+        } else {
+            wgpu::BufferUsages::COPY_SRC
+        };
+        let acc = self.scratch("acc", n * 16, out);
+        let wsum = self.scratch("wsum", n * 4, out);
         let warped = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("warped"),
             size: (n * 16) as u64,
             usage: wgpu::BufferUsages::STORAGE,
             mapped_at_creation: false,
         });
+        let ref_l = self.scratch("ref luma", n * 4, wgpu::BufferUsages::empty());
+        let warped_l = self.scratch("warped luma", n * 4, wgpu::BufferUsages::empty());
         let groups = ((w as u32).div_ceil(8), (h as u32).div_ceil(8));
 
-        let params_buf = |o: &TileOffsets| {
+        let params_buf = |o: &TileOffsets, f: &RawFrame| {
             let p = Params {
                 w: w as u32,
                 h: h as u32,
@@ -541,6 +620,9 @@ impl Backend for WgpuBackend {
                 noise_o: params.noise[1],
                 full_below: params.full_weight_below,
                 zero_above: params.zero_weight_above,
+                black: f.black,
+                white: f.white,
+                _pad2: [0; 3],
             };
             self.device
                 .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -550,7 +632,9 @@ impl Backend for WgpuBackend {
                 })
         };
         let bind = |ubuf: &wgpu::Buffer, frame: &wgpu::Buffer, offs: &wgpu::Buffer| {
-            let buffers = [ubuf, &ref_buf, frame, offs, &warped, &acc, &wsum];
+            let buffers = [
+                ubuf, &ref_buf, frame, offs, &warped, &acc, &wsum, &ref_l, &warped_l,
+            ];
             let entries: Vec<_> = buffers
                 .iter()
                 .enumerate()
@@ -566,25 +650,29 @@ impl Backend for WgpuBackend {
             })
         };
 
+        // The prepare and normalise passes use only params, ref, acc, wsum and ref_l; the
+        // other slots get stand-ins.
+        let ubuf = params_buf(&offsets[reference], &frames[reference]);
+        let ob = self.storage(
+            "offsets",
+            bytemuck::cast_slice(&offsets[reference].offsets),
+            wgpu::BufferUsages::empty(),
+        );
+        let bg_ref = bind(&ubuf, &ref_buf, &ob);
+        self.run(&self.prepare, &bg_ref, ((n as u32).div_ceil(64), 1));
+
         for (i, o) in offsets.iter().enumerate() {
             if i == reference {
                 continue;
             }
-            let ubuf = params_buf(o);
-            // Separate statement: the normalised frame is freed before the upload buffer exists.
-            let q = quads(&frame(i));
-            let fq = self.storage(
-                "frame",
-                bytemuck::cast_slice(&q),
-                wgpu::BufferUsages::empty(),
-            );
-            drop(q);
+            let ubuf = params_buf(o, &frames[i]);
+            let raw = upload(&frames[i]);
             let ob = self.storage(
                 "offsets",
                 bytemuck::cast_slice(&o.offsets),
                 wgpu::BufferUsages::empty(),
             );
-            let bg = bind(&ubuf, &fq, &ob);
+            let bg = bind(&ubuf, &raw, &ob);
             let mut enc = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -601,28 +689,6 @@ impl Backend for WgpuBackend {
             }
             self.queue.submit([enc.finish()]);
         }
-
-        // The normalise pass reads only params, acc and wsum; the other slots get stand-ins.
-        let ubuf = params_buf(&offsets[reference]);
-        let ob = self.storage(
-            "offsets",
-            bytemuck::cast_slice(&offsets[reference].offsets),
-            wgpu::BufferUsages::empty(),
-        );
-        let bg_norm = bind(&ubuf, &ref_buf, &ob);
-
-        let read_acc = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("read acc"),
-            size: (n * 16) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let read_w = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("read wsum"),
-            size: (n * 4) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let mut enc = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
@@ -632,11 +698,25 @@ impl Backend for WgpuBackend {
                 timestamp_writes: None,
             });
             pass.set_pipeline(&self.normalize);
-            pass.set_bind_group(0, &bg_norm, &[]);
+            pass.set_bind_group(0, &bg_ref, &[]);
             pass.dispatch_workgroups((n as u32).div_ceil(64), 1, 1);
         }
-        enc.copy_buffer_to_buffer(&acc, 0, &read_acc, 0, (n * 16) as u64);
-        enc.copy_buffer_to_buffer(&wsum, 0, &read_w, 0, (n * 4) as u64);
+        let (read_acc, read_w) = if self.direct_upload {
+            (acc, wsum)
+        } else {
+            let read = |label, bytes: usize| {
+                self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some(label),
+                    size: bytes as u64,
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                })
+            };
+            let (ra, rw) = (read("read acc", n * 16), read("read wsum", n * 4));
+            enc.copy_buffer_to_buffer(&acc, 0, &ra, 0, (n * 16) as u64);
+            enc.copy_buffer_to_buffer(&wsum, 0, &rw, 0, (n * 4) as u64);
+            (ra, rw)
+        };
         self.queue.submit([enc.finish()]);
 
         read_acc.slice(..).map_async(wgpu::MapMode::Read, |_| {});
@@ -644,13 +724,19 @@ impl Backend for WgpuBackend {
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("GPU poll failed");
-        let merged: Vec<[f32; 4]> =
-            bytemuck::cast_slice(&read_acc.slice(..).get_mapped_range().expect("mapped")).to_vec();
-        let wsum_host: Vec<f32> =
-            bytemuck::cast_slice(&read_w.slice(..).get_mapped_range().expect("mapped")).to_vec();
-        let effective = wsum_host.iter().map(|&v| v as f64).sum::<f64>() / n.max(1) as f64;
+        let data = unquads(
+            bytemuck::cast_slice(&read_acc.slice(..).get_mapped_range().expect("mapped")),
+            w,
+            h,
+        );
+        let wsum_host = read_w.slice(..).get_mapped_range().expect("mapped");
+        let effective = bytemuck::cast_slice::<u8, f32>(&wsum_host)
+            .par_iter()
+            .map(|&v| v as f64)
+            .sum::<f64>()
+            / n.max(1) as f64;
         MergedRaw {
-            data: unquads(&merged, w, h),
+            data,
             effective_frames: effective as f32,
         }
     }

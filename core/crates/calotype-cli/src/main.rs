@@ -159,10 +159,9 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
     use std::time::Instant;
     eprintln!("generating {frames} × {width}×{height} burst…");
     let burst = calotype_image::synth::fast_burst(width, height, frames, 1);
-    let mosaics: Vec<_> = burst.iter().map(|f| f.normalized()).collect();
-    let lumas: Vec<_> = mosaics
+    let lumas: Vec<_> = burst
         .iter()
-        .map(calotype_image::bayer::luma_half)
+        .map(calotype_image::RawFrame::luma_half)
         .collect();
     let params = calotype_merge::MergeParams::with_noise([0.002, 0.0004]);
     let mut backends: Vec<Box<dyn Backend>> = Vec::new();
@@ -181,12 +180,7 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
         let offsets = b.align_burst(&lumas, 0, &calotype_align::AlignParams::default());
         let align_ms = t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
-        let m = b.merge(
-            &|i| std::borrow::Cow::Borrowed(&mosaics[i]),
-            0,
-            &offsets,
-            &params,
-        );
+        let m = b.merge(&burst, 0, &offsets, &params);
         let merge_ms = t.elapsed().as_secs_f64() * 1e3;
         println!(
             "{:<48} align {align_ms:>8.0} ms   merge {merge_ms:>8.0} ms   total {:>8.0} ms   effective frames {:.2}",

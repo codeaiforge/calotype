@@ -2,7 +2,6 @@
 //! Pipeline orchestration. Every stage appends one [`Step`] to the [`ProcessingRecord`];
 //! the app shows only what the record says (ADR-0008, ADR-0010).
 
-use std::borrow::Cow;
 use std::time::Instant;
 
 use std::sync::OnceLock;
@@ -156,9 +155,8 @@ pub fn develop(
         device: first.device.clone(),
     };
 
-    // Bursts keep only the half-resolution lumas here; merge normalises each frame again as
-    // it consumes it, so at most one full-resolution float frame is alive at a time.
-    // ponytail: normalising twice costs one cheap pass per frame; cache if it shows up.
+    // Bursts keep only the half-resolution lumas here. Merge takes the RAW16 frames: the CPU
+    // normalises one at a time as it consumes them, the GPU normalises after the upload.
     let normalized = rec.step("normalize", || {
         let n = if burst.len() == 1 {
             Ok(first.normalized())
@@ -203,8 +201,7 @@ pub fn develop(
                 .noise
                 .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
             let merged = rec.step("merge", || {
-                let frame = |i: usize| Cow::Owned(burst[i].normalized());
-                let m = be.merge(&frame, r, &offsets, &MergeParams::with_noise(noise));
+                let m = be.merge(burst, r, &offsets, &MergeParams::with_noise(noise));
                 let p = json!({
                     "method": "robust spatial weights",
                     "backend": be.name(),

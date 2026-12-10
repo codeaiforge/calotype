@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Compute backends behind one trait (ADR-0004).
 //!
-//! [`CpuBackend`] is the reference implementation (Rayon). [`WgpuBackend`] runs the merge on
-//! the GPU and is only used after a start-up self-test shows it matches the CPU.
+//! [`CpuBackend`] is the reference implementation (Rayon). [`WgpuBackend`] runs align and merge
+//! on the GPU (RAW16 uploaded and normalised there) and is only used after a start-up
+//! self-test shows its merge matches the CPU. The pipeline still aligns on the CPU: on the
+//! PowerVR BXM-8-256 the GPU kernels are slower (docs/performance-budgets.md, M6.1).
 //!
-//! ponytail: alignment stays on the CPU in both backends; the GPU merge is where the pixels
-//! are. Move align to WGSL when on-device profiling shows it dominates. NEON intrinsics are
-//! not hand-written yet: the CPU code relies on auto-vectorisation, so `unsafe` stays forbidden.
+//! NEON intrinsics are not hand-written: the CPU code relies on auto-vectorisation, so `unsafe`
+//! stays forbidden.
 
 use std::borrow::Cow;
 use std::fmt;
 
 use calotype_align::{AlignParams, TileOffsets};
-use calotype_image::{BayerPlane, Plane};
+use calotype_image::{Plane, RawFrame};
 use calotype_merge::{MergeParams, MergedRaw};
 
 mod wgpu_backend;
@@ -29,10 +30,10 @@ pub trait Backend: Send + Sync {
         reference: usize,
         params: &AlignParams,
     ) -> Vec<TileOffsets>;
-    /// See [`calotype_merge::merge`]: frames come from `frame(i)`, one at a time.
-    fn merge<'a>(
+    /// See [`calotype_merge::merge`], on [`RawFrame::normalized`] frames.
+    fn merge(
         &self,
-        frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
+        frames: &[RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
         params: &MergeParams,
@@ -54,14 +55,16 @@ impl Backend for CpuBackend {
     ) -> Vec<TileOffsets> {
         calotype_align::align_burst(lumas, reference, params)
     }
-    fn merge<'a>(
+    fn merge(
         &self,
-        frame: &dyn Fn(usize) -> Cow<'a, BayerPlane<f32>>,
+        frames: &[RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
         params: &MergeParams,
     ) -> MergedRaw {
-        calotype_merge::merge(frame, reference, offsets, params)
+        // One normalised frame at a time.
+        let frame = |i: usize| Cow::Owned(frames[i].normalized());
+        calotype_merge::merge(&frame, reference, offsets, params)
     }
 }
 
@@ -159,9 +162,8 @@ pub fn select() -> (Box<dyn Backend>, GpuReport) {
 }
 
 /// A small fixed burst used by the self-test and the parity test.
-pub fn self_test_burst() -> (Vec<BayerPlane<f32>>, Vec<TileOffsets>, MergeParams) {
+pub fn self_test_burst() -> (Vec<RawFrame>, Vec<TileOffsets>, MergeParams) {
     use calotype_image::Cfa;
-    use calotype_image::bayer::luma_half;
     use calotype_image::synth::{self, BurstSpec, Waves};
     let spec = BurstSpec {
         width: 128,
@@ -175,13 +177,9 @@ pub fn self_test_burst() -> (Vec<BayerPlane<f32>>, Vec<TileOffsets>, MergeParams
         moving_square: true,
     };
     let (frames, _) = synth::burst(&Waves::new(4), &spec);
-    let mosaics: Vec<_> = frames.iter().map(|f| f.normalized()).collect();
-    let lumas: Vec<_> = mosaics.iter().map(luma_half).collect();
-    let offsets = lumas
-        .iter()
-        .map(|l| calotype_align::align(&lumas[0], l, &AlignParams::default()))
-        .collect();
-    (mosaics, offsets, MergeParams::with_noise(spec.noise))
+    let lumas: Vec<_> = frames.iter().map(RawFrame::luma_half).collect();
+    let offsets = calotype_align::align_burst(&lumas, 0, &AlignParams::default());
+    (frames, offsets, MergeParams::with_noise(spec.noise))
 }
 
 #[cfg(test)]
@@ -207,8 +205,8 @@ mod tests {
             }
         };
         let (burst, offsets, params) = self_test_burst();
-        let cpu = CpuBackend.merge(&|i| Cow::Borrowed(&burst[i]), 0, &offsets, &params);
-        let g = gpu.merge(&|i| Cow::Borrowed(&burst[i]), 0, &offsets, &params);
+        let cpu = CpuBackend.merge(&burst, 0, &offsets, &params);
+        let g = gpu.merge(&burst, 0, &offsets, &params);
         let err = max_rel_error(&g.data.data, &cpu.data.data);
         eprintln!("{}: max rel. error {err:.2e}", gpu.name());
         assert!(err < MAX_REL_ERROR, "GPU differs from CPU: {err:.2e}");
@@ -223,7 +221,7 @@ mod tests {
             return;
         };
         let (burst, cpu, _) = self_test_burst();
-        let lumas: Vec<_> = burst.iter().map(calotype_image::bayer::luma_half).collect();
+        let lumas: Vec<_> = burst.iter().map(RawFrame::luma_half).collect();
         let g = gpu.align_burst(&lumas, 0, &AlignParams::default());
         let px = max_offset_diff(&g, &cpu);
         eprintln!("{}: max offset difference {px:.2e} px", gpu.name());

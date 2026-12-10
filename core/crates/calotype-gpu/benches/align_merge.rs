@@ -4,15 +4,13 @@
 
 use calotype_align::AlignParams;
 use calotype_gpu::{Backend, CpuBackend, WgpuBackend};
-use calotype_image::bayer::luma_half;
+use calotype_image::RawFrame;
 use calotype_merge::MergeParams;
 use criterion::{Criterion, criterion_group, criterion_main};
-use std::borrow::Cow;
 
 fn bench(c: &mut Criterion) {
     let frames = calotype_image::synth::fast_burst(1632, 1224, 12, 1);
-    let mosaics: Vec<_> = frames.iter().map(|f| f.normalized()).collect();
-    let lumas: Vec<_> = mosaics.iter().map(luma_half).collect();
+    let lumas: Vec<_> = frames.iter().map(RawFrame::luma_half).collect();
     let params = MergeParams::with_noise([0.002, 0.0004]);
 
     let mut backends: Vec<Box<dyn Backend>> = vec![Box::new(CpuBackend)];
@@ -27,7 +25,7 @@ fn bench(c: &mut Criterion) {
             bn.iter(|| b.align_burst(&lumas, 0, &AlignParams::default()))
         });
         group.bench_function(format!("merge/{}", b.name()), |bn| {
-            bn.iter(|| b.merge(&|i| Cow::Borrowed(&mosaics[i]), 0, &offsets, &params))
+            bn.iter(|| b.merge(&frames, 0, &offsets, &params))
         });
     }
     group.finish();
