@@ -7,6 +7,37 @@ milestone (M1 → 0.1.0 … M9 → 0.9.0).
 
 ## [Unreleased]
 
+## [0.6.1] — 2026-12-10
+
+Faster developing (milestone M6.1): a 12 × 12 MP photo develops in 4.2 s on the Redmi Note 14 5G
+(was 7.2 s), with peak memory down to 524 MB.
+
+### Fixed
+
+- **The GPU self-test failed on the PowerVR BXM-8-256**, so merge had fallen back to the CPU. The
+  phone's Vulkan driver miscompiles a dynamically indexed constant array; the alignment pyramid now
+  spells out its blur weights (#52).
+
+### Changed
+
+- **Merge from RAW16** (#53): frames go to the GPU as 16-bit samples, written straight into
+  GPU-visible memory on phones whose CPU and GPU share memory, and normalised in the shader. Merge
+  takes 1.2–1.3 s (was 2.6 s), the same result as the CPU within 1.6e-6.
+- **Alignment** builds the reference pyramid once per burst and the alignment luma straight from
+  RAW16: 1.4–1.7 s (was 2.2 s), unchanged results (#52, #54).
+- **Finishing**: white balance, colour matrix, tone curve and sRGB encoding run as one pass, and the
+  tone statistics and rotation run on all cores; the output is unchanged (#55).
+- The develop budget is **4.5 s** on the Redmi (was 2.0 s). The 2.0 s plan assumed alignment on the
+  GPU; on this phone's GPU the alignment kernels are about 4× slower than the CPU, so alignment stays
+  on the CPU (docs/performance-budgets.md, M6.1).
+
+### Added
+
+- GPU alignment kernels in `calotype-gpu` (pyramid, candidate search, Lucas–Kanade refinement),
+  matching the CPU within 3e-6 px and covered by the property test on both backends. The pipeline
+  does not use them yet (#52).
+- The app logs the GPU report after each develop, so a fall back to the CPU says why.
+
 ## [0.6.0] — 2026-12-09
 
 Taking photos (milestone M6): the shutter takes the newest RAW burst, the Rust core merges and
