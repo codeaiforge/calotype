@@ -4,28 +4,28 @@ package com.codeaiforge.calotype.shared.ui.theme
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.codeaiforge.calotype.shared.ui.R
 
-// Bundled variable fonts (SIL OFL 1.1, see FONTS-OFL.txt): no network font loading.
-private fun variable(res: Int, weight: FontWeight) =
-    Font(res, weight, variationSettings = FontVariation.Settings(FontVariation.weight(weight.weight)))
+// Bundled fonts (SIL OFL 1.1, see FONTS-OFL.txt): no network font loading. One static file per
+// weight, cut from the variable fonts with fontTools (Inter at opsz 14): some phones (seen on the
+// Redmi Note 14 5G, HyperOS) stop applying variable-font weight settings, and every weight then
+// draws as the font's default.
 
 /** Inter: body text. */
 val Inter =
     FontFamily(
-        variable(R.font.inter, FontWeight.Normal),
-        variable(R.font.inter, FontWeight.Medium),
-        variable(R.font.inter, FontWeight.SemiBold)
+        Font(R.font.inter_regular, FontWeight.Normal),
+        Font(R.font.inter_medium, FontWeight.Medium),
+        Font(R.font.inter_semibold, FontWeight.SemiBold)
     )
 
 /** Space Grotesk: every exposure reading. */
 val SpaceGrotesk =
     FontFamily(
-        variable(R.font.space_grotesk, FontWeight.Normal),
-        variable(R.font.space_grotesk, FontWeight.Bold)
+        Font(R.font.space_grotesk_regular, FontWeight.Normal),
+        Font(R.font.space_grotesk_bold, FontWeight.Bold)
     )
 
 private fun style(family: FontFamily, size: Int, weight: FontWeight) =
@@ -66,6 +66,12 @@ object CalotypeType {
     /** Text/20 Semibold */
     val Text20Semibold = style(Inter, 20, FontWeight.SemiBold)
 
+    /** Text/16 Semibold: large buttons */
+    val Text16Semibold = style(Inter, 16, FontWeight.SemiBold)
+
+    /** Text/15 Regular, 1.5 line height: paragraphs */
+    val Text15Body = style(Inter, 15, FontWeight.Normal).copy(lineHeight = 22.5.sp)
+
     /** Text/18 Semibold */
     val Text18Semibold = style(Inter, 18, FontWeight.SemiBold)
 
@@ -86,6 +92,12 @@ object CalotypeType {
 
     /** Readout/22 Semibold (Figma style uses Space Grotesk Bold 700) */
     val Readout22Semibold = style(SpaceGrotesk, 22, FontWeight.Bold)
+
+    /** Readout/26 Semibold (Figma style uses Space Grotesk Bold 700) */
+    val Readout26Semibold = style(SpaceGrotesk, 26, FontWeight.Bold)
+
+    /** First-launch headline: Space Grotesk Bold 34, 1.12 line height (no Figma text style). */
+    val Headline34 = style(SpaceGrotesk, 34, FontWeight.Bold).copy(lineHeight = 38.08.sp)
 
     /** Readout/24 Semibold (Figma style uses Space Grotesk Bold 700): page titles */
     val Readout24Semibold = style(SpaceGrotesk, 24, FontWeight.Bold)
