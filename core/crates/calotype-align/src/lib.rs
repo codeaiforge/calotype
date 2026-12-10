@@ -228,7 +228,36 @@ pub fn align(reference: &Plane<f32>, frame: &Plane<f32>, params: &AlignParams) -
         "size mismatch"
     );
     let levels = params.levels.max(1);
-    let (rp, fp) = (pyramid(reference, levels), pyramid(frame, levels));
+    align_pyramids(&pyramid(reference, levels), &pyramid(frame, levels), params)
+}
+
+/// Aligns every plane of a burst to `planes[reference]`. Same results as [`align`] per frame,
+/// with the reference pyramid built once and the reference itself left at zero offset (what
+/// aligning it with itself gives).
+pub fn align_burst(
+    planes: &[Plane<f32>],
+    reference: usize,
+    params: &AlignParams,
+) -> Vec<TileOffsets> {
+    let levels = params.levels.max(1);
+    let r = &planes[reference];
+    let rp = pyramid(r, levels);
+    planes
+        .iter()
+        .enumerate()
+        .map(|(i, f)| {
+            if i == reference {
+                TileOffsets::zero(r.width, r.height, params.tile)
+            } else {
+                assert_eq!((r.width, r.height), (f.width, f.height), "size mismatch");
+                align_pyramids(&rp, &pyramid(f, levels), params)
+            }
+        })
+        .collect()
+}
+
+fn align_pyramids(rp: &[Plane<f32>], fp: &[Plane<f32>], params: &AlignParams) -> TileOffsets {
+    let levels = rp.len();
 
     // Coarse to fine: `prev` holds the previous (coarser) level's result.
     let mut prev: Option<TileOffsets> = None;
@@ -325,6 +354,22 @@ mod tests {
     use super::*;
     use calotype_image::synth::{Scene, Waves};
     use proptest::prelude::*;
+
+    #[test]
+    fn align_burst_matches_align_per_frame() {
+        let scene = Waves::new(3);
+        let planes: Vec<_> = [[0.0, 0.0], [1.3, -2.1], [-3.4, 0.6]]
+            .iter()
+            .map(|&s| render(&scene, 96, 64, s))
+            .collect();
+        let p = AlignParams::default();
+        for r in 0..planes.len() {
+            let burst = align_burst(&planes, r, &p);
+            for (f, got) in planes.iter().zip(&burst) {
+                assert_eq!(*got, align(&planes[r], f, &p));
+            }
+        }
+    }
 
     /// Renders the scene's luma with the frame displaced by `shift` (analytically, no resampling).
     fn render(scene: &Waves, w: usize, h: usize, shift: [f32; 2]) -> Plane<f32> {

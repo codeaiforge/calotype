@@ -52,10 +52,7 @@ impl Backend for CpuBackend {
         reference: usize,
         params: &AlignParams,
     ) -> Vec<TileOffsets> {
-        lumas
-            .iter()
-            .map(|l| calotype_align::align(&lumas[reference], l, params))
-            .collect()
+        calotype_align::align_burst(lumas, reference, params)
     }
     fn merge<'a>(
         &self,
