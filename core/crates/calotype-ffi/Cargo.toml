@@ -20,6 +20,7 @@ path = "uniffi-bindgen.rs"
 required-features = ["bindgen"]
 
 [dependencies]
+calotype-dng = { workspace = true }
 calotype-image = { workspace = true }
 calotype-pipeline = { workspace = true }
 image = { workspace = true }

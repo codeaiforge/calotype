@@ -8,8 +8,7 @@ pub mod local;
 
 pub type Mat3 = [f32; 9];
 
-/// Generic version: the mean of same-colour sites in the 3×3 window. Used at the border and as
-/// the reference the fast path is tested against.
+/// Bilinear: the mean of same-colour sites in the 3×3 window. Used at the image border.
 fn demosaic_pixel(mosaic: &BayerPlane<f32>, cfa: Cfa, x: usize, y: usize) -> [f32; 3] {
     let (w, h) = (mosaic.width, mosaic.height);
     let mut sum = [0.0f32; 3];
@@ -35,46 +34,49 @@ fn demosaic_pixel(mosaic: &BayerPlane<f32>, cfa: Cfa, x: usize, y: usize) -> [f3
     })
 }
 
-/// Bilinear demosaic: each missing colour is the mean of the same-colour sites in the 3×3
-/// neighbourhood. Inside the image that is: at a red or blue site, green from the four direct
-/// neighbours and the opposite colour from the four diagonals; at a green site, one colour from
-/// the horizontal pair and the other from the vertical pair. The one-pixel border uses
-/// [`demosaic_pixel`].
-///
-/// ponytail: bilinear is the reference implementation; a better kernel replaces it behind
-/// the same signature when the golden tests show the gain.
+/// Malvar-He-Cutler demosaic (ICASSP 2004): each missing colour is the bilinear estimate corrected
+/// by the Laplacian of the colour that is there, with the paper's 5×5 linear filters. Keeps more
+/// detail than bilinear at edges with little colour change (most of a photo), at about twice the
+/// cost. The two-pixel border uses [`demosaic_pixel`]. Results are clamped at 0: the correction
+/// can undershoot at very sharp edges.
 pub fn demosaic(mosaic: &BayerPlane<f32>, cfa: Cfa) -> RgbF32Image {
     let (w, h) = (mosaic.width, mosaic.height);
     let m = &mosaic.data;
     let mut out = vec![[0.0f32; 3]; w * h];
     out.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
-        if y == 0 || y + 1 >= h || w < 3 {
+        if y < 2 || y + 2 >= h || w < 5 {
             for (x, px) in row.iter_mut().enumerate() {
                 *px = demosaic_pixel(mosaic, cfa, x, y);
             }
             return;
         }
-        let (up, mid, down) = (
-            &m[(y - 1) * w..y * w],
-            &m[y * w..(y + 1) * w],
-            &m[(y + 1) * w..(y + 2) * w],
-        );
-        // Colour of the first two sites in this row and of the row's horizontal neighbours.
+        let r = |dy: isize| &m[(y as isize + dy) as usize * w..(y as isize + dy + 1) as usize * w];
+        let (uu, u, c, d, dd) = (r(-2), r(-1), r(0), r(1), r(2));
+        // Colour of the first two sites in this row.
         let site = [idx(cfa.channel(0, y)), idx(cfa.channel(1, y))];
-        for x in 1..w - 1 {
+        for x in 2..w - 2 {
             let own = site[x & 1];
-            let v = mid[x];
-            let cross = 0.25 * (mid[x - 1] + mid[x + 1] + up[x] + down[x]);
-            let diag = 0.25 * (up[x - 1] + up[x + 1] + down[x - 1] + down[x + 1]);
-            let horiz = 0.5 * (mid[x - 1] + mid[x + 1]);
-            let vert = 0.5 * (up[x] + down[x]);
+            let v = c[x];
+            let axial2 = c[x - 2] + c[x + 2] + uu[x] + dd[x];
+            let cross = c[x - 1] + c[x + 1] + u[x] + d[x];
+            let diag = u[x - 1] + u[x + 1] + d[x - 1] + d[x + 1];
+            let (h2, v2) = (c[x - 2] + c[x + 2], uu[x] + dd[x]);
+            let at = |num: f32| (num / 8.0).max(0.0);
             row[x] = match own {
-                0 => [v, cross, diag],
-                2 => [diag, cross, v],
+                0 | 2 => {
+                    let g = at(4.0 * v + 2.0 * cross - axial2);
+                    let opposite = at(6.0 * v + 2.0 * diag - 1.5 * axial2);
+                    if own == 0 {
+                        [v, g, opposite]
+                    } else {
+                        [opposite, g, v]
+                    }
+                }
                 // Green: the horizontal neighbours carry this row's other colour.
                 _ => {
-                    let h_colour = site[(x + 1) & 1];
-                    if h_colour == 0 {
+                    let horiz = at(5.0 * v + 4.0 * (c[x - 1] + c[x + 1]) - h2 + 0.5 * v2 - diag);
+                    let vert = at(5.0 * v + 4.0 * (u[x] + d[x]) - v2 + 0.5 * h2 - diag);
+                    if site[(x + 1) & 1] == 0 {
                         [horiz, v, vert]
                     } else {
                         [vert, v, horiz]
@@ -82,8 +84,9 @@ pub fn demosaic(mosaic: &BayerPlane<f32>, cfa: Cfa) -> RgbF32Image {
                 }
             };
         }
-        row[0] = demosaic_pixel(mosaic, cfa, 0, y);
-        row[w - 1] = demosaic_pixel(mosaic, cfa, w - 1, y);
+        for x in [0, 1, w - 2, w - 1] {
+            row[x] = demosaic_pixel(mosaic, cfa, x, y);
+        }
     });
     Plane::from_vec(w, h, out)
 }
@@ -342,23 +345,59 @@ mod tests {
     }
 
     #[test]
-    fn fast_demosaic_equals_the_generic_rule() {
-        let mut rng = calotype_image::synth::Rng::new(4);
-        let m = Plane::from_vec(9, 7, (0..63).map(|_| rng.uniform()).collect());
+    fn demosaic_is_exact_on_a_grey_ramp_and_beats_bilinear_on_fine_detail() {
+        let (w, h) = (16, 12);
         for cfa in [Cfa::Rggb, Cfa::Grbg, Cfa::Gbrg, Cfa::Bggr] {
-            let fast = demosaic(&m, cfa);
-            for y in 0..7 {
-                for x in 0..9 {
-                    let a = fast.get(x, y);
-                    let b = demosaic_pixel(&m, cfa, x, y);
-                    for c in 0..3 {
-                        assert!(
-                            (a[c] - b[c]).abs() < 1e-6,
-                            "{cfa:?} ({x},{y}) channel {c}: {a:?} vs {b:?}"
-                        );
-                    }
+            // A grey ramp: every channel equal, linear in x and y; its Laplacian is zero.
+            let ramp = Plane::from_vec(
+                w,
+                h,
+                (0..w * h)
+                    .map(|i| 0.1 + 0.01 * (i % w) as f32 + 0.02 * (i / w) as f32)
+                    .collect(),
+            );
+            let out = demosaic(&ramp, cfa);
+            for y in 2..h - 2 {
+                for x in 2..w - 2 {
+                    let t = ramp.get(x, y);
+                    assert!(
+                        out.get(x, y).iter().all(|v| (v - t).abs() < 1e-5),
+                        "{cfa:?} ({x},{y})"
+                    );
                 }
             }
+            // Fine grey detail (period 5 px in x and y): bilinear smears it, MHC keeps more.
+            let step = Plane::from_vec(
+                w,
+                h,
+                (0..w * h)
+                    .map(|i| {
+                        let (x, y) = ((i % w) as f32, (i / w) as f32);
+                        0.5 + 0.2 * (x * std::f32::consts::TAU / 5.0).sin()
+                            + 0.2 * (y * std::f32::consts::TAU / 5.0).sin()
+                    })
+                    .collect(),
+            );
+            let mhc = demosaic(&step, cfa);
+            let err = |f: &dyn Fn(usize, usize) -> [f32; 3]| -> f32 {
+                (2..h - 2)
+                    .flat_map(|y| (2..w - 2).map(move |x| (x, y)))
+                    .map(|(x, y)| {
+                        f(x, y)
+                            .iter()
+                            .map(|v| (v - step.get(x, y)).abs())
+                            .sum::<f32>()
+                    })
+                    .sum()
+            };
+            let (e_mhc, e_bil) = (
+                err(&|x, y| mhc.get(x, y)),
+                err(&|x, y| demosaic_pixel(&step, cfa, x, y)),
+            );
+            assert!(
+                e_mhc < 0.6 * e_bil,
+                "{cfa:?}: MHC {e_mhc} vs bilinear {e_bil}"
+            );
         }
     }
 

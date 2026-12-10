@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.features.capturephoto.api
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
@@ -19,6 +20,7 @@ import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.ml.OnDeviceModels
 import com.codeaiforge.calotype.shared.ml.RgbImage
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -129,6 +131,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 report(result.recordJson, t1 - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
                 saveBefore(frames, photo, result.recordJson, rotation)
+                if (appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) saveBurst(frames, photo)
             }
         } catch (
             // Any failure (camera, core, storage) must resume RAW and tell the user.
@@ -183,6 +186,21 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             @Suppress("TooGenericExceptionCaught") e: Exception
         ) {
             Log.w(TAG, "before image failed", e)
+        }
+    }
+
+    /**
+     * Debug builds only: the RAW burst as DNGs in files/bursts/<photo>/, for tuning the pipeline
+     * on the desktop (tools/scripts/pull-bursts.sh). App-private, never in the gallery.
+     */
+    private fun saveBurst(frames: CopiedFrames, photo: Photo) {
+        try {
+            val dir = File(appContext.getExternalFilesDir("bursts"), photo.name).apply { mkdirs() }
+            Log.i(TAG, "capture: saved ${frames.saveDngs(dir.path)} DNGs to bursts/${dir.name}")
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception
+        ) {
+            Log.w(TAG, "burst save failed", e)
         }
     }
 

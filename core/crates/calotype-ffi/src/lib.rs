@@ -319,6 +319,17 @@ impl CopiedFrames {
         }
     }
 
+    /// Writes every frame as a DNG (`00.dng`, `01.dng`, …) into `dir`, which must exist. For
+    /// debug builds: real bursts to tune the pipeline on the desktop (tools/scripts/pull-bursts.sh).
+    pub fn save_dngs(&self, dir: String) -> Result<u32, FfiError> {
+        for (i, f) in self.frames.iter().enumerate() {
+            let path = std::path::Path::new(&dir).join(format!("{i:02}.dng"));
+            calotype_dng::write_dng(&path, f)
+                .map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+        }
+        Ok(self.frames.len() as u32)
+    }
+
     /// The "before" of the review screen's comparison: frame `reference` developed on its own
     /// (no merge), at most `max_side` pixels on its longer side.
     pub fn develop_single(
@@ -628,5 +639,38 @@ mod tests {
         let d = box_downscale(&img, 2);
         assert_eq!((d.width, d.height), (1, 1));
         assert_eq!(d.data[0], [6, 10, 20]);
+    }
+
+    #[test]
+    fn saved_dngs_read_back_as_the_same_frames() {
+        let spec = BurstSpec {
+            width: 32,
+            height: 24,
+            frames: 2,
+            cfa: Cfa::Rggb,
+            max_shift: 1.0,
+            exposure: 0.5,
+            noise: [0.002, 0.0004],
+            seed: 4,
+            moving_square: false,
+        };
+        let (frames, _) = synth::burst(&Waves::new(3), &spec);
+        let dir = std::env::temp_dir().join(format!("calotype-ffi-dng-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copied = CopiedFrames {
+            frames: frames.clone(),
+        };
+        assert_eq!(
+            copied
+                .save_dngs(dir.to_string_lossy().into_owned())
+                .unwrap(),
+            2
+        );
+        let back = calotype_dng::read_dng(dir.join("01.dng")).unwrap();
+        assert_eq!(
+            (back.data, back.cfa),
+            (frames[1].data.clone(), frames[1].cfa)
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

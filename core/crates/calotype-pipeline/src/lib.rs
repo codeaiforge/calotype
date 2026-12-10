@@ -102,8 +102,7 @@ struct Guides {
     skin: Plane<f32>,
     /// Where the skin boost applies (see [`local::skin_weight`]).
     weight: Plane<f32>,
-    /// 1 on confirmed faces, 0 elsewhere.
-    faces: Plane<f32>,
+    /// Face boxes the skin mask agrees with; the skin lift needs at least one.
     confirmed: usize,
     rejected: usize,
 }
@@ -125,23 +124,19 @@ impl Guides {
             let (xs, ys) = (span(f.x0, f.x1, w), span(f.y0, f.y1, h));
             ys.flat_map(move |y| xs.clone().map(move |x| (x, y)))
         };
-        let mut face_plane = Plane::new(w, h, 0.0f32);
-        let mut confirmed = 0;
-        for f in faces {
-            let (sum, n) = cells(f).fold((0.0, 0), |(s, n), (x, y)| (s + skin.get(x, y), n + 1));
-            if n > 0 && sum / n as f32 >= FACE_MIN_SKIN {
-                confirmed += 1;
-                for (x, y) in cells(f) {
-                    face_plane.data[y * w + x] = 1.0;
-                }
-            }
-        }
+        let confirmed = faces
+            .iter()
+            .filter(|f| {
+                let (sum, n) =
+                    cells(f).fold((0.0, 0), |(s, n), (x, y)| (s + skin.get(x, y), n + 1));
+                n > 0 && sum / n as f32 >= FACE_MIN_SKIN
+            })
+            .count();
         // Upright → sensor: the inverse of the develop's final rotation.
         let back = (360 - rotation_degrees % 360) % 360;
         Self {
             skin: skin.rotated(back),
             weight: local::blur(&local::skin_weight(skin), GUIDE_BLUR).rotated(back),
-            faces: local::blur(&face_plane, GUIDE_BLUR).rotated(back),
             confirmed,
             rejected: faces.len() - confirmed,
         }
@@ -329,7 +324,7 @@ pub fn develop(
     let rgb = rec.step("demosaic", move || {
         (
             calotype_finish::demosaic(&mosaic, reference.cfa),
-            json!({ "method": "bilinear", "cfa": reference.cfa }),
+            json!({ "method": "malvar-he-cutler", "cfa": reference.cfa }),
         )
     });
     // Masks in the sensor's orientation, for white balance, tone and sharpening.
@@ -372,14 +367,20 @@ pub fn develop(
     });
     let boost = guides.as_ref().map(|g| {
         rec.step("tone_skin", || {
-            let e = local::skin_exposure(&rgb, &colour, gain, &g.skin);
+            let mut e = local::skin_exposure(&rgb, &colour, gain, &g.skin);
+            if g.confirmed == 0 && e.fallback.is_none() {
+                // Skin without a face (arms, wood tones the mask took for skin): leave it.
+                (e.boost, e.fallback) = (1.0, Some("no face confirmed"));
+            }
             let p = json!({
                 "applied": e.fallback.is_none() && e.boost > 1.0,
                 "fallback": e.fallback,
                 "extra_gain": e.boost,
                 "skin_coverage": e.coverage,
                 "mask_confidence": e.confidence,
-                "rule": "lift skin below linear 0.08 towards it, at most 1 stop; never darken",
+                "faces_confirmed": g.confirmed,
+                "faces_rejected": g.rejected,
+                "rule": "with a face confirmed, lift skin below linear 0.08 towards it, at most 1 stop; never darken",
             });
             (e.boost, p)
         })
@@ -405,19 +406,14 @@ pub fn develop(
         )
     });
     rec.step("sharpen", || {
-        let faces = guides
-            .as_ref()
-            .filter(|g| g.confirmed > 0)
-            .map(|g| &g.faces);
-        local::sharpen(&mut image, faces);
+        local::sharpen(&mut image);
         (
             (),
             json!({
-                "method": "unsharp mask, 3×3 on sRGB luma",
+                "method": "unsharp mask on sRGB luma, same on faces",
                 "amount": local::SHARPEN,
-                "faces_amount": local::SHARPEN_FACES,
-                "faces_confirmed": guides.as_ref().map_or(0, |g| g.confirmed),
-                "faces_rejected": guides.as_ref().map_or(aux.faces.len(), |g| g.rejected),
+                "sigma_px": local::SHARPEN_SIGMA,
+                "coring_16bit": local::SHARPEN_CORING,
                 "skin_smoothing": false,
             }),
         )
@@ -547,10 +543,12 @@ mod tests {
         // Dark scene with two bright sensor rows, so the global gain stays near 1.
         let mut f = frame(80);
         f.data = Plane::from_vec(
-            32,
-            24,
-            (0..32 * 24)
-                .map(|i| if i < 64 { 1000 } else { 80 })
+            96,
+            72,
+            // Large enough that the sharpening's halo (σ 1.5 px) around the bright rows stays
+            // out of the measured bands.
+            (0..96 * 72)
+                .map(|i| if i < 2 * 96 { 1000 } else { 80 })
                 .collect(),
         );
         let mut skin = Plane::new(64, 64, 0.0f32);
@@ -601,8 +599,8 @@ mod tests {
             assert_eq!(step("tone_skin")["applied"], Value::Bool(true));
             assert_eq!(
                 (
-                    step("sharpen")["faces_confirmed"].as_u64(),
-                    step("sharpen")["faces_rejected"].as_u64()
+                    step("tone_skin")["faces_confirmed"].as_u64(),
+                    step("tone_skin")["faces_rejected"].as_u64()
                 ),
                 (Some(1), Some(1))
             );

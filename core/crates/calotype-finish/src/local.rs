@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Mask-guided finishing: skin-aware exposure and face-aware sharpening.
+//! Mask-guided finishing (skin-aware exposure) and sharpening.
 //!
 //! Masks are small planes (the segmenter's 256 × 256) that cover the whole image in the sensor's
 //! orientation; they are sampled bilinearly, so their edges stay soft at full size. Nothing here
-//! smooths skin: the merge is the only denoise, and faces get gentler sharpening, not blur.
+//! smooths skin: the merge is the only denoise, and faces are sharpened like the rest (#34).
 
 use calotype_image::{Plane, Rgb16Image, RgbF32Image};
 use rayon::prelude::*;
@@ -21,9 +21,13 @@ const MIN_COVERAGE: f32 = 0.005;
 /// weakest on Monk skin tones 9–10) and exposure stays global.
 const MIN_CONFIDENCE: f32 = 0.75;
 
-/// Unsharp-mask amounts on sRGB luma: everywhere, and on confirmed faces.
-pub const SHARPEN: f32 = 0.5;
-pub const SHARPEN_FACES: f32 = 0.2;
+/// Unsharp mask on sRGB luma: strength and Gaussian σ in pixels. Tuned on the indoor face test
+/// (#34, docs/tests/face-test.md): σ 2.5 or strength 3 start to look gritty.
+pub const SHARPEN: f32 = 2.0;
+pub const SHARPEN_SIGMA: f32 = 1.5;
+/// Coring: luma differences below this (16-bit; about 1.5 of 255 levels) are grain, not detail,
+/// and are left alone, so sharpening does not amplify the noise the merge left.
+pub const SHARPEN_CORING: f32 = 385.0;
 
 /// Bilinear sample of `p`, which covers a `w` × `h` image, at that image's pixel (x, y).
 #[inline]
@@ -125,42 +129,52 @@ pub fn blur(p: &Plane<f32>, radius: usize) -> Plane<f32> {
     Plane::from_vec(w, h, data)
 }
 
-/// Unsharp mask on sRGB luma, in place: each channel moves by `amount × (Y − blur₃ₓ₃(Y))`.
-/// `amount` is sampled per pixel from `faces` (0..=1): [`SHARPEN`] outside faces, down to
-/// [`SHARPEN_FACES`] on them.
-pub fn sharpen(img: &mut Rgb16Image, faces: Option<&Plane<f32>>) {
+/// Unsharp mask on sRGB luma, in place: each channel moves by `SHARPEN × core(Y − gaussian_σ(Y))`,
+/// where `core` shrinks the difference towards 0 by [`SHARPEN_CORING`]. The same everywhere,
+/// faces included.
+pub fn sharpen(img: &mut Rgb16Image) {
     let (w, h) = (img.width, img.height);
     if w < 3 || h < 3 {
         return;
     }
-    let y: Vec<f32> = img
-        .data
-        .par_iter()
-        .map(|p| luma(p.map(f32::from)))
+    let r = ((3.0 * SHARPEN_SIGMA).ceil() as usize).max(1);
+    let k: Vec<f32> = (0..=2 * r)
+        .map(|i| (-((i as f32 - r as f32).powi(2)) / (2.0 * SHARPEN_SIGMA * SHARPEN_SIGMA)).exp())
         .collect();
-    img.data
+    let norm: f32 = k.iter().sum();
+    let k: Vec<f32> = k.into_iter().map(|v| v / norm).collect();
+    // One full-size buffer only (memory traffic is the cost on the phone): the horizontal blur
+    // of the luma. Each pass is multiply-adds over contiguous runs, one per tap, which vectorise.
+    let mut horiz = vec![0.0f32; w * h];
+    horiz
         .par_chunks_mut(w)
-        .enumerate()
-        .for_each(|(row, px)| {
-            let (up, down) = (row.saturating_sub(1), (row + 1).min(h - 1));
-            for (x, p) in px.iter_mut().enumerate() {
-                let (l, r) = (x.saturating_sub(1), (x + 1).min(w - 1));
-                let at = |xx: usize, yy: usize| y[yy * w + xx];
-                // [1 2 1] ⊗ [1 2 1] / 16
-                let blurred = (at(l, up)
-                    + 2.0 * at(x, up)
-                    + at(r, up)
-                    + 2.0 * (at(l, row) + 2.0 * at(x, row) + at(r, row))
-                    + at(l, down)
-                    + 2.0 * at(x, down)
-                    + at(r, down))
-                    / 16.0;
-                let face = faces.map_or(0.0, |f| sample(f, x, row, w, h));
-                let amount = SHARPEN + (SHARPEN_FACES - SHARPEN) * face;
-                let d = amount * (at(x, row) - blurred);
-                *p = p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16);
+        .zip(img.data.par_chunks(w))
+        .for_each(|(out, px)| {
+            // The row's luma, padded by r clamped samples at each end.
+            let padded: Vec<f32> = (0..w + 2 * r)
+                .map(|i| luma(px[i.saturating_sub(r).min(w - 1)].map(f32::from)))
+                .collect();
+            for (j, kj) in k.iter().enumerate() {
+                for (o, v) in out.iter_mut().zip(&padded[j..j + w]) {
+                    *o += kj * v;
+                }
             }
         });
+    // Vertical blur of one row at a time, applied to that row straight away.
+    img.data.par_chunks_mut(w).enumerate().for_each(|(yy, px)| {
+        let mut blurred = vec![0.0f32; w];
+        for (j, kj) in k.iter().enumerate() {
+            let sy = (yy + j).saturating_sub(r).min(h - 1);
+            for (o, v) in blurred.iter_mut().zip(&horiz[sy * w..(sy + 1) * w]) {
+                *o += kj * v;
+            }
+        }
+        for (p, b) in px.iter_mut().zip(&blurred) {
+            let diff = luma(p.map(f32::from)) - b;
+            let d = SHARPEN * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0);
+            *p = p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16);
+        }
+    });
 }
 
 #[cfg(test)]
@@ -204,22 +218,33 @@ mod tests {
     }
 
     #[test]
-    fn sharpen_leaves_flat_areas_and_is_gentler_on_faces() {
-        let mut flat = Plane::new(8, 8, [30000u16; 3]);
-        sharpen(&mut flat, None);
+    fn sharpen_leaves_flat_areas_and_overshoots_edges() {
+        let mut flat = Plane::new(16, 16, [30000u16; 3]);
+        sharpen(&mut flat);
         assert!(flat.data.iter().all(|p| *p == [30000; 3]));
 
-        let edge = Plane::from_vec(
-            8,
-            8,
-            (0..64)
-                .map(|i| if i % 8 < 4 { [20000u16; 3] } else { [40000; 3] })
+        let mut edge = Plane::from_vec(
+            16,
+            16,
+            (0..256)
+                .map(|i| {
+                    if i % 16 < 8 {
+                        [20000u16; 3]
+                    } else {
+                        [40000; 3]
+                    }
+                })
                 .collect(),
         );
-        let (mut open, mut face) = (edge.clone(), edge.clone());
-        sharpen(&mut open, None);
-        sharpen(&mut face, Some(&Plane::new(2, 2, 1.0)));
-        let overshoot = |p: &Rgb16Image| p.get(4, 4)[1] - 40000;
-        assert!(overshoot(&open) > overshoot(&face) && overshoot(&face) > 0);
+        sharpen(&mut edge);
+        assert!(
+            edge.get(8, 8)[1] > 40000 && edge.get(7, 8)[1] < 20000,
+            "edge gains contrast"
+        );
+        assert_eq!(
+            edge.get(0, 8),
+            [20000; 3],
+            "far from the edge nothing moves"
+        );
     }
 }

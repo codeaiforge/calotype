@@ -206,3 +206,14 @@ Face detector and person segmenter (models/README.md) run on a 512 px preview th
 | preview + both models (warm) | 279 ms |
 | **Develop total, models included** | **4.25 s**: budget ≤ 4.5 s, met |
 | **Peak native heap** | **557 MB**: budget ≤ 700 MB |
+
+### M8 #34: Malvar-He-Cutler demosaic and wider sharpening (Redmi, back camera, 12 frames)
+The σ 1.5 px unsharp mask first cost 389 ms (three full-size float buffers); fused into one
+buffer with vectorised passes it costs about 145 ms, with identical output.
+
+| Step | Before (#33) | After |
+|---|---|---|
+| demosaic (bilinear → MHC) | 81–94 ms | 97–105 ms |
+| sharpen (3×3 → σ 1.5 px, coring) | 112–117 ms | 143–149 ms |
+| **Develop total, models included** | **4.20 s** | **4.12 s** (settled shot; 4.94 s on the first): budget ≤ 4.5 s, met |
+| **Peak native heap** | **558 MB** | **559 MB**: budget ≤ 700 MB |
