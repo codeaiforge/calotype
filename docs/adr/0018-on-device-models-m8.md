@@ -25,8 +25,11 @@ Candidates checked on 2026-12-10:
   0.10 M parameters) and the multi-class selfie segmenter (float32, 4.07 M parameters).
 - Tone mapping becomes skin-aware; sky-aware tone mapping waits for a model whose weights and training
   data allow commercial use.
-- White balance keeps the camera's as-shot estimate and gains FFCC (Fast Fourier Color Constancy,
-  Apache-2.0 reference code) in the Rust core, which is not a neural network.
+- White balance keeps the camera's as-shot estimate, refined by shades-of-grey (Finlayson & Trezzi,
+  Minkowski p = 6) in the Rust core: not learned, so it needs no training data. Skin pixels are left
+  out of the estimate, and the result moves at most halfway (in log space) and 25 % per channel from
+  the camera's estimate. FFCC was considered and rejected: its filters must be trained on a labelled
+  colour-constancy set, and the public ones are for research use only (see Context).
 - **Precision:** ADR-0007's "int8" is relaxed to "as published, at most float32, and ≤ ~10 M parameters".
   The LiteRT GPU delegate computes in float16 either way; post-training quantisation of these files would
   need Google's training graphs and calibration data we do not have, and would change results that the

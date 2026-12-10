@@ -7,6 +7,7 @@ use std::time::Instant;
 use std::sync::OnceLock;
 
 use calotype_align::AlignParams;
+use calotype_finish::local;
 use calotype_gpu::{Backend, CpuBackend, GpuReport};
 use calotype_image::{Cfa, Plane, RawFrame, Rgb16Image};
 use calotype_merge::MergeParams;
@@ -92,6 +93,59 @@ pub struct FaceBox {
     pub x1: f32,
     pub y1: f32,
     pub score: f32,
+}
+
+/// The models' outputs as finishing uses them: planes the size of the skin mask, turned from the
+/// upright preview back to the sensor's orientation, blurred so they fade over many pixels.
+struct Guides {
+    /// Skin probability, as measured (for the exposure decision).
+    skin: Plane<f32>,
+    /// Where the skin boost applies (see [`local::skin_weight`]).
+    weight: Plane<f32>,
+    /// 1 on confirmed faces, 0 elsewhere.
+    faces: Plane<f32>,
+    confirmed: usize,
+    rejected: usize,
+}
+
+/// A face box counts only where the segmenter agrees there is skin: the detector also fires on
+/// animals and printed patterns.
+const FACE_MIN_SKIN: f32 = 0.3;
+/// Mask blur radius in mask pixels: about 1/50 of the frame.
+const GUIDE_BLUR: usize = 5;
+
+impl Guides {
+    fn new(skin: &Plane<f32>, faces: &[FaceBox], rotation_degrees: u16) -> Self {
+        let (w, h) = (skin.width, skin.height);
+        let cells = |f: &FaceBox| {
+            let span = |a: f32, b: f32, n: usize| {
+                let lo = (a.clamp(0.0, 1.0) * n as f32) as usize;
+                lo..((b.clamp(0.0, 1.0) * n as f32).ceil() as usize).clamp(lo, n)
+            };
+            let (xs, ys) = (span(f.x0, f.x1, w), span(f.y0, f.y1, h));
+            ys.flat_map(move |y| xs.clone().map(move |x| (x, y)))
+        };
+        let mut face_plane = Plane::new(w, h, 0.0f32);
+        let mut confirmed = 0;
+        for f in faces {
+            let (sum, n) = cells(f).fold((0.0, 0), |(s, n), (x, y)| (s + skin.get(x, y), n + 1));
+            if n > 0 && sum / n as f32 >= FACE_MIN_SKIN {
+                confirmed += 1;
+                for (x, y) in cells(f) {
+                    face_plane.data[y * w + x] = 1.0;
+                }
+            }
+        }
+        // Upright → sensor: the inverse of the develop's final rotation.
+        let back = (360 - rotation_degrees % 360) % 360;
+        Self {
+            skin: skin.rotated(back),
+            weight: local::blur(&local::skin_weight(skin), GUIDE_BLUR).rotated(back),
+            faces: local::blur(&face_plane, GUIDE_BLUR).rotated(back),
+            confirmed,
+            rejected: faces.len() - confirmed,
+        }
+    }
 }
 
 /// A small, upright sRGB view of a RAW frame for the on-device models: 2×2 quads averaged into
@@ -278,19 +332,35 @@ pub fn develop(
             json!({ "method": "bilinear", "cfa": reference.cfa }),
         )
     });
-    let neutral = aux.illuminant.unwrap_or(reference.as_shot_neutral);
+    // Masks in the sensor's orientation, for white balance, tone and sharpening.
+    let guides = aux
+        .skin
+        .as_ref()
+        .map(|skin| Guides::new(skin, &aux.faces, settings.rotation_degrees));
     // WB + CCM, tone and encode run as one pass over the image in "encode"; the earlier steps
     // decide their parameters, so each keeps its record entry.
     let colour = rec.step("white_balance_ccm", || {
-        let c = calotype_finish::Colour::new(neutral, &reference.color_matrix);
-        let source = if aux.illuminant.is_some() {
-            "ml"
-        } else {
-            "as_shot_neutral"
+        let as_shot = reference.as_shot_neutral;
+        let estimate = calotype_finish::shades_of_grey(&rgb, guides.as_ref().map(|g| &g.skin));
+        let (neutral, source) = match (aux.illuminant, estimate) {
+            (Some(n), _) => (n, "ml"),
+            (None, Some(e)) => (
+                calotype_finish::refine_neutral(as_shot, e),
+                "as_shot_neutral refined by shades_of_grey",
+            ),
+            (None, None) => (as_shot, "as_shot_neutral"),
         };
+        let c = calotype_finish::Colour::new(neutral, &reference.color_matrix);
         (
             c,
-            json!({ "illuminant_source": source, "gains": c.gains, "output": "linear sRGB D65" }),
+            json!({
+                "illuminant_source": source,
+                "as_shot_neutral": as_shot,
+                "shades_of_grey": estimate,
+                "skin_excluded": guides.is_some(),
+                "gains": c.gains,
+                "output": "linear sRGB D65",
+            }),
         )
     });
     let gain = rec.step("tone_global", || {
@@ -300,13 +370,55 @@ pub fn develop(
             json!({ "exposure_gain": gain, "curve": "linear + highlight shoulder above 0.8" }),
         )
     });
-    let image = rec.step("encode", move || {
+    let boost = guides.as_ref().map(|g| {
+        rec.step("tone_skin", || {
+            let e = local::skin_exposure(&rgb, &colour, gain, &g.skin);
+            let p = json!({
+                "applied": e.fallback.is_none() && e.boost > 1.0,
+                "fallback": e.fallback,
+                "extra_gain": e.boost,
+                "skin_coverage": e.coverage,
+                "mask_confidence": e.confidence,
+                "rule": "lift skin below linear 0.08 towards it, at most 1 stop; never darken",
+            });
+            (e.boost, p)
+        })
+    });
+    // No lift, no per-pixel mask sampling: encode stays the plain global pass.
+    let local = guides
+        .as_ref()
+        .zip(boost.filter(|&b| b > 1.0))
+        .map(|(g, b)| (&g.weight, b));
+    let applies = if local.is_some() {
+        vec!["white_balance_ccm", "tone_global", "tone_skin"]
+    } else {
+        vec!["white_balance_ccm", "tone_global"]
+    };
+    let mut image = rec.step("encode", move || {
         (
-            calotype_finish::finish_srgb16(&rgb, &colour, gain),
+            calotype_finish::finish_srgb16_local(&rgb, &colour, gain, local),
             json!({
                 "transfer": "sRGB",
                 "bits": 16,
-                "applies": ["white_balance_ccm", "tone_global"],
+                "applies": applies,
+            }),
+        )
+    });
+    rec.step("sharpen", || {
+        let faces = guides
+            .as_ref()
+            .filter(|g| g.confirmed > 0)
+            .map(|g| &g.faces);
+        local::sharpen(&mut image, faces);
+        (
+            (),
+            json!({
+                "method": "unsharp mask, 3×3 on sRGB luma",
+                "amount": local::SHARPEN,
+                "faces_amount": local::SHARPEN_FACES,
+                "faces_confirmed": guides.as_ref().map_or(0, |g| g.confirmed),
+                "faces_rejected": guides.as_ref().map_or(aux.faces.len(), |g| g.rejected),
+                "skin_smoothing": false,
             }),
         )
     });
@@ -375,7 +487,8 @@ mod tests {
                 "demosaic",
                 "white_balance_ccm",
                 "tone_global",
-                "encode"
+                "encode",
+                "sharpen"
             ]
         );
         assert_eq!(d.record.frames_captured, 1);
@@ -402,7 +515,8 @@ mod tests {
                 "demosaic",
                 "white_balance_ccm",
                 "tone_global",
-                "encode"
+                "encode",
+                "sharpen"
             ]
         );
         assert_eq!(d.record.frames_merged, 3);
@@ -424,5 +538,74 @@ mod tests {
             ),
             Err(DevelopError::MismatchedFrames)
         ));
+    }
+
+    /// Skin marked in the upright top half must brighten the top of the upright photo, whatever
+    /// the rotation: the mask is turned back to the sensor for finishing, then forward again.
+    #[test]
+    fn skin_boost_lands_where_the_models_saw_skin() {
+        // Dark scene with two bright sensor rows, so the global gain stays near 1.
+        let mut f = frame(80);
+        f.data = Plane::from_vec(
+            32,
+            24,
+            (0..32 * 24)
+                .map(|i| if i < 64 { 1000 } else { 80 })
+                .collect(),
+        );
+        let mut skin = Plane::new(64, 64, 0.0f32);
+        skin.data[..64 * 32].fill(0.95);
+        let face = |y0, y1| FaceBox {
+            x0: 0.2,
+            y0,
+            x1: 0.8,
+            y1,
+            score: 0.9,
+        };
+        let aux = AuxInputs {
+            skin: Some(skin),
+            faces: vec![face(0.1, 0.4), face(0.6, 0.9)],
+            ..Default::default()
+        };
+        for rotation in [0, 90, 180, 270] {
+            let settings = Settings {
+                rotation_degrees: rotation,
+                ..Settings::default()
+            };
+            let d = develop(&[f.clone()], &aux, &settings).unwrap();
+            let img = &d.image;
+            let mean = |ys: std::ops::Range<usize>| {
+                let (xs, n) = (img.width / 4..img.width * 3 / 4, ys.len() * img.width / 2);
+                ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+                    .map(|(x, y)| f32::from(img.get(x, y)[1]))
+                    .sum::<f32>()
+                    / n as f32
+            };
+            let (top, bottom) = (
+                mean(img.height / 8..img.height / 3),
+                mean(img.height * 2 / 3..img.height * 7 / 8),
+            );
+            assert!(
+                top > bottom * 1.3,
+                "rotation {rotation}: top {top} bottom {bottom}"
+            );
+            let step = |name| {
+                d.record
+                    .steps
+                    .iter()
+                    .find(|s| s.name == name)
+                    .unwrap()
+                    .params
+                    .clone()
+            };
+            assert_eq!(step("tone_skin")["applied"], Value::Bool(true));
+            assert_eq!(
+                (
+                    step("sharpen")["faces_confirmed"].as_u64(),
+                    step("sharpen")["faces_rejected"].as_u64()
+                ),
+                (Some(1), Some(1))
+            );
+        }
     }
 }

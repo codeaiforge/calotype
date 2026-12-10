@@ -44,4 +44,15 @@ class ModelsTest {
         assertEquals(1f, iou(a, a), 1e-6f)
         assertEquals(0f, iou(a, Face(0.6f, 0.6f, 0.9f, 0.9f, 0.8f)), 0f)
     }
+
+    @Test
+    fun skin_is_the_softmax_share_of_body_and_face_skin() {
+        // Pixel 0: face skin dominates. Pixel 1: all classes equal, so skin is 2 of 6.
+        val logits = floatArrayOf(-2f, -2f, 1f, 3f, -2f, -2f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f)
+        val skin = skinProbability(logits)
+        assertEquals(2, skin.size)
+        val e = listOf(-2f, -2f, 1f, 3f, -2f, -2f).map { kotlin.math.exp(it) }
+        assertEquals((e[2] + e[3]) / e.sum(), skin[0], 1e-6f)
+        assertEquals(1f / 3, skin[1], 1e-6f)
+    }
 }

@@ -31,9 +31,7 @@ class OnDeviceModels(context: Context) : AutoCloseable {
         val (segTensor, _) = toTensor(image, SEGMENTER_INPUT, letterbox = false)
         segIn[0].writeFloat(segTensor)
         segmenter.run(segIn, segOut)
-        val probs = segOut[0].readFloat()
-        // Classes: 0 background, 1 hair, 2 body skin, 3 face skin, 4 clothes, 5 others.
-        val skin = FloatArray(SEGMENTER_INPUT * SEGMENTER_INPUT) { i -> probs[i * CLASSES + BODY_SKIN] + probs[i * CLASSES + FACE_SKIN] }
+        val skin = skinProbability(segOut[0].readFloat())
 
         val (detTensor, placement) = toTensor(image, BlazeFaceShortRange.INPUT, letterbox = true)
         detIn[0].writeFloat(detTensor)
@@ -54,9 +52,6 @@ class OnDeviceModels(context: Context) : AutoCloseable {
         private const val SEGMENTER_FILE = "selfie_multiclass_256x256.tflite"
         private const val DETECTOR_FILE = "blaze_face_short_range.tflite"
         private const val SEGMENTER_INPUT = 256
-        private const val CLASSES = 6
-        private const val BODY_SKIN = 2
-        private const val FACE_SKIN = 3
 
         /** Version strings from the model cards (models/…/README.md). */
         val cards =

@@ -39,6 +39,8 @@ private const val NS_PER_MS = 1e6
 private const val HEAP_SAMPLE_MS = 20L
 private const val BYTES_PER_MB = 1L shl 20
 
+private const val HALF = 0.5f
+
 /** Longer side of the models' preview, in px: above both inputs (256 and 128). */
 private const val PREVIEW_SIDE = 512u
 
@@ -46,6 +48,14 @@ private const val PREVIEW_SIDE = 512u
 private const val BEFORE_MAX_SIDE = 1600u
 
 /** "normalize 562 ms, align 2159 ms (backend), …" from a ProcessingRecord. */
+/** The mask-guided steps' parameters (white balance, skin tone, sharpening), for on-device checks. */
+private fun decisions(record: JSONObject): String {
+    val steps = record.getJSONArray("steps")
+    return (0 until steps.length()).map(steps::getJSONObject)
+        .filter { it.getString("name") in setOf("white_balance_ccm", "tone_skin", "sharpen") }
+        .joinToString("; ") { "${it.getString("name")} ${it.getJSONObject("params")}" }
+}
+
 private fun stepSummary(record: JSONObject): String {
     val steps = record.getJSONArray("steps")
     return (0 until steps.length()).joinToString { i ->
@@ -87,6 +97,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         val start = SystemClock.elapsedRealtimeNanos()
         val taken = camera.takeFrames()
         if (taken.count == 0) {
+            Log.w(TAG, "capture: no frames in the ring")
             camera.resumeRaw()
             mutableStatus.value = CaptureStatus.Failed("No frames yet. Hold on a moment.")
             return false
@@ -138,7 +149,14 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         val preview = frames.preview(PREVIEW_SIDE, rotation)
         val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
         val found = models(appContext).analyse(image)
-        Log.i(TAG, "capture: models found ${found.faces.size} faces in ${SystemClock.elapsedRealtime() - start} ms")
+        Log.i(
+            TAG,
+            "capture: models found ${found.faces.size} faces (scores ${found.faces.map { "%.2f".format(it.score) }}) in " +
+                "${SystemClock.elapsedRealtime() - start} ms; skin max %.2f, share > 0.5 %.3f".format(
+                    found.skin.max(),
+                    found.skin.count { it > HALF }.toFloat() / found.skin.size
+                )
+        )
         MlInputs(
             skinWidth = found.skinWidth.toUInt(),
             skinHeight = found.skinHeight.toUInt(),
@@ -172,6 +190,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private fun report(recordJson: String, copyMs: Long, developMs: Long, saveMs: Long, width: UInt, height: UInt, peakHeap: Long) {
         val record = JSONObject(recordJson)
         Log.i(TAG, "capture: steps " + stepSummary(record))
+        Log.i(TAG, "capture: decisions " + decisions(record))
         Log.i(TAG, "capture: ${CalotypeCore.capabilities()}")
         Log.i(
             TAG,
