@@ -7,6 +7,44 @@ milestone (M1 → 0.1.0 … M9 → 0.9.0).
 
 ## [Unreleased]
 
+## [0.8.0] — 2026-12-10
+
+On-device models and faces (milestone M8): two small vision models run on the phone before each
+photo develops, skin and faces guide finishing, and selfies use the same RAW pipeline. Nothing
+leaves the phone and nothing is generated.
+
+### Added
+
+- **On-device models** (#31, #32): Google MediaPipe's BlazeFace short-range face detector and
+  multi-class selfie segmenter (Apache-2.0, unmodified, with model cards in `models/`), run through
+  LiteRT on the GPU (OpenCL) with a CPU fallback: about 0.3 s per photo, compiled once in the
+  background when the camera opens. The processing record lists both models by name and version.
+- **Skin-aware exposure** (#33): skin left in shadow is lifted by at most one stop, only when a face
+  is confirmed by the skin mask and the mask is confident; otherwise exposure stays global. Skin is
+  never smoothed.
+- **Front camera** (#59, screen 24): a camera switch next to the shutter; the front preview is
+  mirrored, the saved photo is not. Offered only when both cameras give RAW.
+- **Face test** (#34): `tools/scripts/face-test.py` and docs/tests/face-test.md measure face detail
+  and grain against the stock camera on a public-domain portrait.
+- Debug builds save each RAW burst as DNGs for desktop tuning (`tools/scripts/pull-bursts.sh`).
+
+### Changed
+
+- **Demosaic**: Malvar-He-Cutler instead of bilinear, and a wider unsharp mask (σ 1.5 px, strength 2,
+  with coring so grain is not amplified): +9 % face detail in dim light (#34). Develop stays within
+  4.5 s (4.1 s on the Redmi Note 14 5G).
+- **White balance**: the camera's as-shot estimate refined by shades-of-grey, skin left out, moving
+  at most halfway and 25 % per channel (ADR-0018). FFCC was dropped: it needs a training set, and
+  the public ones are for research use only.
+- Goldens regenerated for the new finishing.
+
+### Known limits
+
+- The stock camera still looks crisper on indoor faces (more saturation, local contrast and a darker
+  exposure); tracked in #60 for M9.
+- No sky-aware processing: no sky segmentation model with commercially usable weights and training
+  data exists yet (ADR-0018).
+
 ## [0.7.0] — 2026-12-10
 
 The pages around the camera (milestone M7): review each photo against a single frame, browse your
