@@ -7,6 +7,40 @@ milestone (M1 → 0.1.0 … M9 → 0.9.0).
 
 ## [Unreleased]
 
+## [0.7.0] — 2026-12-10
+
+The pages around the camera (milestone M7): review each photo against a single frame, browse your
+photos, read what was done to them, and see what leaves the phone. Only what works today is shown;
+controls for later features arrive with them.
+
+### Added
+
+- **Review** (screens 2, 14): compare the merged photo with its single frame by dragging across it;
+  a record card and a full record sheet list every processing step from the ProcessingRecord. The
+  single-frame image is developed in the background after each photo is saved (#27).
+- **Delete with Undo** (screen 19): deleting a photo moves it to the phone's trash; "Undo" brings
+  it back for about 6 seconds. Confirmation dialogs are kept for what cannot be undone.
+- **Photos** (screen 8): a grid of your photos, newest first, opened from the thumbnail next to the
+  shutter (#28).
+- **Settings** (screen 9): "Show what was done to each photo", and a way to Privacy & legal; the
+  viewfinder's overlay choices are now remembered (#28).
+- **Privacy & legal** (screen 16): what leaves the phone (nothing; the app does not even request
+  internet access), the open-source licences of the Android and Rust code, and "Delete all app data"
+  (screen 20) (#29).
+- **First launch and camera access off** (screens 6, 11): why Calotype needs the camera, and a way
+  back when access was refused (#30).
+- The processing record includes the JPEG encoding, so its step times add up to the whole develop.
+
+### Fixed
+
+- Bold and semibold text drew as regular on the Redmi Note 14 5G: the app now ships one font file
+  per weight instead of variable fonts.
+
+### Changed
+
+- The online opt-in (screen 17) moved to M9 with the online description (#57); the location
+  explanation (screen 18) waits for location capture (#58).
+
 ## [0.6.1] — 2026-12-10
 
 Faster developing (milestone M6.1): a 12 × 12 MP photo develops in 4.2 s on the Redmi Note 14 5G
