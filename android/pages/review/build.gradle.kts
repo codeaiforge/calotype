@@ -9,4 +9,5 @@ dependencies {
     implementation(project(":entities:photo"))
     implementation(project(":entities:processing-record"))
     implementation(project(":shared:gl"))
+    implementation(project(":shared:config"))
 }

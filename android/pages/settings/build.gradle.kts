@@ -4,8 +4,6 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":features:toggle-overlays"))
-    implementation(project(":features:manage-storage"))
-    implementation(project(":entities:consent"))
-    implementation(project(":entities:overlay-settings"))
+    implementation(project(":entities:processing-record"))
+    implementation(project(":shared:config"))
 }

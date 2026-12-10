@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Viewfinder / Top bar / Settings / icon/sliders (node 4:16), 20×20. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="20"
+    android:viewportHeight="20">
+    <path android:pathData="M3.33333,5.83333H11.6667" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M15,5.83333H16.6667" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M15,5.83333C15,6.75381 14.2538,7.5 13.3333,7.5C12.4129,7.5 11.6667,6.75381 11.6667,5.83333C11.6667,4.91286 12.4129,4.16667 13.3333,4.16667C14.2538,4.16667 15,4.91286 15,5.83333Z" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M3.33333,14.1667H6.66667" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M10,14.1667H16.6667" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M10,14.1667C10,15.0871 9.25381,15.8333 8.33333,15.8333C7.41286,15.8333 6.66667,15.0871 6.66667,14.1667C6.66667,13.2462 7.41286,12.5 8.33333,12.5C9.25381,12.5 10,13.2462 10,14.1667Z" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

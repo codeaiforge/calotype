@@ -61,3 +61,6 @@ fun RecordSummary.shutterText(): String {
 fun RecordSummary.processingText(): String = "%.1f s on device".format(processingMs / MS_PER_S)
 
 private const val MS_PER_S = 1000.0
+
+/** Settings › Honesty › "Show what was done to each photo" (shared/config flag, on by default). */
+const val SHOW_RECORD_FLAG = "show_record"

@@ -42,7 +42,7 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * steadiness estimate, which comes with the capture tuning. The front-camera button arrives with
  * lens switching.
  *
- * [onOpenLatest] shows the newest photo's [thumbnail] in the "Open photos" slot (node 4:82);
+ * [onOpenPhotos] shows the newest photo's [thumbnail] in the "Open photos" slot (node 4:82);
  * without photos the slot stays empty.
  */
 @Composable
@@ -52,7 +52,7 @@ fun ShutterBar(
     onShutter: () -> Unit,
     modifier: Modifier = Modifier,
     thumbnail: ImageBitmap? = null,
-    onOpenLatest: (() -> Unit)? = null
+    onOpenPhotos: (() -> Unit)? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -60,7 +60,7 @@ fun ShutterBar(
         modifier = modifier.fillMaxWidth()
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            if (onOpenLatest != null) {
+            if (onOpenPhotos != null) {
                 Box(
                     Modifier
                         .align(Alignment.CenterStart)
@@ -69,8 +69,8 @@ fun ShutterBar(
                         .clip(RoundedCornerShape(CalotypeRadius.R12))
                         .background(CalotypeColor.BorderDefault)
                         .border(2.dp, CalotypeColor.BorderStrong, RoundedCornerShape(CalotypeRadius.R12))
-                        .clickable(role = Role.Button, onClick = onOpenLatest)
-                        .semantics { contentDescription = "Open latest photo" }
+                        .clickable(role = Role.Button, onClick = onOpenPhotos)
+                        .semantics { contentDescription = "Open photos" }
                 ) {
                     thumbnail?.let {
                         Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())

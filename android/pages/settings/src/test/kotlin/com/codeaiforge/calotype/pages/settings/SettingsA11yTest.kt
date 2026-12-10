@@ -1,0 +1,47 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.pages.settings
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.codeaiforge.calotype.pages.settings.ui.SettingsScreen
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
+import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** fsd-guide rule 7: TalkBack labels and 48 dp touch targets on the Settings page. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w390dp-h844dp-xxhdpi")
+class SettingsA11yTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun switches_are_labelled_large_and_report_state() {
+        compose.setContent {
+            CalotypeTheme {
+                var show by remember { mutableStateOf(true) }
+                SettingsScreen(show, { show = it }, onBack = {})
+            }
+        }
+        val record = compose.onNodeWithContentDescription("Show what was done to each photo")
+        record.assertHeightIsAtLeast(MinTouchTarget).assertIsOn()
+        compose.onRoot().captureRoboImage("src/test/screenshots/settings.png")
+        record.performClick().assertIsOff()
+        compose.onNodeWithContentDescription("Back").assertHeightIsAtLeast(MinTouchTarget)
+    }
+}

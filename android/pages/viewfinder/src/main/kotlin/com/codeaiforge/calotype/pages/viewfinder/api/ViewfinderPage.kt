@@ -18,11 +18,13 @@ import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
+import com.codeaiforge.calotype.entities.overlaysettings.api.loadOverlaySettings
+import com.codeaiforge.calotype.entities.overlaysettings.api.saveOverlaySettings
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
+import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -41,7 +43,7 @@ import kotlinx.coroutines.withContext
  * which is the cold-start budget's end point (docs/performance-budgets.md).
  */
 @Composable
-fun ViewfinderPage(onOpenPhoto: (Photo) -> Unit = {}) {
+fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {}) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val access = rememberCameraAccess()
@@ -51,8 +53,7 @@ fun ViewfinderPage(onOpenPhoto: (Photo) -> Unit = {}) {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
 
     val state by camera.state.collectAsStateWithLifecycle()
-    // ponytail: overlay choices live in memory; persisted with the settings page (M7).
-    var settings by remember { mutableStateOf(OverlaySettings()) }
+    var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
     val roll by rememberDeviceRoll(enabled = settings.level)
     var surface by remember { mutableStateOf<Surface?>(null) }
 
@@ -67,16 +68,14 @@ fun ViewfinderPage(onOpenPhoto: (Photo) -> Unit = {}) {
     val view = LocalView.current
     val latest = rememberLatestPhoto(captureStatus)
 
-    val (message, action) =
-        when {
-            !access.granted -> "Calotype needs the camera to show the viewfinder." to ("Allow camera" to access.request)
-            state is CameraState.Failed -> (state as CameraState.Failed).reason to null
-            else -> null to null
-        }
-
+    val (message, action) = cameraMessage(access, state)
     ViewfinderScreen(
         settings = settings,
-        onSettingsChange = { settings = it },
+        onSettingsChange = {
+            settings = it
+            saveOverlaySettings(context, it)
+        },
+        onOpenSettings = onOpenSettings,
         message = message,
         action = action,
         bottom = {
@@ -85,7 +84,7 @@ fun ViewfinderPage(onOpenPhoto: (Photo) -> Unit = {}) {
                 status = statusText(captureStatus),
                 onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) },
                 thumbnail = latest?.second,
-                onOpenLatest = latest?.let { (photo, _) -> { onOpenPhoto(photo) } }
+                onOpenPhotos = onOpenPhotos.takeIf { latest != null }
             )
         }
     ) {
@@ -104,6 +103,13 @@ fun ViewfinderPage(onOpenPhoto: (Photo) -> Unit = {}) {
             )
         }
     }
+}
+
+/** What the preview area says instead of a picture, and its button, if anything. */
+private fun cameraMessage(access: CameraAccess, state: CameraState): Pair<String?, Pair<String, () -> Unit>?> = when {
+    !access.granted -> "Calotype needs the camera to show the viewfinder." to ("Allow camera" to access.request)
+    state is CameraState.Failed -> state.reason to null
+    else -> null to null
 }
 
 /** The newest photo and its thumbnail: loaded at start, and again after each save. */

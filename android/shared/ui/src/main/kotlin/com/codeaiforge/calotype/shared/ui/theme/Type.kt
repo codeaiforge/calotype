@@ -77,4 +77,7 @@ object CalotypeType {
 
     /** Readout/16 Regular */
     val Readout16Regular = style(SpaceGrotesk, 16, FontWeight.Normal)
+
+    /** Readout/24 Semibold (Figma style uses Space Grotesk Bold 700): page titles */
+    val Readout24Semibold = style(SpaceGrotesk, 24, FontWeight.Bold)
 }

@@ -5,7 +5,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,16 +12,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.features.toggleoverlays.api.OverlayToggles
+import com.codeaiforge.calotype.shared.ui.R
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
@@ -42,11 +46,22 @@ internal fun ViewfinderScreen(
     message: String?,
     action: Pair<String, () -> Unit>?,
     bottom: @Composable () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
     preview: @Composable () -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
-        // Top bar: flash and settings controls arrive with their features.
-        Spacer(Modifier.statusBarsPadding().height(44.dp))
+        // Top bar (node 4:3): settings at the right; flash and the exposure readout arrive with
+        // their features.
+        Box(Modifier.statusBarsPadding().fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
+            IconButton(onClick = onOpenSettings, modifier = Modifier.padding(end = 6.dp).size(MinTouchTarget)) {
+                Icon(
+                    painterResource(R.drawable.ic_sliders),
+                    contentDescription = "Settings",
+                    tint = CalotypeColor.TextPrimary,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
         OverlayToggles(settings, onSettingsChange, Modifier.height(46.dp))
         Box(
             contentAlignment = Alignment.Center,

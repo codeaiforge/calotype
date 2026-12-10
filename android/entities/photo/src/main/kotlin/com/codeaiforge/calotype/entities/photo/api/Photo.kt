@@ -3,6 +3,7 @@ package com.codeaiforge.calotype.entities.photo.api
 
 import android.content.Context
 import android.net.Uri
+import android.text.format.DateUtils
 import com.codeaiforge.calotype.shared.storage.appFile
 import com.codeaiforge.calotype.shared.storage.appFiles
 import com.codeaiforge.calotype.shared.storage.deleteFromGallery
@@ -19,6 +20,19 @@ import java.util.Locale
 data class Photo(val name: String) {
     /** When it was taken, from the name; null for a name this app did not make. */
     val takenAt: Date? get() = runCatching { nameFormat().parse(name.removePrefix(PREFIX)) }.getOrNull()
+
+    /** "Today, 21:52", "Yesterday, 21:52" or "8 Dec, 21:52"; the name if the time is unknown. */
+    val title: String get() {
+        val at = takenAt ?: return name
+        val time = SimpleDateFormat("HH:mm", Locale.getDefault()).format(at)
+        val day =
+            when {
+                DateUtils.isToday(at.time) -> "Today"
+                DateUtils.isToday(at.time + DateUtils.DAY_IN_MILLIS) -> "Yesterday"
+                else -> SimpleDateFormat("d MMM", Locale.getDefault()).format(at)
+            }
+        return "$day, $time"
+    }
 
     companion object {
         private const val PREFIX = "CALOTYPE_"
