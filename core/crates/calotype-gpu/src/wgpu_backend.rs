@@ -17,6 +17,52 @@ pub struct WgpuBackend {
     warp: wgpu::ComputePipeline,
     accumulate: wgpu::ComputePipeline,
     normalize: wgpu::ComputePipeline,
+    down_h: wgpu::ComputePipeline,
+    down_v: wgpu::ComputePipeline,
+    guess_strips: wgpu::ComputePipeline,
+    guess_pick: wgpu::ComputePipeline,
+    search_strips: wgpu::ComputePipeline,
+    search_pick: wgpu::ComputePipeline,
+    refine: wgpu::ComputePipeline,
+}
+
+/// Tile size the alignment kernels are built for, the strips each tile is summed in, and
+/// the guesses per tile (align.wgsl).
+const ALIGN_TILE: usize = 16;
+const STRIPS: usize = 4;
+const GUESSES: usize = 10;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct DownParams {
+    sw: u32,
+    sh: u32,
+    dw: u32,
+    dh: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct LevelParams {
+    w: u32,
+    h: u32,
+    tile: u32,
+    tiles_x: u32,
+    prev_tile: u32,
+    prev_tiles_x: u32,
+    prev_tiles_y: u32,
+    has_prev: u32,
+    radius: i32,
+    refine: u32,
+    med_x: i32,
+    med_y: i32,
+}
+
+/// One pyramid level on the GPU.
+struct GpuPlane {
+    buf: wgpu::Buffer,
+    width: usize,
+    height: usize,
 }
 
 #[repr(C)]
@@ -148,6 +194,22 @@ impl WgpuBackend {
             })
         };
         let (warp, accumulate, normalize) = (pipe("warp"), pipe("accumulate"), pipe("normalize"));
+        let align_module = device.create_shader_module(wgpu::include_wgsl!("align.wgsl"));
+        // Each alignment entry point gets the layout of the bindings it uses.
+        let auto = |entry: &str| {
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(entry),
+                layout: None,
+                module: &align_module,
+                entry_point: Some(entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                cache: None,
+            })
+        };
+        let (down_h, down_v) = (auto("down_h"), auto("down_v"));
+        let (guess_strips, guess_pick) = (auto("guess_strips"), auto("guess_pick"));
+        let (search_strips, search_pick) = (auto("search_strips"), auto("search_pick"));
+        let refine = auto("refine");
         Ok(Self {
             device,
             queue,
@@ -156,6 +218,13 @@ impl WgpuBackend {
             warp,
             accumulate,
             normalize,
+            down_h,
+            down_v,
+            guess_strips,
+            guess_pick,
+            search_strips,
+            search_pick,
+            refine,
         })
     }
 
@@ -174,14 +243,225 @@ impl WgpuBackend {
         }))
         .map_err(|_| (None, "GPU merge panicked".to_string()))?;
         let err = max_rel_error(&gpu.data.data, &cpu.data.data);
-        if err.is_finite() && err < MAX_REL_ERROR {
-            Ok(err)
-        } else {
-            Err((
+        if !(err.is_finite() && err < MAX_REL_ERROR) {
+            return Err((
                 Some(err),
                 format!("self-test failed: max rel. error {err:.2e}"),
-            ))
+            ));
         }
+        Ok(err)
+    }
+
+    fn uniform<T: bytemuck::Pod>(&self, value: &T) -> wgpu::Buffer {
+        self.device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("params"),
+                contents: bytemuck::bytes_of(value),
+                usage: wgpu::BufferUsages::UNIFORM,
+            })
+    }
+
+    fn scratch(&self, label: &str, bytes: usize, extra: wgpu::BufferUsages) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: bytes.max(4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | extra,
+            mapped_at_creation: false,
+        })
+    }
+
+    fn bind(
+        &self,
+        pipeline: &wgpu::ComputePipeline,
+        buffers: &[(u32, &wgpu::Buffer)],
+    ) -> wgpu::BindGroup {
+        let entries: Vec<_> = buffers
+            .iter()
+            .map(|(binding, b)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &entries,
+        })
+    }
+
+    fn run(&self, pipeline: &wgpu::ComputePipeline, bind: &wgpu::BindGroup, groups: (u32, u32)) {
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: None,
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, bind, &[]);
+            pass.dispatch_workgroups(groups.0, groups.1, 1);
+        }
+        self.queue.submit([enc.finish()]);
+    }
+
+    fn read_back<T: bytemuck::Pod>(&self, buf: &wgpu::Buffer, len: usize) -> Vec<T> {
+        let bytes = (len * std::mem::size_of::<T>()) as u64;
+        let read = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("read back"),
+            size: bytes,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+        enc.copy_buffer_to_buffer(buf, 0, &read, 0, bytes);
+        self.queue.submit([enc.finish()]);
+        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("GPU poll failed");
+        bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("mapped")).to_vec()
+    }
+
+    /// Gaussian pyramid of `p` (calotype_align's), built and kept on the GPU.
+    fn pyramid(&self, p: &Plane<f32>, levels: usize) -> Vec<GpuPlane> {
+        let mut v = vec![GpuPlane {
+            buf: self.storage(
+                "luma",
+                bytemuck::cast_slice(&p.data),
+                wgpu::BufferUsages::empty(),
+            ),
+            width: p.width,
+            height: p.height,
+        }];
+        for _ in 1..levels {
+            let s = v.last().expect("level 0");
+            let (dw, dh) = ((s.width / 2).max(1), (s.height / 2).max(1));
+            let u = self.uniform(&DownParams {
+                sw: s.width as u32,
+                sh: s.height as u32,
+                dw: dw as u32,
+                dh: dh as u32,
+            });
+            let tmp = self.scratch(
+                "pyramid tmp",
+                dw * s.height * 4,
+                wgpu::BufferUsages::empty(),
+            );
+            let dst = self.scratch("pyramid level", dw * dh * 4, wgpu::BufferUsages::empty());
+            let bh = self.bind(&self.down_h, &[(5, &u), (6, &s.buf), (7, &tmp)]);
+            self.run(
+                &self.down_h,
+                &bh,
+                ((dw as u32).div_ceil(8), (s.height as u32).div_ceil(8)),
+            );
+            let bv = self.bind(&self.down_v, &[(5, &u), (6, &tmp), (7, &dst)]);
+            self.run(
+                &self.down_v,
+                &bv,
+                ((dw as u32).div_ceil(8), (dh as u32).div_ceil(8)),
+            );
+            v.push(GpuPlane {
+                buf: dst,
+                width: dw,
+                height: dh,
+            });
+        }
+        v
+    }
+
+    /// calotype_align::align on GPU pyramids, coarse to fine. Each level's offsets are read
+    /// back for the median candidate of the next level.
+    fn align_pyramids(
+        &self,
+        rp: &[GpuPlane],
+        fp: &[GpuPlane],
+        params: &AlignParams,
+    ) -> TileOffsets {
+        let mut prev: Option<(TileOffsets, wgpu::Buffer)> = None;
+        for lvl in (0..rp.len()).rev() {
+            let (r, f) = (&rp[lvl], &fp[lvl]);
+            let mut out = TileOffsets::zero(r.width, r.height, ALIGN_TILE);
+            let (med, prev_dims) = match &prev {
+                None => ((0, 0), (1, 1, 1)),
+                Some((p, _)) => {
+                    let med = |k: usize| {
+                        let mut v: Vec<f32> = p.offsets.iter().map(|o| o[k]).collect();
+                        let m = v.len() / 2;
+                        (*v.select_nth_unstable_by(m, f32::total_cmp).1 * 2.0).round() as i32
+                    };
+                    ((med(0), med(1)), (p.tile, p.tiles_x, p.tiles_y))
+                }
+            };
+            let radius = if prev.is_none() {
+                params.coarse_radius
+            } else {
+                params.fine_radius
+            };
+            let u = self.uniform(&LevelParams {
+                w: r.width as u32,
+                h: r.height as u32,
+                tile: ALIGN_TILE as u32,
+                tiles_x: out.tiles_x as u32,
+                prev_tile: prev_dims.0 as u32,
+                prev_tiles_x: prev_dims.1 as u32,
+                prev_tiles_y: prev_dims.2 as u32,
+                has_prev: prev.is_some() as u32,
+                radius,
+                refine: (lvl == 0) as u32,
+                med_x: med.0,
+                med_y: med.1,
+            });
+            let n = out.offsets.len();
+            let out_buf = self.scratch("offsets", n * 8, wgpu::BufferUsages::COPY_SRC);
+            let none = self.scratch("no offsets", 8, wgpu::BufferUsages::empty());
+            let prev_buf = prev.as_ref().map_or(&none, |(_, b)| b);
+            // Zero-initialised: the coarsest level searches around (0, 0).
+            let guess = self.scratch("guesses", n * 8, wgpu::BufferUsages::empty());
+            let side = 2 * radius as usize + 1;
+            let parts = self.scratch(
+                "partial sums",
+                n * STRIPS * 8 * (side * side).max(GUESSES),
+                wgpu::BufferUsages::empty(),
+            );
+            let strips = (n * STRIPS).div_ceil(64) as u32;
+            let tiles = n.div_ceil(64) as u32;
+            if prev.is_some() {
+                let b = (0, &u);
+                let bg = self.bind(
+                    &self.guess_strips,
+                    &[b, (1, &r.buf), (2, &f.buf), (3, prev_buf), (8, &parts)],
+                );
+                self.run(&self.guess_strips, &bg, (strips, GUESSES as u32));
+                let bg = self.bind(
+                    &self.guess_pick,
+                    &[b, (3, prev_buf), (8, &parts), (9, &guess)],
+                );
+                self.run(&self.guess_pick, &bg, (tiles, 1));
+            }
+            let bg = self.bind(
+                &self.search_strips,
+                &[(0, &u), (1, &r.buf), (2, &f.buf), (8, &parts), (9, &guess)],
+            );
+            self.run(&self.search_strips, &bg, (strips, (side * side) as u32));
+            let bg = self.bind(
+                &self.search_pick,
+                &[(0, &u), (4, &out_buf), (8, &parts), (9, &guess)],
+            );
+            self.run(&self.search_pick, &bg, (tiles, 1));
+            if lvl == 0 {
+                let bg = self.bind(
+                    &self.refine,
+                    &[(0, &u), (1, &r.buf), (2, &f.buf), (4, &out_buf)],
+                );
+                self.run(&self.refine, &bg, (out.tiles_x as u32, out.tiles_y as u32));
+            }
+            out.offsets = self.read_back(&out_buf, n);
+            prev = Some((out, out_buf));
+        }
+        prev.expect("at least one level").0
     }
 
     fn storage(&self, label: &str, contents: &[u8], extra: wgpu::BufferUsages) -> wgpu::Buffer {
@@ -199,13 +479,25 @@ impl Backend for WgpuBackend {
         format!("wgpu/{:?}/{}", self.info.backend, self.info.name)
     }
 
-    fn align(
+    fn align_burst(
         &self,
-        reference: &Plane<f32>,
-        frame: &Plane<f32>,
+        lumas: &[Plane<f32>],
+        reference: usize,
         params: &AlignParams,
-    ) -> TileOffsets {
-        CpuBackend.align(reference, frame, params)
+    ) -> Vec<TileOffsets> {
+        // The kernels are built for 16×16 tiles; other tile sizes stay on the CPU.
+        if params.tile != ALIGN_TILE || params.coarse_tile != ALIGN_TILE {
+            return CpuBackend.align_burst(lumas, reference, params);
+        }
+        let levels = params.levels.max(1);
+        let ref_pyr = self.pyramid(&lumas[reference], levels);
+        lumas
+            .iter()
+            .map(|l| {
+                let frame_pyr = self.pyramid(l, levels);
+                self.align_pyramids(&ref_pyr, &frame_pyr, params)
+            })
+            .collect()
     }
 
     fn merge<'a>(

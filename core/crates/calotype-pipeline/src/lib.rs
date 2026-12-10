@@ -183,18 +183,17 @@ pub fn develop(
                 )
             });
             let params = AlignParams::default();
+            // ponytail: align stays on the CPU; the GPU kernels are ~4× slower on the PowerVR
+            // BXM-8-256 (load-bound). Route through `be` once a GPU kernel beats the CPU.
             let offsets: Vec<_> = rec.step("align", || {
-                let o = lumas
-                    .iter()
-                    .map(|l| be.align(&lumas[r], l, &params))
-                    .collect();
+                let o = CpuBackend.align_burst(&lumas, r, &params);
                 (
                     o,
                     json!({
                         "levels": params.levels,
                         "tile_px": params.tile * 2,
                         "domain": "half-resolution luma",
-                        "backend": be.name(),
+                        "backend": CpuBackend.name(),
                     }),
                 )
             });

@@ -178,10 +178,7 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
     }
     for b in &backends {
         let t = Instant::now();
-        let offsets: Vec<_> = lumas
-            .iter()
-            .map(|l| b.align(&lumas[0], l, &calotype_align::AlignParams::default()))
-            .collect();
+        let offsets = b.align_burst(&lumas, 0, &calotype_align::AlignParams::default());
         let align_ms = t.elapsed().as_secs_f64() * 1e3;
         let t = Instant::now();
         let m = b.merge(

@@ -22,12 +22,13 @@ pub use wgpu_backend::WgpuBackend;
 pub trait Backend: Send + Sync {
     /// Short name for the processing record ("cpu", "wgpu/Vulkan/<adapter>").
     fn name(&self) -> String;
-    fn align(
+    /// Aligns every luma plane of a burst to `lumas[reference]` (see [`calotype_align::align`]).
+    fn align_burst(
         &self,
-        reference: &Plane<f32>,
-        frame: &Plane<f32>,
+        lumas: &[Plane<f32>],
+        reference: usize,
         params: &AlignParams,
-    ) -> TileOffsets;
+    ) -> Vec<TileOffsets>;
     /// See [`calotype_merge::merge`]: frames come from `frame(i)`, one at a time.
     fn merge<'a>(
         &self,
@@ -45,13 +46,16 @@ impl Backend for CpuBackend {
     fn name(&self) -> String {
         "cpu".into()
     }
-    fn align(
+    fn align_burst(
         &self,
-        reference: &Plane<f32>,
-        frame: &Plane<f32>,
+        lumas: &[Plane<f32>],
+        reference: usize,
         params: &AlignParams,
-    ) -> TileOffsets {
-        calotype_align::align(reference, frame, params)
+    ) -> Vec<TileOffsets> {
+        lumas
+            .iter()
+            .map(|l| calotype_align::align(&lumas[reference], l, params))
+            .collect()
     }
     fn merge<'a>(
         &self,
@@ -103,6 +107,20 @@ pub fn max_rel_error(a: &[f32], b: &[f32]) -> f32 {
         .zip(b)
         .fold(0.0f32, |m, (x, y)| m.max((x - y).abs()))
         / range
+}
+
+/// Test threshold for alignment: GPU offsets must match the CPU's within this many pixels
+/// (sums are reduced in a different order, so they can differ by float rounding).
+pub const MAX_ALIGN_DIFF_PX: f32 = 0.05;
+
+/// Largest per-tile offset difference between two alignments of the same burst.
+pub fn max_offset_diff(a: &[TileOffsets], b: &[TileOffsets]) -> f32 {
+    a.iter()
+        .zip(b)
+        .flat_map(|(x, y)| x.offsets.iter().zip(&y.offsets))
+        .fold(0.0f32, |m, (p, q)| {
+            m.max((p[0] - q[0]).abs()).max((p[1] - q[1]).abs())
+        })
 }
 
 /// Picks the GPU when it initialises and passes the self-test, otherwise the CPU.
@@ -198,5 +216,62 @@ mod tests {
         eprintln!("{}: max rel. error {err:.2e}", gpu.name());
         assert!(err < MAX_REL_ERROR, "GPU differs from CPU: {err:.2e}");
         assert!((g.effective_frames - cpu.effective_frames).abs() < 1e-3);
+    }
+
+    /// Milestone M6.1 (#52): GPU alignment matches the CPU on the self-test burst.
+    #[test]
+    fn gpu_align_matches_cpu() {
+        let Ok(gpu) = WgpuBackend::new() else {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        };
+        let (burst, cpu, _) = self_test_burst();
+        let lumas: Vec<_> = burst.iter().map(calotype_image::bayer::luma_half).collect();
+        let g = gpu.align_burst(&lumas, 0, &AlignParams::default());
+        let px = max_offset_diff(&g, &cpu);
+        eprintln!("{}: max offset difference {px:.2e} px", gpu.name());
+        assert!(px <= MAX_ALIGN_DIFF_PX, "GPU alignment differs by {px} px");
+    }
+}
+
+#[cfg(test)]
+mod align_props {
+    use super::*;
+    use calotype_image::synth::{Scene, Waves};
+    use proptest::prelude::*;
+    use std::sync::OnceLock;
+
+    fn gpu() -> Option<&'static WgpuBackend> {
+        static GPU: OnceLock<Option<WgpuBackend>> = OnceLock::new();
+        GPU.get_or_init(|| WgpuBackend::new().ok()).as_ref()
+    }
+
+    fn render(scene: &Waves, w: usize, h: usize, shift: [f32; 2]) -> Plane<f32> {
+        let data = (0..w * h)
+            .map(|i| scene.rgb((i % w) as f32 + shift[0], (i / w) as f32 + shift[1])[1])
+            .collect();
+        Plane::from_vec(w, h, data)
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(48))]
+
+        /// calotype-align's M2 property, on the GPU: known shifts recovered within ±0.25 px.
+        #[test]
+        fn gpu_recovers_known_shift(dx in -12.0f32..12.0, dy in -12.0f32..12.0, seed in 0u64..1000) {
+            let Some(gpu) = gpu() else { return Ok(()) };
+            let scene = Waves::new(seed);
+            let (w, h) = (384, 320);
+            let lumas = [render(&scene, w, h, [0.0, 0.0]), render(&scene, w, h, [dx, dy])];
+            let off = &gpu.align_burst(&lumas, 0, &AlignParams::default())[1];
+            let expect = [-dx, -dy];
+            for ty in 1..off.tiles_y - 1 {
+                for tx in 1..off.tiles_x - 1 {
+                    let o = off.offsets[ty * off.tiles_x + tx];
+                    prop_assert!((o[0] - expect[0]).abs() <= 0.25 && (o[1] - expect[1]).abs() <= 0.25,
+                        "tile ({tx},{ty}): got {o:?}, expected {expect:?}");
+                }
+            }
+        }
     }
 }

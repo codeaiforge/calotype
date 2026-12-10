@@ -22,17 +22,9 @@ fn bench(c: &mut Criterion) {
     let mut group = c.benchmark_group("12x2MP");
     group.sample_size(10);
     for b in &backends {
-        let offsets: Vec<_> = lumas
-            .iter()
-            .map(|l| b.align(&lumas[0], l, &AlignParams::default()))
-            .collect();
+        let offsets = b.align_burst(&lumas, 0, &AlignParams::default());
         group.bench_function(format!("align/{}", b.name()), |bn| {
-            bn.iter(|| {
-                lumas
-                    .iter()
-                    .map(|l| b.align(&lumas[0], l, &AlignParams::default()))
-                    .collect::<Vec<_>>()
-            })
+            bn.iter(|| b.align_burst(&lumas, 0, &AlignParams::default()))
         });
         group.bench_function(format!("merge/{}", b.name()), |bn| {
             bn.iter(|| b.merge(&|i| Cow::Borrowed(&mosaics[i]), 0, &offsets, &params))
