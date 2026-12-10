@@ -144,53 +144,78 @@ pub fn camera_to_srgb(color_matrix: &Mat3) -> Mat3 {
     mat_inv(&cam_rgb).unwrap_or([1., 0., 0., 0., 1., 0., 0., 0., 1.])
 }
 
-/// White balance (divide by the illuminant's camera-space neutral) then convert to linear sRGB.
-/// Returns the image and the WB gains used, for the processing record.
-pub fn apply_wb_ccm(
-    img: &RgbF32Image,
-    neutral: [f32; 3],
-    color_matrix: &Mat3,
-) -> (RgbF32Image, [f32; 3]) {
-    let g = neutral[1].max(1e-6);
-    let gains = neutral.map(|n| g / n.max(1e-6));
-    let m = camera_to_srgb(color_matrix);
-    let data = img
-        .data
-        .par_iter()
-        .map(|p| {
-            let c = [p[0] * gains[0], p[1] * gains[1], p[2] * gains[2]];
-            std::array::from_fn(|r| m[r * 3] * c[0] + m[r * 3 + 1] * c[1] + m[r * 3 + 2] * c[2])
-        })
-        .collect();
-    (Plane::from_vec(img.width, img.height, data), gains)
+/// White balance (divide by the illuminant's camera-space neutral) then camera → linear sRGB.
+#[derive(Clone, Copy, Debug)]
+pub struct Colour {
+    /// The WB gains, for the processing record.
+    pub gains: [f32; 3],
+    m: Mat3,
 }
 
-/// Global exposure + tone curve on linear sRGB. The gain brings the 99th-percentile luminance
-/// to 0.95 (never darkens, at most 16×); highlights roll off smoothly instead of clipping.
-/// Returns the image and the gain, for the processing record.
+impl Colour {
+    pub fn new(neutral: [f32; 3], color_matrix: &Mat3) -> Self {
+        let g = neutral[1].max(1e-6);
+        Self {
+            gains: neutral.map(|n| g / n.max(1e-6)),
+            m: camera_to_srgb(color_matrix),
+        }
+    }
+
+    #[inline]
+    pub fn apply(&self, p: &[f32; 3]) -> [f32; 3] {
+        let (g, m) = (self.gains, self.m);
+        let c = [p[0] * g[0], p[1] * g[1], p[2] * g[2]];
+        std::array::from_fn(|r| m[r * 3] * c[0] + m[r * 3 + 1] * c[1] + m[r * 3 + 2] * c[2])
+    }
+}
+
+/// Global exposure gain on linear sRGB (camera RGB through `colour`): brings the
+/// 99th-percentile luminance of every 7th pixel to 0.95; never darkens, at most 16×.
 ///
 /// ponytail: global curve for M1; segmentation-aware local tone mapping replaces it later.
-pub fn tone_global(img: &RgbF32Image) -> (RgbF32Image, f32) {
-    let luma = |p: &[f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
-    let mut ys: Vec<f32> = img.data.iter().step_by(7).map(luma).collect();
+pub fn tone_gain(img: &RgbF32Image, colour: &Colour) -> f32 {
+    let luma = |p: [f32; 3]| 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    let mut ys: Vec<f32> = img
+        .data
+        .par_iter()
+        .step_by(7)
+        .map(|p| luma(colour.apply(p)))
+        .collect();
     let k = (ys.len() * 99 / 100).min(ys.len().saturating_sub(1));
     let p99 = if ys.is_empty() {
         1.0
     } else {
         *ys.select_nth_unstable_by(k, f32::total_cmp).1
     };
-    let gain = (0.95 / p99.max(1e-6)).clamp(1.0, 16.0);
-    // Reinhard-style shoulder above 0.8, identity below.
-    let curve = |v: f32| {
-        let v = (v * gain).max(0.0);
-        if v <= 0.8 {
-            v
-        } else {
-            0.8 + 0.2 * (1.0 - (-(v - 0.8) / 0.2).exp())
-        }
-    };
-    let data = img.data.par_iter().map(|p| p.map(curve)).collect();
-    (Plane::from_vec(img.width, img.height, data), gain)
+    (0.95 / p99.max(1e-6)).clamp(1.0, 16.0)
+}
+
+/// Tone curve after the exposure gain: identity up to 0.8, then a Reinhard-style shoulder so
+/// highlights roll off instead of clipping.
+#[inline]
+pub fn tone_curve(v: f32, gain: f32) -> f32 {
+    let v = (v * gain).max(0.0);
+    if v <= 0.8 {
+        v
+    } else {
+        0.8 + 0.2 * (1.0 - (-(v - 0.8) / 0.2).exp())
+    }
+}
+
+/// White balance + colour matrix, tone curve and sRGB 16-bit encoding in one pass over the
+/// demosaiced image: no full-size intermediate images.
+pub fn finish_srgb16(img: &RgbF32Image, colour: &Colour, gain: f32) -> Rgb16Image {
+    let lut = srgb_lut();
+    let data = img
+        .data
+        .par_iter()
+        .map(|p| {
+            colour
+                .apply(p)
+                .map(|v| (srgb_encode_fast(lut, tone_curve(v, gain)) * 65535.0).round() as u16)
+        })
+        .collect();
+    Plane::from_vec(img.width, img.height, data)
 }
 
 /// sRGB transfer function, 0..=1 linear → 0..=1 encoded.
@@ -218,17 +243,6 @@ fn srgb_encode_fast(lut: &[f32; LUT_SIZE + 1], v: f32) -> f32 {
     let i = (t as usize).min(LUT_SIZE - 1);
     let f = t - i as f32;
     lut[i] + (lut[i + 1] - lut[i]) * f
-}
-
-/// Linear sRGB → sRGB-encoded 16-bit.
-pub fn encode_srgb16(img: &RgbF32Image) -> Rgb16Image {
-    let lut = srgb_lut();
-    let data = img
-        .data
-        .par_iter()
-        .map(|p| p.map(|v| (srgb_encode_fast(lut, v) * 65535.0).round() as u16))
-        .collect();
-    Plane::from_vec(img.width, img.height, data)
 }
 
 #[cfg(test)]
@@ -303,10 +317,9 @@ mod tests {
             0.667, -0.159, -0.086, -0.574, 1.39, 0.143, -0.138, 0.265, 0.604,
         ];
         let neutral = [0.566, 1.0, 0.704];
-        let img = Plane::new(1, 1, neutral);
-        let (out, _) = apply_wb_ccm(&img, neutral, &cm);
-        for v in out.data[0] {
-            assert!((v - 1.0).abs() < 1e-4, "{:?}", out.data[0]);
+        let out = Colour::new(neutral, &cm).apply(&neutral);
+        for v in out {
+            assert!((v - 1.0).abs() < 1e-4, "{out:?}");
         }
     }
 

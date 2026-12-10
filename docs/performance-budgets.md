@@ -163,3 +163,35 @@ Merge matches the CPU within 1.6e-6.
 In the test binary, each frame costs about 68 ms, nearly all of it GPU warp and accumulate; the fixed
 cost is about 180 ms. In the app the camera preview shares the GPU. App develop is now **4.96 s**
 (budget ≤ 4.5 s) with align 1,553 ms (CPU), and the peak native heap is 601 MB.
+
+### Redmi Note 14 5G, 2026-12-10 (M6.1, #55)
+The finishing steps stay on the CPU. They are memory-bound, and this GPU reads about 0.7 G
+samples/s, so a GPU demosaic alone would cost about what the CPU's does.
+
+What changed instead:
+- `encode` runs white balance + CCM, the tone curve and sRGB encoding in one pass, without the
+  two full-size float images in between. `white_balance_ccm` and `tone_global` only pick their
+  parameters, and every step keeps its record entry.
+- The tone statistic's samples are gathered on all cores.
+- `orient` rotates on all cores.
+
+The output is unchanged: the same f32 operations in the same order, and the goldens pass.
+
+| Step | Before #55 | After |
+|---|---|---|
+| white_balance_ccm + tone_global + encode | 446 ms | 256 ms |
+| orient | 192–301 ms | 137 ms |
+| **Develop total** | **4.96 s** | **4.18 s**: budget ≤ 4.5 s, met |
+| **Peak native heap** | **601 MB** | **524 MB**: budget ≤ 700 MB |
+
+| Step at M6.1 close | Time |
+|---|---|
+| normalize | 129 ms |
+| reference_selection | 35 ms |
+| align (CPU) | 1,417 ms |
+| merge (GPU) | 1,208 ms |
+| demosaic | 99 ms |
+| white_balance_ccm | 0 ms |
+| tone_global | 24 ms |
+| encode | 232 ms |
+| orient | 137 ms |

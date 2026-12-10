@@ -49,19 +49,28 @@ impl<T: Copy> Plane<T> {
     }
 
     /// The plane rotated clockwise by `degrees` (0, 90, 180 or 270). Lossless.
-    pub fn rotated(&self, degrees: u16) -> Plane<T> {
+    pub fn rotated(&self, degrees: u16) -> Plane<T>
+    where
+        T: Send + Sync,
+    {
         let (w, h) = (self.width, self.height);
         match degrees % 360 {
             90 => Plane::from_vec(
                 h,
                 w,
-                (0..w * h).map(|i| self.get(i / h, h - 1 - i % h)).collect(),
+                (0..w * h)
+                    .into_par_iter()
+                    .map(|i| self.get(i / h, h - 1 - i % h))
+                    .collect(),
             ),
-            180 => Plane::from_vec(w, h, self.data.iter().rev().copied().collect()),
+            180 => Plane::from_vec(w, h, self.data.par_iter().rev().copied().collect()),
             270 => Plane::from_vec(
                 h,
                 w,
-                (0..w * h).map(|i| self.get(w - 1 - i / h, i % h)).collect(),
+                (0..w * h)
+                    .into_par_iter()
+                    .map(|i| self.get(w - 1 - i / h, i % h))
+                    .collect(),
             ),
             _ => self.clone(),
         }

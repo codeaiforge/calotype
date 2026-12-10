@@ -226,29 +226,35 @@ pub fn develop(
         )
     });
     let neutral = aux.illuminant.unwrap_or(reference.as_shot_neutral);
-    let rgb = rec.step("white_balance_ccm", move || {
-        let (img, gains) = calotype_finish::apply_wb_ccm(&rgb, neutral, &reference.color_matrix);
+    // WB + CCM, tone and encode run as one pass over the image in "encode"; the earlier steps
+    // decide their parameters, so each keeps its record entry.
+    let colour = rec.step("white_balance_ccm", || {
+        let c = calotype_finish::Colour::new(neutral, &reference.color_matrix);
         let source = if aux.illuminant.is_some() {
             "ml"
         } else {
             "as_shot_neutral"
         };
         (
-            img,
-            json!({ "illuminant_source": source, "gains": gains, "output": "linear sRGB D65" }),
+            c,
+            json!({ "illuminant_source": source, "gains": c.gains, "output": "linear sRGB D65" }),
         )
     });
-    let rgb = rec.step("tone_global", move || {
-        let (img, gain) = calotype_finish::tone_global(&rgb);
+    let gain = rec.step("tone_global", || {
+        let gain = calotype_finish::tone_gain(&rgb, &colour);
         (
-            img,
+            gain,
             json!({ "exposure_gain": gain, "curve": "linear + highlight shoulder above 0.8" }),
         )
     });
     let image = rec.step("encode", move || {
         (
-            calotype_finish::encode_srgb16(&rgb),
-            json!({ "transfer": "sRGB", "bits": 16 }),
+            calotype_finish::finish_srgb16(&rgb, &colour, gain),
+            json!({
+                "transfer": "sRGB",
+                "bits": 16,
+                "applies": ["white_balance_ccm", "tone_global"],
+            }),
         )
     });
 
