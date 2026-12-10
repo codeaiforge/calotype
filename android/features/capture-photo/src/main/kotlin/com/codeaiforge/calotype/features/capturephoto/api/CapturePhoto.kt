@@ -99,6 +99,7 @@ class CapturePhoto internal constructor(private val context: Context, private va
             val record = JSONObject(result.recordJson)
             val merged = record.getInt("frames_merged")
             Log.i(TAG, "capture: steps " + stepSummary(record))
+            Log.i(TAG, "capture: ${CalotypeCore.capabilities()}")
             Log.i(
                 TAG,
                 "capture: copied in ${t1 - t0} ms, developed ${result.width}x${result.height} from $merged frames " +
