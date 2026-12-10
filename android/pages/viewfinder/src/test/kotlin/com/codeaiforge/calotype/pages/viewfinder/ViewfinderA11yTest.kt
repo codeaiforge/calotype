@@ -3,7 +3,11 @@ package com.codeaiforge.calotype.pages.viewfinder
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -17,10 +21,13 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
+import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
+import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -37,10 +44,9 @@ import org.robolectric.annotation.GraphicsMode
 class ViewfinderA11yTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun fakePreview() =
-        @androidx.compose.runtime.Composable {
-            Box(Modifier.fillMaxSize().background(CalotypeColor.Surface6).semantics { contentDescription = "Camera preview" })
-        }
+    private fun fakePreview(): @androidx.compose.runtime.Composable BoxScope.() -> Unit = {
+        Box(Modifier.fillMaxSize().background(CalotypeColor.Surface6).semantics { contentDescription = "Camera preview" })
+    }
 
     @Test
     fun overlay_toggles_are_labelled_large_and_report_state() {
@@ -75,5 +81,30 @@ class ViewfinderA11yTest {
         compose.onNodeWithText("Calotype needs the camera to show the viewfinder.").assertIsDisplayed()
         compose.onNodeWithText("Allow camera").assertHeightIsAtLeast(MinTouchTarget).performClick()
         assertTrue(asked)
+    }
+
+    /** Camera flip (Figma node 21:147): labelled by what it does next, 52 dp, amber when front. */
+    @Test
+    fun camera_flip_is_labelled_large_and_switches() {
+        var facing by mutableStateOf(Facing.Back)
+        compose.setContent {
+            CalotypeTheme {
+                Box(Modifier.background(CalotypeColor.BgCanvas)) {
+                    ShutterBar(
+                        enabled = true,
+                        status = "Your photo is saved as others see you (not mirrored)",
+                        onShutter = {},
+                        trailing = { CameraFlip(facing, onSwitch = { facing = if (facing == Facing.Back) Facing.Front else Facing.Back }) }
+                    )
+                }
+            }
+        }
+        compose.onNodeWithContentDescription("Switch to front camera")
+            .assertWidthIsAtLeast(MinTouchTarget)
+            .assertHeightIsAtLeast(MinTouchTarget)
+            .performClick()
+        compose.onNodeWithContentDescription("Switch to back camera").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(300)
+        compose.onRoot().captureRoboImage("src/test/screenshots/shutter-bar-front.png")
     }
 }

@@ -40,6 +40,7 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 | 21 | [Free kept raw frames](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-241) | viewfinder (alerts, confirm) |
 | 22 | [Stop calibration](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-278) | calibration (confirm cancel) |
 | 23 | [Use new versions → Undo](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-367) | redevelop (applied, undo) |
+| 24 | [Front camera (selfie)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=21-154) | viewfinder (front camera) |
 
 ## Components
 
@@ -62,6 +63,7 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 | [Lens switcher](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=2-80) | `widgets/lens-switcher` |
 | [Dialog](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-119) | `shared/ui` (`CalotypeDialog`, `DialogTone`) |
 | [Snackbar / Undo](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-120) | `shared/ui` (`UndoSnackbar`) |
+| [Camera flip](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=21-147) | `features/switch-lens` (`CameraFlip`) |
 
 ## Tokens
 

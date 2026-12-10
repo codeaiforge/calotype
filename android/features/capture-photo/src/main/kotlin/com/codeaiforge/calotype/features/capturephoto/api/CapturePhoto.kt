@@ -205,7 +205,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         }
         val buffers = taken.hardwareBuffers()
         try {
-            return CalotypeCore.ingest(buffers, metadata, "${Build.MANUFACTURER} ${Build.MODEL}")
+            // The record's device names the camera too: "Xiaomi … · front camera".
+            val device = "${Build.MANUFACTURER} ${Build.MODEL} · ${camera.facing.value.name.lowercase()} camera"
+            return CalotypeCore.ingest(buffers, metadata, device)
         } finally {
             buffers.forEach { it.close() }
         }

@@ -44,8 +44,11 @@ private val FALLBACK_PREVIEW = Size(1440, 1080)
 /** Longest preview edge: enough for a 1080p-wide screen, cheap for overlay shaders. */
 private const val MAX_PREVIEW_LONG_EDGE = 1920
 
+/** Which way the camera looks. */
+enum class Facing { Back, Front }
+
 /**
- * Camera2 session on the main back camera: a live preview plus a RAW stream kept in a
+ * Camera2 session on the main back camera, or the front one after [switchFacing]: a live preview plus a RAW stream kept in a
  * [FrameRing] for zero-shutter-lag capture (docs/architecture/overview.md §5.2).
  *
  * Every Camera2 callback runs on one camera thread. Call [start] as early as possible,
@@ -66,8 +69,16 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Newest RAW frames, ready for a capture. Images are closed when evicted. */
     val frames = FrameRing<Image>(ringCapacity)
 
-    private val cameraId: String? = pickCamera()
-    private val characteristics = cameraId?.let(manager::getCameraCharacteristics)
+    private val mutableFacing = MutableStateFlow(Facing.Back)
+    val facing: StateFlow<Facing> = mutableFacing.asStateFlow()
+
+    /** Set on the main thread by [switchFacing]; read by the camera thread when it opens. */
+    @Volatile private var cameraId: String? = pickCamera(Facing.Back)
+
+    @Volatile private var characteristics = cameraId?.let(manager::getCameraCharacteristics)
+
+    /** Both sides have a RAW camera, so switching is offered (otherwise the button is hidden). */
+    val canSwitch: Boolean by lazy { Facing.entries.all { rawCameras(it).isNotEmpty() } }
 
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
@@ -77,26 +88,40 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     private var preview: Surface? = null
 
     /** Preview size to give the SurfaceTexture before [attachPreview], in sensor orientation (landscape). */
-    val previewSize: Size by lazy { choosePreviewSize() }
+    val previewSize: Size get() = choosePreviewSize()
 
     /** Sensor rotation relative to the device's natural (portrait) orientation, in degrees. */
     val sensorOrientation: Int get() = characteristics?.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
 
-    /** Back camera with RAW capability, preferring id "0" (docs/device-notes). */
-    private fun pickCamera(): String? {
-        val back =
-            manager.cameraIdList.filter {
-                manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) ==
-                    CameraMetadata.LENS_FACING_BACK
-            }
-        val raw =
-            back.filter { id ->
-                manager
-                    .getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
-                    ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
-            }
-        return raw.firstOrNull { it == "0" } ?: raw.firstOrNull() ?: back.firstOrNull()
+    private fun cameras(facing: Facing): List<String> {
+        val lens = if (facing == Facing.Back) CameraMetadata.LENS_FACING_BACK else CameraMetadata.LENS_FACING_FRONT
+        return manager.cameraIdList.filter { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == lens }
+    }
+
+    private fun rawCameras(facing: Facing): List<String> = cameras(facing).filter { id ->
+        manager
+            .getCameraCharacteristics(id)
+            .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+            ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_RAW) == true
+    }
+
+    /** The first camera facing that way with RAW, preferring id "0" at the back (docs/device-notes). */
+    private fun pickCamera(facing: Facing): String? {
+        val raw = rawCameras(facing)
+        return raw.firstOrNull { it == "0" } ?: raw.firstOrNull() ?: cameras(facing).firstOrNull()
+    }
+
+    /**
+     * Closes this camera and selects the other side. The caller then gives a new preview surface
+     * sized by [previewSize] (the sizes differ per camera); [attachPreview] opens the new camera.
+     */
+    fun switchFacing() {
+        if (!canSwitch) return
+        val next = if (facing.value == Facing.Back) Facing.Front else Facing.Back
+        handler.post { closeOnCameraThread() }
+        cameraId = pickCamera(next)
+        characteristics = cameraId?.let(manager::getCameraCharacteristics)
+        mutableFacing.value = next
     }
 
     private fun choosePreviewSize(): Size {
@@ -121,7 +146,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      */
     @SuppressLint("MissingPermission") // checked just below
     fun start() {
-        val id = cameraId ?: return fail("This phone has no back camera Calotype can use.")
+        val id = cameraId ?: return fail("This phone has no camera Calotype can use on this side.")
         if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             return fail("Camera access is off.")
         }
@@ -136,6 +161,11 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                     object : CameraDevice.StateCallback() {
                         override fun onOpened(camera: CameraDevice) {
                             opening = false
+                            if (camera.id != cameraId) {
+                                // Switched while this one was opening: the other side opens next.
+                                camera.close()
+                                return
+                            }
                             device = camera
                             mark("camera opened")
                             configure(camera, withRaw = true)

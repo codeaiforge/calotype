@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Camera flip / icon/flip-camera (nodes 21:136, 21:142), 22×22; tinted per state. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="22"
+    android:viewportHeight="22">
+    <path android:pathData="M2.75,11C2.75145,9.40804 3.21346,7.8505 4.08032,6.51524C4.94717,5.17999 6.18183,4.12405 7.63538,3.4748C9.08893,2.82554 10.6993,2.61071 12.2722,2.8562C13.8451,3.10169 15.3134,3.79703 16.5,4.85833L19.25,7.33333" android:strokeWidth="1.65" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M19.25,2.75V7.33333H14.6667" android:strokeWidth="1.65" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M19.25,11C19.2485,12.592 18.7865,14.1495 17.9197,15.4848C17.0528,16.82 15.8182,17.8759 14.3646,18.5252C12.9111,19.1745 11.3007,19.3893 9.72779,19.1438C8.15488,18.8983 6.68658,18.203 5.5,17.1417L2.75,14.6667" android:strokeWidth="1.65" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M2.75,19.25V14.6667H7.33333" android:strokeWidth="1.65" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

@@ -39,8 +39,9 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * button inside a 96 dp ring, and a status line under it.
  *
  * ponytail: the ring is drawn in border/strong; its amber steadiness arc needs the gyro-based
- * steadiness estimate, which comes with the capture tuning. The front-camera button arrives with
- * lens switching.
+ * steadiness estimate, which comes with the capture tuning.
+ *
+ * [trailing] fills the slot opposite the photos (Camera flip, node 21:147), 36 dp from the edge.
  *
  * [onOpenPhotos] shows the newest photo's [thumbnail] in the "Open photos" slot (node 4:82);
  * without photos the slot stays empty.
@@ -52,7 +53,8 @@ fun ShutterBar(
     onShutter: () -> Unit,
     modifier: Modifier = Modifier,
     thumbnail: ImageBitmap? = null,
-    onOpenPhotos: (() -> Unit)? = null
+    onOpenPhotos: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -78,6 +80,7 @@ fun ShutterBar(
                 }
             }
             Shutter(enabled, onShutter)
+            trailing?.let { Box(Modifier.align(Alignment.CenterEnd).padding(end = 36.dp)) { it() } }
         }
         Text(
             status.orEmpty(),

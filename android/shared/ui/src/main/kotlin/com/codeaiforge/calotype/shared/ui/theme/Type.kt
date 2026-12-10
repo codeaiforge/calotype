@@ -48,6 +48,9 @@ object CalotypeType {
     /** Text/13 Regular */
     val Text13Regular = style(Inter, 13, FontWeight.Normal)
 
+    /** Inter 13 Medium: no Figma text style yet (used by the Front camera label, node 21:253). */
+    val Text13Medium = style(Inter, 13, FontWeight.Medium)
+
     /** Text/13 Semibold */
     val Text13Semibold = style(Inter, 13, FontWeight.SemiBold)
 

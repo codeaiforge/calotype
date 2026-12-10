@@ -4,6 +4,7 @@ package com.codeaiforge.calotype.pages.viewfinder.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -47,7 +48,7 @@ internal fun ViewfinderScreen(
     action: Pair<String, () -> Unit>?,
     bottom: @Composable () -> Unit = {},
     onOpenSettings: () -> Unit = {},
-    preview: @Composable () -> Unit
+    preview: @Composable BoxScope.() -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
         // Top bar (node 4:3): settings at the right; flash and the exposure readout arrive with

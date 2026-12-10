@@ -4,20 +4,30 @@ package com.codeaiforge.calotype.pages.viewfinder.api
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.loadOverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.saveOverlaySettings
 import com.codeaiforge.calotype.entities.photo.api.Photo
@@ -26,13 +36,18 @@ import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
 import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
+import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
+import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.gl.OverlayFlags
 import com.codeaiforge.calotype.shared.gl.ViewfinderSurface
 import com.codeaiforge.calotype.shared.gl.decodeImage
 import com.codeaiforge.calotype.shared.lib.rememberDeviceRoll
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -53,14 +68,8 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
 
     val state by camera.state.collectAsStateWithLifecycle()
+    val facing by camera.facing.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
-    val roll by rememberDeviceRoll(enabled = settings.level)
-    var surface by remember { mutableStateOf<Surface?>(null) }
-
-    val preview = camera.previewSize
-    // The texture transform turns the landscape sensor image upright for a portrait screen.
-    val contentAspect =
-        if (camera.sensorOrientation % 180 != 0) preview.height.toFloat() / preview.width else preview.width.toFloat() / preview.height
 
     val capture = rememberCapturePhoto(camera)
     val captureStatus by capture.status.collectAsStateWithLifecycle()
@@ -81,27 +90,62 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         bottom = {
             ShutterBar(
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
-                status = statusText(captureStatus),
+                status = statusText(captureStatus) ?: FRONT_CAPTION.takeIf { facing == Facing.Front },
                 onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) },
                 thumbnail = latest?.second,
-                onOpenPhotos = onOpenPhotos.takeIf { latest != null }
+                onOpenPhotos = onOpenPhotos.takeIf { latest != null },
+                // Hidden, not disabled, when one side has no RAW camera (Figma: Camera flip).
+                trailing = if (camera.canSwitch) ({ CameraFlip(facing, onSwitch = camera::switchFacing) }) else null
             )
         }
     ) {
         if (access.granted) {
-            ViewfinderSurface(
-                overlays = OverlayFlags(settings.grid, settings.level, settings.zebra, settings.peaking),
-                roll = roll,
-                contentAspect = contentAspect,
-                onSurfaceTexture = { texture ->
-                    texture.setDefaultBufferSize(preview.width, preview.height)
-                    surface?.release()
-                    surface = Surface(texture).also(camera::attachPreview)
-                },
-                onFirstFrame = { activity?.reportFullyDrawn() },
-                modifier = Modifier.fillMaxSize()
-            )
+            LiveCamera(camera, facing, settings, onFirstFrame = { activity?.reportFullyDrawn() })
+            if (facing == Facing.Front) FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
         }
+    }
+}
+
+/** The GL preview with its overlays. A new surface per camera: each has its own preview size. */
+@Composable
+private fun LiveCamera(camera: CameraController, facing: Facing, settings: OverlaySettings, onFirstFrame: () -> Unit) {
+    val roll by rememberDeviceRoll(enabled = settings.level)
+    var surface by remember { mutableStateOf<Surface?>(null) }
+    key(facing) {
+        val preview = camera.previewSize
+        // The texture transform turns the landscape sensor image upright for a portrait screen.
+        val contentAspect =
+            if (camera.sensorOrientation % 180 != 0) preview.height.toFloat() / preview.width else preview.width.toFloat() / preview.height
+        ViewfinderSurface(
+            overlays = OverlayFlags(settings.grid, settings.level, settings.zebra, settings.peaking),
+            roll = roll,
+            contentAspect = contentAspect,
+            onSurfaceTexture = { texture ->
+                texture.setDefaultBufferSize(preview.width, preview.height)
+                surface?.release()
+                surface = Surface(texture).also(camera::attachPreview)
+            },
+            onFirstFrame = onFirstFrame,
+            modifier = Modifier.fillMaxSize()
+        )
+    }
+}
+
+/** Under the shutter while the front camera is on (Figma screen 24, node 21:187). */
+private const val FRONT_CAPTION = "Your photo is saved as others see you (not mirrored)"
+
+/** "Front camera · mirrored preview" over the preview (Figma node 21:252). */
+@Composable
+private fun FrontCameraChip(modifier: Modifier = Modifier) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier =
+        modifier
+            .background(CalotypeColor.Scrim75, RoundedCornerShape(CalotypeRadius.R16))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+    ) {
+        Text("Front camera", style = CalotypeType.Text13Medium, color = CalotypeColor.TextPrimary)
+        Text("· mirrored preview", style = CalotypeType.Text13Regular, color = CalotypeColor.TextSecondary)
     }
 }
 
