@@ -129,17 +129,30 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
     })
 }
 
-/// Develops already-built frames and encodes the result; shared by the Android entry point and tests.
-fn develop_frames(burst: &[RawFrame], rotation_degrees: u16) -> Result<DevelopResult, FfiError> {
+/// Develops already-built frames and encodes the result, box-downscaled by a whole factor to fit
+/// `max_side` when given; shared by the Android entry points and tests.
+fn develop_frames(
+    burst: &[RawFrame],
+    rotation_degrees: u16,
+    max_side: Option<u32>,
+) -> Result<DevelopResult, FfiError> {
     let settings = Settings {
         rotation_degrees,
         ..Settings::default()
     };
-    let dev = calotype_pipeline::develop(burst, &AuxInputs::default(), &settings)
+    let mut dev = calotype_pipeline::develop(burst, &AuxInputs::default(), &settings)
         .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
-    let (w, h) = (dev.image.width as u32, dev.image.height as u32);
-    let rgb8: Vec<u8> = dev
-        .image
+    // Downscaling and JPEG encoding are a step too: the record's times add up to the develop.
+    let started = std::time::Instant::now();
+    let longer = dev.image.width.max(dev.image.height);
+    let factor = max_side.map_or(1, |m| longer.div_ceil(m.max(1) as usize));
+    let image = if factor > 1 {
+        box_downscale(&dev.image, factor)
+    } else {
+        dev.image
+    };
+    let (w, h) = (image.width as u32, image.height as u32);
+    let rgb8: Vec<u8> = image
         .data
         .iter()
         .flat_map(|p| p.map(|v| (v >> 8) as u8))
@@ -151,6 +164,14 @@ fn develop_frames(burst: &[RawFrame], rotation_degrees: u16) -> Result<DevelopRe
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
         .encode_image(&buf)
         .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    let mut params = serde_json::Map::new();
+    params.insert("quality".into(), 95.into());
+    params.insert("downscale_factor".into(), factor.into());
+    dev.record.steps.push(calotype_pipeline::Step {
+        name: "jpeg".into(),
+        params,
+        duration_ms: started.elapsed().as_secs_f64() * 1e3,
+    });
     let record_json =
         serde_json::to_string(&dev.record).map_err(|e| FfiError::Develop { msg: e.to_string() })?;
     Ok(DevelopResult {
@@ -159,6 +180,29 @@ fn develop_frames(burst: &[RawFrame], rotation_degrees: u16) -> Result<DevelopRe
         jpeg,
         record_json,
     })
+}
+
+/// Averages `k`×`k` blocks (edge pixels that do not fill a block are dropped).
+fn box_downscale(img: &calotype_image::Rgb16Image, k: usize) -> calotype_image::Rgb16Image {
+    if k <= 1 {
+        return img.clone();
+    }
+    let (w, h) = (img.width / k, img.height / k);
+    let data = (0..w * h)
+        .map(|i| {
+            let (x0, y0) = ((i % w) * k, (i / w) * k);
+            let mut sum = [0u64; 3];
+            for y in y0..y0 + k {
+                for p in &img.data[y * img.width + x0..][..k] {
+                    for c in 0..3 {
+                        sum[c] += p[c] as u64;
+                    }
+                }
+            }
+            sum.map(|v| (v / (k * k) as u64) as u16)
+        })
+        .collect();
+    Plane::from_vec(w, h, data)
 }
 
 /// RAW frames copied out of their HardwareBuffers into Rust memory, ready to develop. Copying
@@ -178,7 +222,26 @@ impl CopiedFrames {
     /// Aligns, merges and finishes the frames into a JPEG plus its processing record, rotated
     /// clockwise by `rotation_degrees` to be upright.
     pub fn develop(&self, rotation_degrees: u16) -> Result<DevelopResult, FfiError> {
-        develop_frames(&self.frames, rotation_degrees)
+        develop_frames(&self.frames, rotation_degrees, None)
+    }
+
+    /// The "before" of the review screen's comparison: frame `reference` developed on its own
+    /// (no merge), at most `max_side` pixels on its longer side.
+    pub fn develop_single(
+        &self,
+        reference: u32,
+        rotation_degrees: u16,
+        max_side: u32,
+    ) -> Result<DevelopResult, FfiError> {
+        let frame = self
+            .frames
+            .get(reference as usize)
+            .ok_or_else(|| invalid(format!("no frame {reference} of {}", self.frames.len())))?;
+        develop_frames(
+            std::slice::from_ref(frame),
+            rotation_degrees,
+            Some(max_side),
+        )
     }
 }
 
@@ -398,11 +461,42 @@ mod tests {
             moving_square: false,
         };
         let (frames, _) = synth::burst(&Waves::new(2), &spec);
-        let r = develop_frames(&frames, 90).unwrap();
+        let r = develop_frames(&frames, 90, None).unwrap();
         assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
         assert_eq!((r.width, r.height), (64, 96), "rotated to portrait");
         let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
         assert_eq!(rec["generative"], false);
         assert_eq!(rec["frames_merged"], 3);
+        assert_eq!(
+            rec["steps"].as_array().unwrap().last().unwrap()["name"],
+            "jpeg"
+        );
+
+        // The review's "before": one frame, no merge, fitted into 40 px by a whole factor.
+        let copied = CopiedFrames { frames };
+        let b = copied.develop_single(1, 90, 40).unwrap();
+        assert_eq!((b.width, b.height), (21, 32), "96 px / 3, rotated");
+        let rec: serde_json::Value = serde_json::from_str(&b.record_json).unwrap();
+        assert_eq!(rec["frames_merged"], 1);
+        assert!(copied.develop_single(3, 90, 40).is_err());
+    }
+
+    #[test]
+    fn box_downscale_averages_blocks() {
+        let img = Plane::from_vec(
+            3,
+            2,
+            vec![
+                [0, 10, 20],
+                [4, 10, 20],
+                [9, 9, 9],
+                [8, 10, 20],
+                [12, 10, 20],
+                [9, 9, 9],
+            ],
+        );
+        let d = box_downscale(&img, 2);
+        assert_eq!((d.width, d.height), (1, 1));
+        assert_eq!(d.data[0], [6, 10, 20]);
     }
 }
