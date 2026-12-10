@@ -81,6 +81,9 @@ object CalotypeType {
     /** Text/18 Semibold */
     val Text18Semibold = style(Inter, 18, FontWeight.SemiBold)
 
+    /** Space Grotesk 10 Regular: no Figma text style yet (Lens switcher focal lengths, node 2:84). */
+    val Readout10Regular = style(SpaceGrotesk, 10, FontWeight.Normal)
+
     /** Readout/11 Semibold (Figma style uses Space Grotesk Bold 700) */
     val Readout11Semibold = style(SpaceGrotesk, 11, FontWeight.Bold)
 

@@ -48,6 +48,8 @@ import com.codeaiforge.calotype.shared.lib.rememberDeviceRoll
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
+import com.codeaiforge.calotype.widgets.lensswitcher.api.LensOption
+import com.codeaiforge.calotype.widgets.lensswitcher.api.LensSwitcher
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,6 +71,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
 
     val state by camera.state.collectAsStateWithLifecycle()
     val facing by camera.facing.collectAsStateWithLifecycle()
+    val selected by camera.selected.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
 
     val capture = rememberCapturePhoto(camera)
@@ -100,18 +103,29 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         }
     ) {
         if (access.granted) {
-            LiveCamera(camera, facing, settings, onFirstFrame = { activity?.reportFullyDrawn() })
-            if (facing == Facing.Front) FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
+            LiveCamera(camera, selected, settings, onFirstFrame = { activity?.reportFullyDrawn() })
+            val bottom = Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)
+            when {
+                facing == Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
+                // Figma screen 1: the Lens switcher over the preview, 12 dp from its bottom.
+                camera.backChoices.size > 1 ->
+                    LensSwitcher(
+                        options = camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) },
+                        selected = selected,
+                        onSelect = { o -> camera.backChoices.find { it.id == o.key }?.let(camera::select) },
+                        modifier = bottom
+                    )
+            }
         }
     }
 }
 
-/** The GL preview with its overlays. A new surface per camera: each has its own preview size. */
+/** The GL preview with its overlays. A new surface per camera (lens or side): each has its own preview size. */
 @Composable
-private fun LiveCamera(camera: CameraController, facing: Facing, settings: OverlaySettings, onFirstFrame: () -> Unit) {
+private fun LiveCamera(camera: CameraController, cameraId: String?, settings: OverlaySettings, onFirstFrame: () -> Unit) {
     val roll by rememberDeviceRoll(enabled = settings.level)
     var surface by remember { mutableStateOf<Surface?>(null) }
-    key(facing) {
+    key(cameraId) {
         val preview = camera.previewSize
         // The texture transform turns the landscape sensor image upright for a portrait screen.
         val contentAspect =

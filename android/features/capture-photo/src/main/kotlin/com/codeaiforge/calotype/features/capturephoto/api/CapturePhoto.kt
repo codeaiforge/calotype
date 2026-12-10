@@ -18,9 +18,11 @@ import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.capturephoto.data.frameMeta
 import com.codeaiforge.calotype.shared.camera.CameraController
+import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
+import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -198,8 +200,10 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         }
         val buffers = taken.hardwareBuffers()
         try {
-            // The record's device names the camera too: "Xiaomi … · front camera".
-            val device = "${Build.MANUFACTURER} ${Build.MODEL} · ${camera.facing.value.name.lowercase()} camera"
+            // The record's device names the camera too: "Xiaomi … · back camera, 0.6× (16 mm)".
+            val choice = camera.backChoices.find { it.id == camera.selected.value }?.takeIf { camera.facing.value == Facing.Back }
+            val lens = choice?.let { ", %.2f× (%d mm)".format(Locale.ROOT, it.zoom, it.equivalentMm) }.orEmpty()
+            val device = "${Build.MANUFACTURER} ${Build.MODEL} · ${camera.facing.value.name.lowercase()} camera$lens"
             return CalotypeCore.ingest(buffers, metadata, device)
         } finally {
             buffers.forEach { it.close() }

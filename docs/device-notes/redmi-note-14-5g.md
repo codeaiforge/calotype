@@ -6,7 +6,7 @@ Measured with CamProbe (`tools/camprobe`), 2026-12-08.
 | Fact | Value |
 |---|---|
 | Main camera (id 0) | LEVEL_3, RAW, MANUAL_SENSOR, BURST, YUV reprocessing; RAW 4000×3000 @30 fps advertised; exposure 0.1 ms–16 s (HAL says 30 s); ISO 50–16000 |
-| Ultra-wide (id 2, hidden) | Opens directly; 8 MP; lens distortion metadata all zeros → needs in-app calibration |
+| Ultra-wide (id 2, hidden) | Opens directly; 8 MP; 1.65 mm on a 3.66 × 2.74 mm sensor (16 mm equivalent, 0.66× the main 24 mm); RAW + burst; lens distortion metadata all zeros → needs in-app calibration. Missing from `cameraIdList` and from every logical camera's physical ids: the app finds it by probing ids 0–9 |
 | Macro (id 3, hidden) | 2 MP fixed focus → replace with main-camera crop + super-resolution |
 | Logical (id 4) | main + ultra-wide; not needed |
 | 108 MP | Only via Xiaomi vendor stream config (JPEG/YUV, not RAW); not exposed to apps |

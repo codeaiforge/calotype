@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -13,13 +14,16 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
@@ -27,8 +31,11 @@ import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+import com.codeaiforge.calotype.widgets.lensswitcher.api.LensOption
+import com.codeaiforge.calotype.widgets.lensswitcher.api.LensSwitcher
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -106,5 +113,28 @@ class ViewfinderA11yTest {
         compose.onNodeWithContentDescription("Switch to back camera").assertIsDisplayed()
         compose.mainClock.advanceTimeBy(300)
         compose.onRoot().captureRoboImage("src/test/screenshots/shutter-bar-front.png")
+    }
+
+    /** Lens switcher (Figma component 2:80): labelled lenses, 48 dp, selection announced. */
+    @Test
+    fun lens_switcher_is_labelled_large_and_reports_the_selected_lens() {
+        val options = listOf(LensOption("2", 0.6f, 16), LensOption("0", 1f, 24))
+        var selected by mutableStateOf("0")
+        compose.setContent {
+            CalotypeTheme {
+                Box(Modifier.background(CalotypeColor.Surface6).padding(16.dp)) {
+                    LensSwitcher(options, selected, onSelect = { selected = it.key })
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/lens-switcher.png")
+        compose.onNodeWithContentDescription("Main, 24 millimetre").assertIsSelected()
+        compose.onNodeWithContentDescription("Ultra-wide, 16 millimetre")
+            .assertWidthIsAtLeast(MinTouchTarget)
+            .assertHeightIsAtLeast(MinTouchTarget)
+            .assertIsNotSelected()
+            .performClick()
+        compose.onNodeWithContentDescription("Ultra-wide, 16 millimetre").assertIsSelected()
+        assertEquals("2", selected)
     }
 }

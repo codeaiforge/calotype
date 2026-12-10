@@ -27,6 +27,7 @@ import android.util.Size
 import android.view.Surface
 import java.util.concurrent.Executor
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,6 +49,21 @@ private const val MAX_PREVIEW_LONG_EDGE = 1920
 enum class Facing { Back, Front }
 
 /**
+ * A camera the user can pick: its id, 35 mm-equivalent focal length and zoom relative to the main
+ * back camera (0.6 for an ultra-wide).
+ */
+data class CameraChoice(val id: String, val equivalentMm: Int, val zoom: Float)
+
+/** Diagonal of a 35 mm frame, for equivalent focal lengths. */
+private const val FULL_FRAME_DIAGONAL_MM = 43.27f
+
+/** Camera ids 0..9 are probed for hidden cameras. */
+private const val PROBED_IDS = 10
+
+/** Back cameras at most this zoom of the main one count as ultra-wides. */
+private const val ULTRA_WIDE_MAX_ZOOM = 0.9f
+
+/**
  * Camera2 session on the main back camera, or the front one after [switchFacing]: a live preview plus a RAW stream kept in a
  * [FrameRing] for zero-shutter-lag capture (docs/architecture/overview.md §5.2).
  *
@@ -59,6 +75,20 @@ enum class Facing { Back, Front }
 class CameraController private constructor(context: Context, ringCapacity: Int = 12) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+
+    // Declared before cameraId, which uses it while the controller is built.
+    /**
+     * Every camera id, including physical cameras that are only listed inside a logical one (the
+     * Redmi's ultra-wide, id 2, is hidden from `cameraIdList` but opens directly; docs/device-notes).
+     */
+    private val allIds: List<String> by lazy {
+        val listed = manager.cameraIdList.toList()
+        val physical = listed.flatMap { manager.getCameraCharacteristics(it).physicalCameraIds }
+        // Some phones also hide cameras from both lists; small ids that answer are real cameras.
+        val probed = (0 until PROBED_IDS).map(Int::toString).filter { id -> runCatching { manager.getCameraCharacteristics(id) }.isSuccess }
+        (listed + physical + probed).distinct().also { Log.i(TAG, "cameras: listed $listed, physical $physical, probed $probed") }
+    }
+
     private val thread = HandlerThread("calotype-camera").apply { start() }
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
@@ -80,6 +110,52 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Both sides have a RAW camera, so switching is offered (otherwise the button is hidden). */
     val canSwitch: Boolean by lazy { Facing.entries.all { rawCameras(it).isNotEmpty() } }
 
+    private val mutableSelected = MutableStateFlow(cameraId)
+
+    /** The camera in use (changes with [switchFacing] and [select]). */
+    val selected: StateFlow<String?> = mutableSelected.asStateFlow()
+
+    /**
+     * The back cameras on offer: the main one and any RAW ultra-wide, widest first. Logical
+     * multi-cameras and cameras close to the main one's field of view (macro) are left out.
+     */
+    val backChoices: List<CameraChoice> by lazy {
+        val main = pickCamera(Facing.Back) ?: return@lazy emptyList()
+        val mainMm = equivalentMm(main) ?: return@lazy emptyList()
+        val wide =
+            rawCameras(Facing.Back)
+                .filter { it != main && !isLogical(it) }
+                .mapNotNull { id -> equivalentMm(id)?.let { CameraChoice(id, it.roundToInt(), it / mainMm) } }
+                .filter { it.zoom <= ULTRA_WIDE_MAX_ZOOM }
+        (wide + CameraChoice(main, mainMm.roundToInt(), 1f)).sortedBy { it.zoom }.also { Log.i(TAG, "cameras: back choices $it") }
+    }
+
+    /** The camera's 35 mm-equivalent focal length, from its lens and sensor size. */
+    private fun equivalentMm(id: String): Float? {
+        val c = manager.getCameraCharacteristics(id)
+        val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+        val size = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+        return if (focal == null || size == null) null else focal * FULL_FRAME_DIAGONAL_MM / kotlin.math.hypot(size.width, size.height)
+    }
+
+    private fun isLogical(id: String) = manager
+        .getCameraCharacteristics(id)
+        .get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES)
+        ?.contains(CameraMetadata.REQUEST_AVAILABLE_CAPABILITIES_LOGICAL_MULTI_CAMERA) == true
+
+    /** Switches to another back camera from [backChoices]; like [switchFacing], the caller gives a new surface. */
+    fun select(choice: CameraChoice) {
+        if (choice.id == cameraId) return
+        handler.post { closeOnCameraThread() }
+        use(choice.id)
+    }
+
+    private fun use(id: String?) {
+        cameraId = id
+        characteristics = id?.let(manager::getCameraCharacteristics)
+        mutableSelected.value = id
+    }
+
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
     private var rawReader: ImageReader? = null
@@ -95,7 +171,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
     private fun cameras(facing: Facing): List<String> {
         val lens = if (facing == Facing.Back) CameraMetadata.LENS_FACING_BACK else CameraMetadata.LENS_FACING_FRONT
-        return manager.cameraIdList.filter { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == lens }
+        return allIds.filter { manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == lens }
     }
 
     private fun rawCameras(facing: Facing): List<String> = cameras(facing).filter { id ->
@@ -119,8 +195,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         if (!canSwitch) return
         val next = if (facing.value == Facing.Back) Facing.Front else Facing.Back
         handler.post { closeOnCameraThread() }
-        cameraId = pickCamera(next)
-        characteristics = cameraId?.let(manager::getCameraCharacteristics)
+        use(pickCamera(next))
         mutableFacing.value = next
     }
 
