@@ -19,11 +19,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +36,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.shared.ui.components.BackButton
+import com.codeaiforge.calotype.shared.ui.components.UndoSnackbar
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
@@ -49,6 +48,7 @@ import com.codeaiforge.calotype.widgets.photorecord.api.PhotoRecordSheet
 /**
  * Screen 2, Review — before/after (Figma node 4:95), with the record sheet of screen 14 (node
  * 8:179). Share, Edit and Keep RAW arrive with their features (M9); until then only Delete shows.
+ * Delete is recoverable, so it gets Undo (screen 19) rather than a dialog (Figma confirmation rule).
  * The location line arrives with the location opt-in; the subtitle names the lens.
  */
 @Composable
@@ -59,31 +59,19 @@ fun ReviewScreen(
     summary: RecordSummary?,
     onBack: () -> Unit,
     onDelete: () -> Unit,
-    message: String? = null
+    message: String? = null,
+    trashed: Boolean = false,
+    onUndo: () -> Unit = {},
+    onTrashSettled: () -> Unit = {}
 ) {
     var recordOpen by remember { mutableStateOf(false) }
-    var confirmDelete by remember { mutableStateOf(false) }
     Column(
         Modifier
             .fillMaxSize()
             .background(CalotypeColor.BgCanvas)
             .verticalScroll(rememberScrollState())
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.statusBarsPadding().padding(start = 10.dp).height(52.dp)) {
-            BackButton(onClick = onBack)
-            Spacer(Modifier.width(6.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    title,
-                    style = CalotypeType.Text15Semibold,
-                    color = CalotypeColor.TextPrimary,
-                    modifier = Modifier.semantics {
-                        heading()
-                    }
-                )
-                Text("1× main", style = CalotypeType.Text12Regular, color = CalotypeColor.TextSecondary)
-            }
-        }
+        TopBar(title, onBack)
         CompareSlider(before, after, Modifier.fillMaxWidth().height(440.dp))
         Text(
             if (before != null) "Drag across the photo to compare" else "The single-frame comparison is not available for this photo",
@@ -102,20 +90,20 @@ fun ReviewScreen(
                 modifier = Modifier.padding(start = 20.dp, top = 12.dp)
             )
         }
+        // Figma screen 19: delete moves the photo to the trash; Undo brings it back.
+        if (trashed) {
+            UndoSnackbar(
+                "Photo moved to trash",
+                onUndo = onUndo,
+                onTimeout = onTrashSettled,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
+            )
+        }
         Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
-            OutlinedAction("Delete") { confirmDelete = true }
+            OutlinedAction("Delete", enabled = !trashed, onClick = onDelete)
         }
     }
     if (recordOpen && summary != null) RecordSheet(summary) { recordOpen = false }
-    if (confirmDelete) {
-        ConfirmDelete(
-            onConfirm = {
-                confirmDelete = false
-                onDelete()
-            },
-            onDismiss = { confirmDelete = false }
-        )
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -138,39 +126,40 @@ private fun RecordSheet(summary: RecordSummary, onClose: () -> Unit) {
     }
 }
 
+/** Back, the capture time and the lens (Figma node 4:96). */
 @Composable
-private fun ConfirmDelete(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        containerColor = CalotypeColor.Surface2,
-        title = { Text("Delete this photo?", style = CalotypeType.Text15Semibold, color = CalotypeColor.TextPrimary) },
-        text = {
+private fun TopBar(title: String, onBack: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.statusBarsPadding().padding(start = 10.dp).height(52.dp)
+    ) {
+        BackButton(onClick = onBack)
+        Spacer(Modifier.width(6.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(
-                "It is removed from the phone's gallery, together with its record.",
-                style = CalotypeType.Text13Regular,
-                color = CalotypeColor.TextSecondary
+                title,
+                style = CalotypeType.Text15Semibold,
+                color = CalotypeColor.TextPrimary,
+                modifier = Modifier.semantics {
+                    heading()
+                }
             )
-        },
-        confirmButton = {
-            TextButton(onClick = onConfirm) { Text("Delete", style = CalotypeType.Text14Semibold, color = CalotypeColor.AccentDefault) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel", style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary) }
+            Text("1× main", style = CalotypeType.Text12Regular, color = CalotypeColor.TextSecondary)
         }
-    )
+    }
 }
 
 /** Figma: Review / Actions buttons (88×44, border/strong, radius 22); 48 dp tall for touch. */
 @Composable
-private fun OutlinedAction(label: String, onClick: () -> Unit) {
+private fun OutlinedAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier =
         Modifier
             .size(width = 88.dp, height = MinTouchTarget)
             .border(1.dp, CalotypeColor.BorderStrong, RoundedCornerShape(CalotypeRadius.R22))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
     ) {
-        Text(label, style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary)
+        Text(label, style = CalotypeType.Text14Regular, color = if (enabled) CalotypeColor.TextPrimary else CalotypeColor.TextTertiary)
     }
 }

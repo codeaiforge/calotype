@@ -11,6 +11,7 @@ import com.codeaiforge.calotype.shared.storage.galleryUri
 import com.codeaiforge.calotype.shared.storage.saveAppBytes
 import com.codeaiforge.calotype.shared.storage.saveAppText
 import com.codeaiforge.calotype.shared.storage.saveJpegToGallery
+import com.codeaiforge.calotype.shared.storage.setTrashedInGallery
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -70,6 +71,20 @@ class PhotoLibrary(private val context: Context) {
     fun recordJson(photo: Photo): String? = appFile(context, RECORDS, photo.recordName).takeIf(File::exists)?.readText()
 
     fun before(photo: Photo): File = appFile(context, BEFORE, photo.jpegName)
+
+    /**
+     * Moves the photo's JPEG to the system trash (recoverable for about 30 days; Figma's
+     * confirmation rule: recoverable actions get Undo, not a dialog). Returns its gallery entry
+     * for [restore], or null if the gallery refused (the app no longer owns the file).
+     *
+     * ponytail: the record and before image stay while the JPEG is in the trash, so Undo is
+     * instant; once the system empties the trash they are orphans of a few kB, not listed
+     * anywhere. Sweep them if storage use ever shows up.
+     */
+    fun trash(photo: Photo): Uri? = jpeg(photo)?.takeIf { setTrashedInGallery(context, it, trashed = true) }
+
+    /** Undoes [trash]. */
+    fun restore(uri: Uri): Boolean = setTrashedInGallery(context, uri, trashed = false)
 
     /**
      * Deletes the photo everywhere. False if the gallery refused (the app no longer owns the file,

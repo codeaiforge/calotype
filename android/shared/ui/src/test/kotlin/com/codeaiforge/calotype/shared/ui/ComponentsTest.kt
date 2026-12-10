@@ -20,7 +20,10 @@ import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.shared.ui.components.BackButton
 import com.codeaiforge.calotype.shared.ui.components.Badge
 import com.codeaiforge.calotype.shared.ui.components.CalotypeSwitch
+import com.codeaiforge.calotype.shared.ui.components.DialogCard
+import com.codeaiforge.calotype.shared.ui.components.DialogTone
 import com.codeaiforge.calotype.shared.ui.components.ToolChip
+import com.codeaiforge.calotype.shared.ui.components.UndoSnackbar
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
@@ -30,6 +33,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
@@ -106,5 +110,29 @@ class ComponentsTest {
         compose.setContent { CalotypeTheme { Badge("Night") } }
         val text = compose.onNodeWithText("Night").fetchSemanticsNode().config[SemanticsProperties.Text]
         assertEquals("Night", text.single().text)
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h844dp-xxhdpi")
+    fun dialogs_and_undo_have_large_equal_buttons() {
+        compose.setContent {
+            CalotypeTheme {
+                Column(Modifier.background(CalotypeColor.BgCanvas).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    DialogCard("Keep this setting?", "Neutral: the amber button is the safe choice.", "Keep", DialogTone.Neutral, {}, {})
+                    DialogCard(
+                        title = "Delete all app data?",
+                        body = "Destructive: the red button destroys something.",
+                        confirmLabel = "Delete everything",
+                        tone = DialogTone.Destructive,
+                        onConfirm = {},
+                        onDismiss = {}
+                    )
+                    UndoSnackbar("Photo moved to trash", onUndo = {}, onTimeout = {})
+                }
+            }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/dialogs.png")
+        compose.onNodeWithText("Delete everything").assertHeightIsAtLeast(MinTouchTarget)
+        compose.onNodeWithText("Undo").assertHeightIsAtLeast(MinTouchTarget).assertWidthIsAtLeast(MinTouchTarget)
     }
 }

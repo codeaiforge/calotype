@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.review.api
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -33,6 +34,8 @@ fun ReviewPage(photo: Photo, onBack: () -> Unit, onDeleted: () -> Unit) {
     val library = remember { PhotoLibrary(context.applicationContext) }
     var loaded by remember(photo) { mutableStateOf(Loaded(null, null, null)) }
     var message by remember { mutableStateOf<String?>(null) }
+    // The photo's gallery entry while it sits in the trash, for Undo.
+    var trashed by remember { mutableStateOf<Uri?>(null) }
     val scope = rememberCoroutineScope()
     val showRecord by rememberFlag(SHOW_RECORD_FLAG, true)
     LaunchedEffect(photo) {
@@ -53,13 +56,18 @@ fun ReviewPage(photo: Photo, onBack: () -> Unit, onDeleted: () -> Unit) {
         onBack = onBack,
         onDelete = {
             scope.launch {
-                if (withContext(Dispatchers.IO) { library.delete(photo) }) {
-                    onDeleted()
-                } else {
-                    message = "The gallery did not allow it. Delete it in the phone's gallery app."
-                }
+                trashed = withContext(Dispatchers.IO) { library.trash(photo) }
+                if (trashed == null) message = "The gallery did not allow it. Delete it in the phone's gallery app."
             }
         },
+        trashed = trashed != null,
+        onUndo = {
+            val uri = trashed ?: return@ReviewScreen
+            scope.launch {
+                if (withContext(Dispatchers.IO) { library.restore(uri) }) trashed = null
+            }
+        },
+        onTrashSettled = onDeleted,
         message = message
     )
 }

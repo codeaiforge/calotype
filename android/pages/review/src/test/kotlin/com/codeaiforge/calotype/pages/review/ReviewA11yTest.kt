@@ -82,7 +82,24 @@ class ReviewA11yTest {
     }
 
     @Test
-    fun record_sheet_lists_the_steps_and_delete_asks_first() {
+    fun trashed_photo_offers_undo() {
+        var undone = false
+        compose.setContent {
+            CalotypeTheme {
+                ReviewScreen("Today, 09:28", null, null, summary, onBack = {}, onDelete = {}, trashed = true, onUndo = {
+                    undone =
+                        true
+                })
+            }
+        }
+        compose.onNodeWithText("Photo moved to trash").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/review-trashed.png")
+        compose.onNodeWithText("Undo").assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(undone)
+    }
+
+    @Test
+    fun record_sheet_lists_the_steps_and_delete_goes_to_trash() {
         var deleted = false
         compose.setContent {
             CalotypeTheme { ReviewScreen("Today, 09:28", null, null, summary, onBack = {}, onDelete = { deleted = true }) }
@@ -94,9 +111,8 @@ class ReviewA11yTest {
         compose.onNodeWithText("Main camera, 1/120 s, ISO 400").assertIsDisplayed()
         compose.onRoot().captureRoboImage("src/test/screenshots/review-record.png")
         compose.onNodeWithText("Close").performClick()
+        // Delete is recoverable: no dialog, it goes straight to the trash (Figma rule).
         compose.onNodeWithText("Delete").performClick()
-        compose.onNodeWithText("Delete this photo?").assertIsDisplayed()
-        compose.onNodeWithText("Cancel").performClick()
-        assertTrue(!deleted)
+        assertTrue(deleted)
     }
 }

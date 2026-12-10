@@ -121,8 +121,12 @@ private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, Image
     LaunchedEffect(captureStatus is CaptureStatus.Saved) {
         latest =
             withContext(Dispatchers.IO) {
-                library.photos().firstOrNull()?.let { photo ->
-                    photo to library.jpeg(photo)?.let { decodeImage(context, it, THUMBNAIL_SIDE) }
+                // The newest photo still in the gallery (not deleted or in the trash).
+                library.photos().firstNotNullOfOrNull { photo ->
+                    library.jpeg(photo)?.let {
+                        photo to
+                            decodeImage(context, it, THUMBNAIL_SIDE)
+                    }
                 }
             }
     }

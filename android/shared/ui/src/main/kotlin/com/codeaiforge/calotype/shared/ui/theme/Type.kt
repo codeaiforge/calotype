@@ -63,11 +63,17 @@ object CalotypeType {
     /** Text/15 Semibold */
     val Text15Semibold = style(Inter, 15, FontWeight.SemiBold)
 
+    /** Text/20 Semibold */
+    val Text20Semibold = style(Inter, 20, FontWeight.SemiBold)
+
     /** Text/18 Semibold */
     val Text18Semibold = style(Inter, 18, FontWeight.SemiBold)
 
     /** Readout/11 Semibold (Figma style uses Space Grotesk Bold 700) */
     val Readout11Semibold = style(SpaceGrotesk, 11, FontWeight.Bold)
+
+    /** Readout/12 Semibold (Figma style uses Space Grotesk Bold 700) */
+    val Readout12Semibold = style(SpaceGrotesk, 12, FontWeight.Bold)
 
     /** Readout/12 Regular */
     val Readout12Regular = style(SpaceGrotesk, 12, FontWeight.Normal)
@@ -77,6 +83,9 @@ object CalotypeType {
 
     /** Readout/16 Regular */
     val Readout16Regular = style(SpaceGrotesk, 16, FontWeight.Normal)
+
+    /** Readout/22 Semibold (Figma style uses Space Grotesk Bold 700) */
+    val Readout22Semibold = style(SpaceGrotesk, 22, FontWeight.Bold)
 
     /** Readout/24 Semibold (Figma style uses Space Grotesk Bold 700): page titles */
     val Readout24Semibold = style(SpaceGrotesk, 24, FontWeight.Bold)

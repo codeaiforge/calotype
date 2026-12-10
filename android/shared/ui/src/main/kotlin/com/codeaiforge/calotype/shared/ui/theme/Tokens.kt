@@ -24,6 +24,9 @@ object CalotypeColor {
     /** color/surface/4 */
     val Surface4 = Color(0xFF1F1F23)
 
+    /** color/surface/5: dividers inside cards */
+    val Surface5 = Color(0xFF232328)
+
     /** color/surface/6 */
     val Surface6 = Color(0xFF26262B)
 
@@ -32,6 +35,9 @@ object CalotypeColor {
 
     /** color/text/secondary */
     val TextSecondary = Color(0xFFA1A1AA)
+
+    /** color/text/body: longer paragraphs */
+    val TextBody = Color(0xFFC9C9CF)
 
     /** color/text/tertiary */
     val TextTertiary = Color(0xFF8A8A93)
@@ -50,6 +56,18 @@ object CalotypeColor {
 
     /** color/accent/tint-12 */
     val AccentTint12 = Color(0x1FFFB020)
+
+    /** color/text/disabled */
+    val TextDisabled = Color(0xFF52525B)
+
+    /** color/paper: the "What leaves your phone" receipt */
+    val Paper = Color(0xFFF2EFE6)
+
+    /** color/status/danger: the confirm button of destructive dialogs */
+    val StatusDanger = Color(0xFFDC2626)
+
+    /** color/white */
+    val White = Color(0xFFFFFFFF)
 
     /** color/status/positive */
     val StatusPositive = Color(0xFF4ADE80)
@@ -92,6 +110,9 @@ object CalotypeRadius {
 
     /** radius/24 */
     val R24 = 24.dp
+
+    /** radius/28 */
+    val R28 = 28.dp
 
     /** radius/40: screen corners */
     val R40 = 40.dp
