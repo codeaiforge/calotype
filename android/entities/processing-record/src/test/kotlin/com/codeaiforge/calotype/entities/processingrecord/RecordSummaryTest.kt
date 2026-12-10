@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.entities.processingrecord
+
+import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.entities.processingrecord.api.processingText
+import com.codeaiforge.calotype.entities.processingrecord.api.shutterText
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class RecordSummaryTest {
+    // Trimmed from a record the Rust core wrote on the Redmi (field names are the contract).
+    private val record =
+        """
+        {"pipeline_version":"0.6.1","frames_captured":12,"frames_merged":12,"exposure_ns":8333333,"iso":400,
+         "steps":[
+           {"name":"normalize","duration_ms":129.0,"params":{}},
+           {"name":"reference_selection","duration_ms":35.0,"params":{"reference_index":3}},
+           {"name":"merge","duration_ms":1208.0,"params":{"backend":"wgpu"}},
+           {"name":"white_balance_ccm","duration_ms":0.2,"params":{"illuminant_source":"as_shot_neutral"}},
+           {"name":"tone_global","duration_ms":24.0,"params":{"exposure_gain":1.4}}
+         ],
+         "ml_models":[],"generative":false,"device":"Xiaomi 24094RAD4G"}
+        """.trimIndent()
+
+    @Test
+    fun reads_what_the_screens_show() {
+        val s = RecordSummary.parse(record)!!
+        assertEquals(12, s.framesMerged)
+        assertEquals(3, s.referenceIndex)
+        assertEquals("1/120 s", s.shutterText())
+        assertEquals("1.4 s on device", s.processingText())
+        assertFalse(s.learnedWhiteBalance)
+        assertTrue(s.globalTone)
+        assertFalse(s.generative)
+    }
+
+    @Test
+    fun anything_else_is_not_a_record() {
+        assertNull(RecordSummary.parse("{}"))
+        assertNull(RecordSummary.parse("not json"))
+    }
+}

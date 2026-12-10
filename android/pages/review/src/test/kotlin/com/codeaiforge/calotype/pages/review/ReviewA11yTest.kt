@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.pages.review
+
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.pages.review.ui.ReviewScreen
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
+import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** fsd-guide rule 7: TalkBack labels and 48 dp touch targets on the review page. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w390dp-h844dp-xxhdpi")
+class ReviewA11yTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val summary =
+        RecordSummary(
+            framesCaptured = 12,
+            framesMerged = 12,
+            exposureNs = 8_333_333,
+            iso = 400,
+            processingMs = 4180.0,
+            learnedWhiteBalance = false,
+            globalTone = true,
+            generative = false,
+            referenceIndex = 3
+        )
+
+    private fun flat(color: Color): ImageBitmap {
+        val image = ImageBitmap(300, 400)
+        CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, Canvas(image), Size(300f, 400f)) { drawRect(color) }
+        return image
+    }
+
+    @Test
+    fun review_is_labelled_and_large_enough() {
+        var back = false
+        compose.setContent {
+            CalotypeTheme {
+                ReviewScreen("Today, 09:28", flat(Color(0xFF3A3A40)), flat(Color(0xFF6A6A70)), summary, onBack = {
+                    back = true
+                }, onDelete = {})
+            }
+        }
+        compose.onNodeWithText("Today, 09:28").assertIsDisplayed()
+        compose.onNodeWithText("12 RAW").assertIsDisplayed()
+        compose.onNodeWithText("4.2 s on device").assertIsDisplayed()
+        // The comparison is a slider for TalkBack.
+        compose.onNodeWithContentDescription("Compare single frame and merged photo")
+            .performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
+        compose.onRoot().captureRoboImage("src/test/screenshots/review.png")
+        for (label in listOf("Delete", "Full record ›")) {
+            compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)
+        }
+        compose.onNodeWithContentDescription("Back").assertWidthIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(back)
+    }
+
+    @Test
+    fun record_sheet_lists_the_steps_and_delete_asks_first() {
+        var deleted = false
+        compose.setContent {
+            CalotypeTheme { ReviewScreen("Today, 09:28", null, null, summary, onBack = {}, onDelete = { deleted = true }) }
+        }
+        compose.onNodeWithText("The single-frame comparison is not available for this photo").assertIsDisplayed()
+        compose.onNodeWithText("Full record ›").performClick()
+        compose.onNodeWithText("How this photo was made").assertIsDisplayed()
+        compose.onNodeWithText("No generative AI").assertIsDisplayed()
+        compose.onNodeWithText("Main camera, 1/120 s, ISO 400").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/review-record.png")
+        compose.onNodeWithText("Close").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        compose.onNodeWithText("Delete this photo?").assertIsDisplayed()
+        compose.onNodeWithText("Cancel").performClick()
+        assertTrue(!deleted)
+    }
+}

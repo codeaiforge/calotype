@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Review — before/after / Handle / icon/drag-horizontal (node 4:116), 20×20. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="20dp"
+    android:height="20dp"
+    android:viewportWidth="20"
+    android:viewportHeight="20">
+    <path
+        android:pathData="M7.5,5L2.5,10L7.5,15"
+        android:strokeWidth="1.83333"
+        android:strokeColor="#0B0B0C"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M12.5,5L17.5,10L12.5,15"
+        android:strokeWidth="1.83333"
+        android:strokeColor="#0B0B0C"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

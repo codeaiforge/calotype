@@ -39,6 +39,9 @@ object CalotypeColor {
     /** color/border/default */
     val BorderDefault = Color(0xFF2A2A30)
 
+    /** color/border/muted */
+    val BorderMuted = Color(0xFF2E2E34)
+
     /** color/border/strong */
     val BorderStrong = Color(0xFF3A3A42)
 
@@ -47,6 +50,9 @@ object CalotypeColor {
 
     /** color/accent/tint-12 */
     val AccentTint12 = Color(0x1FFFB020)
+
+    /** color/status/positive */
+    val StatusPositive = Color(0xFF4ADE80)
 
     /** color/scrim/60 */
     val Scrim60 = Color(0x990B0B0C)
@@ -63,6 +69,9 @@ object CalotypeColor {
 
 /** Figma `radius/…` variables. */
 object CalotypeRadius {
+    /** radius/2 */
+    val R2 = 2.dp
+
     /** radius/6 */
     val R6 = 6.dp
 
@@ -72,11 +81,17 @@ object CalotypeRadius {
     /** radius/12 */
     val R12 = 12.dp
 
+    /** radius/14 */
+    val R14 = 14.dp
+
     /** radius/16 */
     val R16 = 16.dp
 
     /** radius/22 */
     val R22 = 22.dp
+
+    /** radius/24 */
+    val R24 = 24.dp
 
     /** radius/40: screen corners */
     val R40 = 40.dp

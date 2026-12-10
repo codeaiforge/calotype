@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.entities.photo.api
+
+import android.content.Context
+import android.net.Uri
+import com.codeaiforge.calotype.shared.storage.appFile
+import com.codeaiforge.calotype.shared.storage.appFiles
+import com.codeaiforge.calotype.shared.storage.deleteFromGallery
+import com.codeaiforge.calotype.shared.storage.galleryUri
+import com.codeaiforge.calotype.shared.storage.saveAppBytes
+import com.codeaiforge.calotype.shared.storage.saveAppText
+import com.codeaiforge.calotype.shared.storage.saveJpegToGallery
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** A photo Calotype took, named after the moment it was taken ("CALOTYPE_20261210_092815_533"). */
+data class Photo(val name: String) {
+    /** When it was taken, from the name; null for a name this app did not make. */
+    val takenAt: Date? get() = runCatching { nameFormat().parse(name.removePrefix(PREFIX)) }.getOrNull()
+
+    companion object {
+        private const val PREFIX = "CALOTYPE_"
+
+        private fun nameFormat() = SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US)
+
+        fun takenNow(): Photo = Photo(PREFIX + nameFormat().format(Date()))
+    }
+}
+
+/**
+ * Where a photo's parts live: the JPEG in the phone's gallery (Pictures/Calotype), and in
+ * app-private storage its ProcessingRecord and the single-frame "before" image for the review
+ * screen. The records list the photos; nothing leaves the phone.
+ */
+class PhotoLibrary(private val context: Context) {
+    /** Saves a new photo's JPEG and record; returns its gallery entry. */
+    fun add(photo: Photo, jpeg: ByteArray, recordJson: String): Uri {
+        val uri = saveJpegToGallery(context, photo.jpegName, jpeg)
+        saveAppText(context, RECORDS, photo.recordName, recordJson)
+        return uri
+    }
+
+    /** Saves the single-frame "before" image for the review comparison. */
+    fun addBefore(photo: Photo, jpeg: ByteArray) {
+        saveAppBytes(context, BEFORE, photo.jpegName, jpeg)
+    }
+
+    /** Photos with a record, newest first. */
+    fun photos(): List<Photo> = appFiles(context, RECORDS).filter { it.name.endsWith(".json") }.map { Photo(it.nameWithoutExtension) }
+
+    /** The gallery JPEG, or null when it was deleted outside the app. */
+    fun jpeg(photo: Photo): Uri? = galleryUri(context, photo.jpegName)
+
+    fun recordJson(photo: Photo): String? = appFile(context, RECORDS, photo.recordName).takeIf(File::exists)?.readText()
+
+    fun before(photo: Photo): File = appFile(context, BEFORE, photo.jpegName)
+
+    /**
+     * Deletes the photo everywhere. False if the gallery refused (the app no longer owns the file,
+     * e.g. after a reinstall); the record and before image are then kept, so nothing is orphaned.
+     */
+    fun delete(photo: Photo): Boolean {
+        val uri = jpeg(photo)
+        if (uri != null && !deleteFromGallery(context, uri)) return false
+        appFile(context, RECORDS, photo.recordName).delete()
+        before(photo).delete()
+        return true
+    }
+
+    private val Photo.jpegName get() = "$name.jpg"
+    private val Photo.recordName get() = "$name.json"
+
+    private companion object {
+        const val RECORDS = "records"
+        const val BEFORE = "before"
+    }
+}

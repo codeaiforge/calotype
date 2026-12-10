@@ -6,17 +6,21 @@ import android.view.Surface
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
+import com.codeaiforge.calotype.entities.photo.api.Photo
+import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
@@ -25,8 +29,11 @@ import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.gl.OverlayFlags
 import com.codeaiforge.calotype.shared.gl.ViewfinderSurface
+import com.codeaiforge.calotype.shared.gl.decodeImage
 import com.codeaiforge.calotype.shared.lib.rememberDeviceRoll
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Screen 1: the live viewfinder. The camera opens when the GL surface delivers a texture and
@@ -34,7 +41,7 @@ import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
  * which is the cold-start budget's end point (docs/performance-budgets.md).
  */
 @Composable
-fun ViewfinderPage() {
+fun ViewfinderPage(onOpenPhoto: (Photo) -> Unit = {}) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val access = rememberCameraAccess()
@@ -58,6 +65,7 @@ fun ViewfinderPage() {
     val captureStatus by capture.status.collectAsStateWithLifecycle()
     val framesReady by camera.frames.count.collectAsStateWithLifecycle()
     val view = LocalView.current
+    val latest = rememberLatestPhoto(captureStatus)
 
     val (message, action) =
         when {
@@ -75,7 +83,9 @@ fun ViewfinderPage() {
             ShutterBar(
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
                 status = statusText(captureStatus),
-                onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+                onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) },
+                thumbnail = latest?.second,
+                onOpenLatest = latest?.let { (photo, _) -> { onOpenPhoto(photo) } }
             )
         }
     ) {
@@ -96,9 +106,29 @@ fun ViewfinderPage() {
     }
 }
 
+/** The newest photo and its thumbnail: loaded at start, and again after each save. */
+@Composable
+private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, ImageBitmap?>? {
+    val context = LocalContext.current
+    val library = remember { PhotoLibrary(context.applicationContext) }
+    var latest by remember { mutableStateOf<Pair<Photo, ImageBitmap?>?>(null) }
+    LaunchedEffect(captureStatus is CaptureStatus.Saved) {
+        latest =
+            withContext(Dispatchers.IO) {
+                library.photos().firstOrNull()?.let { photo ->
+                    photo to library.jpeg(photo)?.let { decodeImage(context, it, THUMBNAIL_SIDE) }
+                }
+            }
+    }
+    return latest
+}
+
 /** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
 private const val MIN_FRAMES = 4
 private const val MS_PER_S = 1000.0
+
+/** The 52 dp thumbnail at up to xxxhdpi, in px. */
+private const val THUMBNAIL_SIDE = 208
 
 private fun statusText(status: CaptureStatus): String? = when (status) {
     CaptureStatus.Idle -> null

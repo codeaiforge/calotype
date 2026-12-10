@@ -10,15 +10,13 @@ import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
+import com.codeaiforge.calotype.entities.photo.api.Photo
+import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
+import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.capturephoto.data.frameMeta
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
-import com.codeaiforge.calotype.shared.storage.saveAppText
-import com.codeaiforge.calotype.shared.storage.saveJpegToGallery
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -36,6 +34,9 @@ private const val NS_PER_MS = 1e6
 private const val HEAP_SAMPLE_MS = 20L
 private const val BYTES_PER_MB = 1L shl 20
 
+/** Longer side of the review screen's single-frame "before" image, in px: enough for the screen. */
+private const val BEFORE_MAX_SIDE = 1600u
+
 /** "normalize 562 ms, align 2159 ms (backend), …" from a ProcessingRecord. */
 private fun stepSummary(record: JSONObject): String {
     val steps = record.getJSONArray("steps")
@@ -51,7 +52,7 @@ sealed interface CaptureStatus {
 
     data class Working(val step: String) : CaptureStatus
 
-    data class Saved(val uri: Uri, val framesMerged: Int, val developMs: Long) : CaptureStatus
+    data class Saved(val photo: Photo, val uri: Uri, val framesMerged: Int, val developMs: Long) : CaptureStatus
 
     data class Failed(val reason: String) : CaptureStatus
 }
@@ -61,7 +62,8 @@ sealed interface CaptureStatus {
  * ring ("ready for the next shot"); copying, developing and saving run in the background, one
  * capture at a time, and survive leaving the screen.
  */
-class CapturePhoto internal constructor(private val context: Context, private val camera: CameraController) {
+class CapturePhoto internal constructor(context: Context, private val camera: CameraController) {
+    private val library = PhotoLibrary(context)
     private val mutableStatus = MutableStateFlow<CaptureStatus>(CaptureStatus.Idle)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
 
@@ -91,21 +93,16 @@ class CapturePhoto internal constructor(private val context: Context, private va
             val t1 = SystemClock.elapsedRealtime()
             mutableStatus.value = CaptureStatus.Working("Developing")
             // The app is portrait-only: the sensor orientation turns the image upright.
-            val (result, peakHeap) = withPeakNativeHeap { copied.use { it.develop(camera.sensorOrientation.toUShort()) } }
-            val t2 = SystemClock.elapsedRealtime()
-            val name = "CALOTYPE_" + SimpleDateFormat("yyyyMMdd_HHmmss_SSS", Locale.US).format(Date())
-            val uri = saveJpegToGallery(context, "$name.jpg", result.jpeg)
-            saveAppText(context, "records", "$name.json", result.recordJson)
-            val record = JSONObject(result.recordJson)
-            val merged = record.getInt("frames_merged")
-            Log.i(TAG, "capture: steps " + stepSummary(record))
-            Log.i(TAG, "capture: ${CalotypeCore.capabilities()}")
-            Log.i(
-                TAG,
-                "capture: copied in ${t1 - t0} ms, developed ${result.width}x${result.height} from $merged frames " +
-                    "in ${t2 - t1} ms, saved in ${SystemClock.elapsedRealtime() - t2} ms; peak native heap ${peakHeap / BYTES_PER_MB} MB"
-            )
-            mutableStatus.value = CaptureStatus.Saved(uri, merged, t2 - t1)
+            val rotation = camera.sensorOrientation.toUShort()
+            copied.use { frames ->
+                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation) }
+                val t2 = SystemClock.elapsedRealtime()
+                val photo = Photo.takenNow()
+                val uri = library.add(photo, result.jpeg, result.recordJson)
+                report(result.recordJson, t1 - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
+                mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
+                saveBefore(frames, photo, result.recordJson, rotation)
+            }
         } catch (
             // Any failure (camera, core, storage) must resume RAW and tell the user.
             @Suppress("TooGenericExceptionCaught") e: Exception
@@ -114,6 +111,33 @@ class CapturePhoto internal constructor(private val context: Context, private va
             camera.resumeRaw()
             mutableStatus.value = CaptureStatus.Failed("Could not save the photo: ${e.message}")
         }
+    }
+
+    /**
+     * The review screen's "before": the reference frame developed alone, small. Runs after the
+     * photo is saved; if it fails, only the comparison is missing.
+     */
+    private fun saveBefore(frames: CopiedFrames, photo: Photo, recordJson: String, rotation: UShort) {
+        try {
+            val reference = RecordSummary.parse(recordJson)?.referenceIndex ?: 0
+            library.addBefore(photo, frames.developSingle(reference.toUInt(), rotation, BEFORE_MAX_SIDE).jpeg)
+        } catch (
+            @Suppress("TooGenericExceptionCaught") e: Exception
+        ) {
+            Log.w(TAG, "before image failed", e)
+        }
+    }
+
+    @Suppress("LongParameterList")
+    private fun report(recordJson: String, copyMs: Long, developMs: Long, saveMs: Long, width: UInt, height: UInt, peakHeap: Long) {
+        val record = JSONObject(recordJson)
+        Log.i(TAG, "capture: steps " + stepSummary(record))
+        Log.i(TAG, "capture: ${CalotypeCore.capabilities()}")
+        Log.i(
+            TAG,
+            "capture: copied in $copyMs ms, developed ${width}x$height from ${record.getInt("frames_merged")} frames " +
+                "in $developMs ms, saved in $saveMs ms; peak native heap ${peakHeap / BYTES_PER_MB} MB"
+        )
     }
 
     private fun ingest(taken: TakenFrames): CopiedFrames {

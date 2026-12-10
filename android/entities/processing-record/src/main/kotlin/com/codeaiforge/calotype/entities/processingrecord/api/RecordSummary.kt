@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.entities.processingrecord.api
+
+import org.json.JSONObject
+
+/**
+ * What a photo's ProcessingRecord (ADR-0008, written by the Rust core) says, in the words the
+ * review screen and the record sheet use. Everything here is read from the record; nothing is
+ * claimed that the record does not show.
+ */
+data class RecordSummary(
+    val framesCaptured: Int,
+    val framesMerged: Int,
+    val exposureNs: Long,
+    val iso: Int,
+    /** Sum of the steps' times. */
+    val processingMs: Double,
+    /** White balance from a learned model (M8) rather than the camera's own estimate. */
+    val learnedWhiteBalance: Boolean,
+    /** The global tone curve, until segmentation-aware tone (M8) replaces it. */
+    val globalTone: Boolean,
+    /** Always false: the pipeline never generates content. */
+    val generative: Boolean,
+    /** The frame the others were aligned to, for the single-frame comparison. */
+    val referenceIndex: Int
+) {
+    companion object {
+        /** Null when the text is not a record this app understands. */
+        fun parse(json: String): RecordSummary? = runCatching {
+            val o = JSONObject(json)
+            val steps = o.getJSONArray("steps")
+            val byName = (0 until steps.length()).map(steps::getJSONObject).associateBy { it.getString("name") }
+            fun params(step: String) = byName[step]?.optJSONObject("params")
+            RecordSummary(
+                framesCaptured = o.getInt("frames_captured"),
+                framesMerged = o.getInt("frames_merged"),
+                exposureNs = o.getLong("exposure_ns"),
+                iso = o.getInt("iso"),
+                processingMs = byName.values.sumOf { it.getDouble("duration_ms") },
+                learnedWhiteBalance = params("white_balance_ccm")?.optString("illuminant_source") == "ml",
+                globalTone = "tone_global" in byName,
+                generative = o.getBoolean("generative"),
+                referenceIndex = params("reference_selection")?.optInt("reference_index") ?: 0
+            )
+        }.getOrNull()
+    }
+}
+
+private const val NS_PER_S = 1e9
+
+/** From here on exposures read as seconds ("0.5 s") rather than fractions. */
+private const val LONG_EXPOSURE_S = 0.5
+
+/** "1/120 s", or "0.5 s" for long exposures. */
+fun RecordSummary.shutterText(): String {
+    val s = exposureNs / NS_PER_S
+    return if (s >= LONG_EXPOSURE_S || s <= 0.0) "%.1f s".format(s) else "1/${Math.round(1 / s)} s"
+}
+
+/** "4.2 s on device" */
+fun RecordSummary.processingText(): String = "%.1f s on device".format(processingMs / MS_PER_S)
+
+private const val MS_PER_S = 1000.0

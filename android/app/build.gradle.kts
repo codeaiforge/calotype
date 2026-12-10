@@ -16,5 +16,7 @@ dependencies {
     implementation(project(":shared:ui"))
     implementation(project(":shared:camera"))
     implementation(libs.androidx.core.ktx)
+    implementation(project(":entities:photo"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.navigation.compose)
 }

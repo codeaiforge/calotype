@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":entities:lens"))
     implementation(project(":entities:overlay-settings"))
     implementation(project(":entities:burst"))
+    implementation(project(":entities:photo"))
     implementation(project(":shared:camera"))
     implementation(project(":shared:gl"))
     implementation(project(":shared:lib"))

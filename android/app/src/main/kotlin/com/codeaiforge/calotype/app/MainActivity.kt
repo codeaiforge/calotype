@@ -5,15 +5,16 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.codeaiforge.calotype.entities.photo.api.Photo
+import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 
-/**
- * App layer: hosts navigation between pages.
- *
- * ponytail: the viewfinder is the only page so far; the navigation host arrives with the second.
- */
+/** App layer: hosts navigation between pages. */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -22,6 +23,23 @@ class MainActivity : ComponentActivity() {
         // viewfinder asks for access.
         CameraController.get(this).start()
         enableEdgeToEdge()
-        setContent { CalotypeTheme { ViewfinderPage() } }
+        setContent {
+            CalotypeTheme {
+                val nav = rememberNavController()
+                NavHost(nav, startDestination = VIEWFINDER) {
+                    composable(VIEWFINDER) { ViewfinderPage(onOpenPhoto = { nav.navigate("$REVIEW/${it.name}") }) }
+                    composable("$REVIEW/{$NAME}") { entry ->
+                        val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
+                        ReviewPage(photo, onBack = { nav.popBackStack() }, onDeleted = { nav.popBackStack() })
+                    }
+                }
+            }
+        }
+    }
+
+    private companion object {
+        const val VIEWFINDER = "viewfinder"
+        const val REVIEW = "review"
+        const val NAME = "name"
     }
 }
