@@ -6,7 +6,7 @@ Every model Calotype ships lives here, one folder per model, each with a **model
 |---|---|
 | Purpose | segmentation, white balance (illuminant), or face detection, and which pipeline stage uses it |
 | Source and licence | where the weights come from and under what licence; proprietary unless the model's own licence says otherwise (ADR-0009) |
-| Format | LiteRT `.tflite`, int8, input/output shapes |
+| Format | LiteRT `.tflite` as published (≤ float32), input/output shapes |
 | Size | parameters (≤ ~10 M, ADR-0007) and file size |
 | Evaluation | dataset, metric and result, including results per skin tone for face models |
 | Limits | known failure cases |
@@ -17,4 +17,11 @@ Rules:
 - No model may generate image content (ADR-0008). Models produce masks, illuminants and boxes only.
 - Weights are stored in Git LFS.
 
-No models yet: they arrive with milestone M8.
+| Model | Folder | Licence | Used for |
+|---|---|---|---|
+| MediaPipe BlazeFace (short range) | [face-detector](face-detector/README.md) | Apache-2.0 | faces: gentle denoise and sharpening |
+| MediaPipe multi-class selfie segmentation | [person-segmenter](person-segmenter/README.md) | Apache-2.0 | skin, hair, clothes: skin-aware tone and denoise |
+
+No sky or white-balance model ships: none has weights and training data licensed for commercial use
+([ADR-0018](../docs/adr/0018-on-device-models-m8.md)). Weights are kept as published (float16 / float32),
+not int8.
