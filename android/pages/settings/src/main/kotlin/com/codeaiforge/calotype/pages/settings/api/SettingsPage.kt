@@ -10,7 +10,7 @@ import com.codeaiforge.calotype.shared.config.rememberFlag
 
 /** Screen 9: the app's settings, kept across restarts. */
 @Composable
-fun SettingsPage(onBack: () -> Unit) {
+fun SettingsPage(onBack: () -> Unit, onPrivacy: () -> Unit) {
     var showRecord by rememberFlag(SHOW_RECORD_FLAG, true)
-    SettingsScreen(showRecord = showRecord, onShowRecordChange = { showRecord = it }, onBack = onBack)
+    SettingsScreen(showRecord = showRecord, onShowRecordChange = { showRecord = it }, onBack = onBack, onPrivacy = onPrivacy)
 }

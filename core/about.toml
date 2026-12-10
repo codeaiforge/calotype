@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# cargo-about: licences of the Rust crates shipped in the Android app (libcalotype_ffi.so),
+# for the app's Open-source licences screen. Accepted licences mirror deny.toml.
+accepted = [
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "MIT",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+  "MPL-2.0",
+  "CDLA-Permissive-2.0",
+]
+targets = ["aarch64-linux-android"]
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+private = { ignore = true }

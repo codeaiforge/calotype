@@ -2,6 +2,8 @@
 package com.codeaiforge.calotype.pages.settings.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,6 +17,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -28,10 +31,10 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 /**
  * Screen 9, Settings (Figma node 6:166). Only settings that already do something are shown:
  * Capture, Lenses, Accessibility and the Content Credentials switch arrive with their features
- * (M8, M9); Privacy arrives with the legal pages.
+ * (M8, M9). Under Privacy, "Online features" and "Location in photos" arrive with those features.
  */
 @Composable
-fun SettingsScreen(showRecord: Boolean, onShowRecordChange: (Boolean) -> Unit, onBack: () -> Unit) {
+fun SettingsScreen(showRecord: Boolean, onShowRecordChange: (Boolean) -> Unit, onBack: () -> Unit, onPrivacy: () -> Unit = {}) {
     Column(
         Modifier
             .fillMaxSize()
@@ -51,6 +54,27 @@ fun SettingsScreen(showRecord: Boolean, onShowRecordChange: (Boolean) -> Unit, o
                     modifier = Modifier.weight(1f)
                 )
                 CalotypeSwitch(showRecord, onShowRecordChange, label = "Show what was done to each photo")
+            }
+        }
+        Section("Privacy") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(role = Role.Button, onClick = onPrivacy)
+                    .padding(horizontal = 14.dp)
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Privacy & legal", style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary)
+                    Text(
+                        "What leaves your phone: nothing by default",
+                        style = CalotypeType.Text12Regular,
+                        color = CalotypeColor.TextSecondary
+                    )
+                }
+                Text("Open", style = CalotypeType.Text14Regular, color = CalotypeColor.AccentDefault)
             }
         }
     }

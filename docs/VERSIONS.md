@@ -29,7 +29,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | Android NDK | 30.0.16248370 | 2026-12-09 |
 | cargo-ndk | 4.1.2 | 2026-12-09 |
 | cargo-deny | 0.22.3 | 2026-12-09 |
-| cargo-about | 0.9.3 | 2026-12-09 |
+| cargo-about (installed with `--features cli`) | 0.9.3 | 2026-12-09 |
 | compileSdk / targetSdk / minSdk | 37.1 / 36 / 31 (compileSdk 37.1 required by the Compose BOM, ADR-0013 #10) | 2026-12-09 |
 
 ## Rust crates
@@ -58,6 +58,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | androidx.activity:activity-compose | 1.13.0 | 2026-12-09 |
 | androidx.lifecycle (runtime-compose, viewmodel-compose) | 2.11.1 | 2026-12-09 |
 | androidx.navigation:navigation-compose | 2.10.2 | 2026-12-09 |
+| AboutLibraries Gradle plugin (`com.mikepenz.aboutlibraries.plugin.android`) | 15.3.0 | 2026-12-10 |
 | androidx.core:core-ktx | 1.19.1 | 2026-12-09 |
 | kotlinx-coroutines | 1.11.0 | 2026-12-09 |
 | Konsist | 0.18.1 | 2026-12-09 |

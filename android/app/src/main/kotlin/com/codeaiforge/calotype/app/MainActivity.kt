@@ -10,6 +10,8 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
+import com.codeaiforge.calotype.pages.legal.api.LegalPage
+import com.codeaiforge.calotype.pages.legal.api.LicencesPage
 import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
@@ -35,7 +37,16 @@ class MainActivity : ComponentActivity() {
                     composable(PHOTOS) {
                         GalleryPage(onBack = { nav.popBackStack() }, onOpenPhoto = { nav.navigate("$REVIEW/${it.name}") })
                     }
-                    composable(SETTINGS) { SettingsPage(onBack = { nav.popBackStack() }) }
+                    composable(SETTINGS) { SettingsPage(onBack = { nav.popBackStack() }, onPrivacy = { nav.navigate(LEGAL) }) }
+                    composable(LEGAL) {
+                        LegalPage(
+                            onBack = { nav.popBackStack() },
+                            onLicences = { nav.navigate(LICENCES) },
+                            // Settings were reset with the rest: start again at the viewfinder.
+                            onDeletedAll = { nav.popBackStack(VIEWFINDER, inclusive = false) }
+                        )
+                    }
+                    composable(LICENCES) { LicencesPage(onBack = { nav.popBackStack() }) }
                     composable("$REVIEW/{$NAME}") { entry ->
                         val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
                         ReviewPage(photo, onBack = { nav.popBackStack() }, onDeleted = { nav.popBackStack() })
@@ -49,6 +60,8 @@ class MainActivity : ComponentActivity() {
         const val VIEWFINDER = "viewfinder"
         const val PHOTOS = "photos"
         const val SETTINGS = "settings"
+        const val LEGAL = "legal"
+        const val LICENCES = "licences"
         const val REVIEW = "review"
         const val NAME = "name"
     }

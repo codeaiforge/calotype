@@ -41,3 +41,8 @@ fun rememberFlag(key: String, default: Boolean): MutableState<Boolean> {
         }
     }
 }
+
+/** Forgets every choice ("Delete all app data"). */
+fun clearFlags(context: Context) {
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().clear().commit()
+}

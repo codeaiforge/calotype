@@ -19,12 +19,16 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 
 ## Where network access is allowed
 Only `features/describe-scene` (online path, behind consent) and opt-in crash reporting. Any other network call is a bug.
+Neither exists yet, so the app requests no internet permission at all (checked by `NoNetworkTest` in
+`android/app`); the in-app ledger says so.
 
 ## Required artifacts
 | Artifact | Where | Status |
 |---|---|---|
-| In-app Privacy & legal page (canvas 16) | `pages/legal` | M7 |
+| In-app Privacy & legal page (canvas 16) | `pages/legal` | done (M7); ledger lists only what is true today |
 | Hosted privacy policy | https://calotype.codeaiforge.com/privacy (Play Console + in app) | to write |
 | Terms of Service (Google Play trader declaration) | https://calotype.codeaiforge.com/terms | to write |
-| Open-source licences screen | OSS licenses Gradle plugin + `cargo about` for Rust | M7 |
-| "Delete all app data" action | `pages/settings` via `features/manage-storage` | M7 |
+| Open-source licences screen | AboutLibraries Gradle plugin + `cargo about` for Rust ([ADR-0017](../adr/0017-licences-aboutlibraries-cargo-about.md)) | done (M7) |
+| "Delete all app data" action | `pages/legal` via `features/manage-storage`: app-private files, records and settings; gallery photos stay | done (M7) |
+| Online feature consent (canvas 17) | `pages/legal`, with `features/describe-scene` | M9 |
+| Location explanation (canvas 18) | `pages/legal`, with location capture | not planned yet |

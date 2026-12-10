@@ -10,6 +10,7 @@ dependencies {
     implementation(libs.detekt.gradlePlugin)
     implementation(libs.ktlint.gradlePlugin)
     implementation(libs.roborazzi.gradlePlugin)
+    implementation(libs.aboutlibraries.gradlePlugin)
 }
 
 gradlePlugin {

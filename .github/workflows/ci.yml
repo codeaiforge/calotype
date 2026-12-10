@@ -62,6 +62,8 @@ jobs:
         with:
           packages: "ndk;30.0.16248370"
       - run: cargo install cargo-ndk --version 4.1.2 --locked
+      # Licences of the shipped crates for the app's licences screen (ADR-0017).
+      - run: cargo install cargo-about --version 0.9.3 --locked --features cli
       - run: ./tools/scripts/build-native.sh
       - uses: actions/upload-artifact@v7
         with:
@@ -69,6 +71,7 @@ jobs:
           path: |
             android/shared/native/src/main/jniLibs
             android/shared/native/build/generated/uniffi
+            android/shared/native/build/generated/licences
           if-no-files-found: error
 
   android:

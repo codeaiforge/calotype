@@ -4,6 +4,5 @@ plugins {
 }
 
 dependencies {
-    implementation(project(":features:grant-permissions"))
-    implementation(project(":entities:consent"))
+    implementation(project(":features:manage-storage"))
 }

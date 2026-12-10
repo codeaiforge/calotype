@@ -8,6 +8,8 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) =
         with(target) {
             pluginManager.apply("com.android.application")
+            // Licences of the Android dependencies, generated into the app's resources (ADR-0017).
+            pluginManager.apply("com.mikepenz.aboutlibraries.plugin.android")
             extensions.configure<ApplicationExtension> {
                 namespace = namespaceFor(path)
                 defaultConfig.applicationId = providers.gradleProperty("app.applicationId").get()
