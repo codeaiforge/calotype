@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: First launch / App icon / icon/camera (node 5:203), 30×30. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="30dp"
+    android:height="30dp"
+    android:viewportWidth="30"
+    android:viewportHeight="30">
+    <path android:pathData="M5,10H8.75L11.25,6.25H18.75L21.25,10H25V23.75H5V10Z" android:strokeWidth="2.5" android:strokeColor="#0B0B0C" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M19.375,16.25C19.375,18.6662 17.4162,20.625 15,20.625C12.5838,20.625 10.625,18.6662 10.625,16.25C10.625,13.8338 12.5838,11.875 15,11.875C17.4162,11.875 19.375,13.8338 19.375,16.25Z" android:strokeWidth="2.5" android:strokeColor="#0B0B0C" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

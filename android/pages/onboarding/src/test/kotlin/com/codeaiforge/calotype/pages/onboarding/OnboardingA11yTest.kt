@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.pages.onboarding
+
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import com.codeaiforge.calotype.pages.onboarding.ui.CameraOffScreen
+import com.codeaiforge.calotype.pages.onboarding.ui.FirstLaunchScreen
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
+import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** fsd-guide rule 7: TalkBack labels and 48 dp touch targets on the onboarding screens. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w390dp-h844dp-xxhdpi")
+class OnboardingA11yTest {
+    @get:Rule val compose = createComposeRule()
+
+    @Test
+    fun first_launch_asks_for_the_camera() {
+        var asked = false
+        var privacy = false
+        compose.setContent { CalotypeTheme { FirstLaunchScreen(onAllowCamera = { asked = true }, onPrivacy = { privacy = true }) } }
+        compose.onNodeWithText("A camera that tells you what it did.").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/first-launch.png")
+        compose.onNodeWithText("Allow camera").assertHeightIsAtLeast(MinTouchTarget).performClick()
+        compose.onNodeWithText("Privacy").assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(asked && privacy)
+    }
+
+    @Test
+    fun camera_off_offers_settings_and_photos() {
+        var settings = false
+        var photos = false
+        compose.setContent { CalotypeTheme { CameraOffScreen(onOpenSettings = { settings = true }, onViewPhotos = { photos = true }) } }
+        compose.onNodeWithText("Camera access is off").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/camera-off.png")
+        compose.onNodeWithText("Open phone settings").assertHeightIsAtLeast(MinTouchTarget).performClick()
+        compose.onNodeWithText("View my photos").assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(settings && photos)
+    }
+}

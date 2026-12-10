@@ -12,6 +12,10 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
 import com.codeaiforge.calotype.pages.legal.api.LicencesPage
+import com.codeaiforge.calotype.pages.onboarding.api.CameraOffPage
+import com.codeaiforge.calotype.pages.onboarding.api.FirstLaunchPage
+import com.codeaiforge.calotype.pages.onboarding.api.StartScreen
+import com.codeaiforge.calotype.pages.onboarding.api.startScreen
 import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
@@ -27,10 +31,28 @@ class MainActivity : ComponentActivity() {
         // viewfinder asks for access.
         CameraController.get(this).start()
         enableEdgeToEdge()
+        val start =
+            when (startScreen(this)) {
+                StartScreen.Viewfinder -> VIEWFINDER
+                StartScreen.FirstLaunch -> FIRST_LAUNCH
+                StartScreen.CameraOff -> CAMERA_OFF
+            }
         setContent {
             CalotypeTheme {
                 val nav = rememberNavController()
-                NavHost(nav, startDestination = VIEWFINDER) {
+                // Onboarding screens leave the back stack once the camera question is answered.
+                val replaceWith = { route: String -> nav.navigate(route) { popUpTo(0) } }
+                NavHost(nav, startDestination = start) {
+                    composable(FIRST_LAUNCH) {
+                        FirstLaunchPage(
+                            onGranted = { replaceWith(VIEWFINDER) },
+                            onDenied = { replaceWith(CAMERA_OFF) },
+                            onPrivacy = { nav.navigate(LEGAL) }
+                        )
+                    }
+                    composable(CAMERA_OFF) {
+                        CameraOffPage(onGranted = { replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
+                    }
                     composable(VIEWFINDER) {
                         ViewfinderPage(onOpenPhotos = { nav.navigate(PHOTOS) }, onOpenSettings = { nav.navigate(SETTINGS) })
                     }
@@ -43,7 +65,7 @@ class MainActivity : ComponentActivity() {
                             onBack = { nav.popBackStack() },
                             onLicences = { nav.navigate(LICENCES) },
                             // Settings were reset with the rest: start again at the viewfinder.
-                            onDeletedAll = { nav.popBackStack(VIEWFINDER, inclusive = false) }
+                            onDeletedAll = { if (!nav.popBackStack(VIEWFINDER, inclusive = false)) nav.popBackStack() }
                         )
                     }
                     composable(LICENCES) { LicencesPage(onBack = { nav.popBackStack() }) }
@@ -58,6 +80,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val VIEWFINDER = "viewfinder"
+        const val FIRST_LAUNCH = "first-launch"
+        const val CAMERA_OFF = "camera-off"
         const val PHOTOS = "photos"
         const val SETTINGS = "settings"
         const val LEGAL = "legal"
