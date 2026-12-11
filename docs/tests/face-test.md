@@ -70,7 +70,7 @@ Same five chart bursts as M8, developed on the desktop with M9 finishing:
 - **Local tone mapping** ([ADR-0021](../adr/0021-local-tone-mapping.md)): two synthetic exposures
   fused on the 1/8-size luma, applied as an edge-aware gain map; shadows lifted, highlights held.
 - **Local contrast:** detail from the 1/8-size luma minus its self-guided filter (32 px at full
-  size), × 1.0, weighted towards mid-tones; then a gentle S-curve.
+  size), × 1.5, weighted towards mid-tones; then a black-point toe below mid-grey.
 - **Vibrance:** +45 % saturation for the dullest colours, none on skin (the M8 skin mask; the
   desktop runs have no mask, so their face chroma is higher than the phone's).
 
@@ -79,7 +79,7 @@ Same five chart bursts as M8, developed on the desktop with M9 finishing:
 | Chart (the painting itself) | 1 | 0.284 | 2.16 | 180 | 35 |
 | Stock camera | 5 | 0.305 | 2.45 | 159 | 32 |
 | Calotype M8 | 5 | 0.236 | 1.45 | 216 | 26 |
-| Calotype M9 | 5 | **0.312** | **1.58** | **188** | 40 |
+| Calotype M9 | 5 | **0.313** | **1.18** | **183** | 39 |
 
 ![Face crops: stock, Calotype M8, Calotype M9](face-test-m9-dim.png)
 
@@ -98,9 +98,9 @@ with each app. The photos and RAW bursts were measured locally and deleted.
 
 ## Findings (M9)
 
-- On the chart Calotype now has more detail per contrast than stock (0.312 against 0.305; M8: 0.236)
-  with less grain. The face is close to the painting's own brightness (188 against 180), brighter
-  than stock (159): local tone mapping lifts the dark room around the chart.
+- On the chart Calotype now has more detail per contrast than stock (0.313 against 0.305; M8: 0.236)
+  with half its grain. The face is close to the painting's own brightness (183 against 180),
+  brighter than stock (159).
 - On a real face Calotype has more detail than stock. The first try was too dark: the lamp set the
   global exposure, and the skin lift stopped at linear 0.08 (8-bit ~79). The floor is now 0.12
   (~97). It stays below mid-grey on purpose, so the darkest skin tones are not brightened beyond

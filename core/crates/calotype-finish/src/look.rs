@@ -11,7 +11,7 @@ use crate::{local, luma};
 
 /// Local contrast: the luma's difference from an edge-preserving base is multiplied by
 /// `1 + CLARITY`, weighted towards mid-tones so shadows and highlights do not clip.
-pub const CLARITY: f32 = 1.0;
+pub const CLARITY: f32 = 1.5;
 /// The base is computed at 1/`CLARITY_SCALE` of the size...
 pub const CLARITY_SCALE: usize = 8;
 /// ...with a guided filter of this radius there (so 8 × 4 = 32 px at full size)...
@@ -20,18 +20,22 @@ pub const CLARITY_RADIUS: usize = 4;
 /// √ε = 0.1 are kept in the base, so they do not get halos.
 pub const CLARITY_EPS: f32 = 0.01;
 
-/// Global contrast after local tone mapping: each channel moves this share of the way to a
-/// smoothstep S-curve, so blacks stay black once shadows are lifted (HDR+ also ends with an
-/// S-curve; a lifted image without one looks flat).
-pub const CONTRAST: f32 = 0.3;
+/// Black point after local tone mapping: values below mid-grey are pulled down by a toe
+/// `o − TOE · 8 · o · (0.5 − o)²` (slope 1 − 2·TOE at black, 1 at mid-grey, nothing above), so
+/// blacks stay black once shadows are lifted and highlights are not pushed towards white.
+pub const TOE: f32 = 0.35;
 
 /// Vibrance: saturation is raised by up to this share, most for the least saturated colours.
 pub const VIBRANCE: f32 = 0.45;
 
-/// [`CONTRAST`] of the way to smoothstep: 0, 0.5 and 1 stay where they are.
+/// The [`TOE`]: continuous with slope 1 at mid-grey, identity above.
 #[inline]
 fn s_curve(o: f32) -> f32 {
-    o + CONTRAST * (o * o * (3.0 - 2.0 * o) - o)
+    if o < 0.5 {
+        o - TOE * 8.0 * o * (0.5 - o) * (0.5 - o)
+    } else {
+        o
+    }
 }
 
 /// Separable box mean of radius `r` over a small plane, edges clamped.
@@ -143,7 +147,13 @@ mod tests {
         let mut flat = Plane::new(64, 64, [20000u16; 3]);
         apply(&mut flat, None);
         let p = flat.get(30, 30);
-        assert!(p[0] == p[1] && p[1] == p[2] && p[0] < 20000, "{p:?}");
+        assert!(
+            p[0] == p[1] && p[1] == p[2] && p[0] < 20000,
+            "shadows deepen: {p:?}"
+        );
+        let mut bright = Plane::new(64, 64, [50000u16; 3]);
+        apply(&mut bright, None);
+        assert_eq!(bright.get(30, 30), [50000; 3], "highlights untouched");
     }
 
     fn curved(v: u16) -> u16 {

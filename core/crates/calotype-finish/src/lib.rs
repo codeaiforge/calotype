@@ -275,15 +275,20 @@ pub fn luma(p: [f32; 3]) -> f32 {
     0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
 }
 
-/// Tone curve after the exposure gain: identity up to 0.8, then a Reinhard-style shoulder so
-/// highlights roll off instead of clipping.
+/// Where the highlight shoulder starts (linear, after the gain). 0.7 since #60: with 0.8 values
+/// above ~1.15 rendered as white; now they stay apart up to ~1.4 (fewer clipped highlights).
+pub const SHOULDER: f32 = 0.7;
+
+/// Tone curve after the exposure gain: identity up to [`SHOULDER`], then an exponential shoulder
+/// (slope 1 at the knee) so highlights roll off instead of clipping.
 #[inline]
 pub fn tone_curve(v: f32, gain: f32) -> f32 {
     let v = (v * gain).max(0.0);
-    if v <= 0.8 {
+    if v <= SHOULDER {
         v
     } else {
-        0.8 + 0.2 * (1.0 - (-(v - 0.8) / 0.2).exp())
+        let room = 1.0 - SHOULDER;
+        SHOULDER + room * (1.0 - (-(v - SHOULDER) / room).exp())
     }
 }
 

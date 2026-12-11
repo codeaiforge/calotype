@@ -379,7 +379,7 @@ pub fn develop(
                 "p99_target": t.target,
                 "scene_brightness": t.scene_brightness,
                 "rule": "99th-percentile luminance to 0.95 in bright scenes, 0.55 in dim ones (log-interpolated by scene brightness); never darkens",
-                "curve": "linear + highlight shoulder above 0.8",
+                "curve": "linear + highlight shoulder above 0.7",
             }),
         )
     });
@@ -415,6 +415,7 @@ pub fn develop(
             "weight_sigma": calotype_finish::ltm::SIGMA,
             "guided_radius_px": calotype_finish::ltm::RADIUS * calotype_finish::ltm::SCALE,
             "guided_eps": calotype_finish::ltm::EPS,
+            "lift_fades_between": [calotype_finish::ltm::LIFT_START, calotype_finish::ltm::LIFT_END],
         });
         (m, p)
     });

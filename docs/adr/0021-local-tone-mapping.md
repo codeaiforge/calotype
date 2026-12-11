@@ -31,16 +31,22 @@ al. 2007 and 2016, He et al. 2013 and 2015, Gharbi et al. 2017):
   `a · log2(Y) + b` against the small log-luma (radius 6 small px, ε 0.04), and the encode pass
   applies `2^(a · log2 Y + b)` per pixel with `a`, `b` sampled bilinearly: the full-resolution luma
   decides where edges are, so the map follows them without halos.
-- The look step ends with a gentle S-curve (30 % of the way to smoothstep) so blacks stay black once
-  shadows are lifted, and local contrast drops from 1.5 to 1.0 so the two do not stack into an
-  "HDR" look.
+- The lift fades out between linear 0.1 and 0.5 (after the global gain): only shadows and lower
+  mid-tones are lifted, so highlights are not pushed towards white.
+- The look step ends with a black-point toe below mid-grey (nothing above), so blacks stay black
+  once shadows are lifted; the highlight shoulder starts at 0.7 instead of 0.8.
+- Measured against the stock camera on the same scenes (not by eye): see Consequences.
 - Written from the papers; no third-party code. The AGPL/GPL reimplementations (hdrplus-python,
   hdr-plus-swift, darktable) were not used.
 - Every decision (ratio, levels, σ, radius, ε) is written to the `tone_local` record step.
 
 ## Consequences
 ### Positive
-- Shadows open like the stock camera's, highlights held; on the desktop the map costs ~30–50 ms.
+- Balcony scene (sun and shade), luma percentiles against stock: p25 49 / 50, median 89 / 93,
+  p90 219 / 211; crushed shadows (≤ 8) 0.6 % / 3.6 %; clipped (≥ 250) 0.8 % / 0.7 %. Before:
+  p25 36, median 57, clipped 1.0 %.
+- Face test (chart, dim): detail per contrast 0.313 / stock 0.305, grain 1.18 / 2.45.
+- About 250 ms on the phone (see docs/performance-budgets.md).
 - No full-size intermediate image: one extra bilinear sample pair, log2 and exp2 per pixel in encode.
 
 ### Negative

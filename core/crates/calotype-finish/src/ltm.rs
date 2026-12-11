@@ -29,6 +29,9 @@ pub const RADIUS: usize = 6;
 pub const EPS: f32 = 0.04;
 /// Darkest that the map may make a pixel, in stops (the fusion can pull highlights down a little).
 pub const MIN_LOG_GAIN: f32 = -0.5;
+/// Linear luma (after the global gain) up to which the full lift is allowed, and from which none.
+pub const LIFT_START: f32 = 0.1;
+pub const LIFT_END: f32 = 0.5;
 /// Below this linear luma, log2 is taken of this (keeps black from setting the map).
 const FLOOR: f32 = 1.0 / 1024.0;
 
@@ -49,8 +52,12 @@ impl GainMap {
     /// `b` already sampled at that pixel.
     #[inline]
     pub fn gain(&self, a: f32, b: f32, y_lin: f32) -> f32 {
-        let l = fast_log2((y_lin * self.global).max(FLOOR));
-        fast_exp2((a * l + b).clamp(MIN_LOG_GAIN, self.max_log))
+        let y = y_lin * self.global;
+        // The lift fades out between LIFT_START and LIFT_END: bright pixels are never pushed
+        // towards white (more clipped highlights than stock otherwise); darkening is always allowed.
+        let room = ((LIFT_END - y) / (LIFT_END - LIFT_START)).clamp(0.0, 1.0);
+        let l = fast_log2(y.max(FLOOR));
+        fast_exp2((a * l + b).clamp(MIN_LOG_GAIN, self.max_log * room))
     }
 }
 
