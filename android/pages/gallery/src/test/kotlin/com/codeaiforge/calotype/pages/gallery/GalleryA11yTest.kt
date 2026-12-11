@@ -35,8 +35,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-private const val RIPPLES_DONE_MS = 2_000L
-
 /** fsd-guide rule 7: TalkBack labels and 48 dp touch targets on the Photos page. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -89,14 +87,35 @@ class GalleryA11yTest {
             compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)
         }
         compose.onNodeWithContentDescription("Stop selecting").assertWidthIsAtLeast(MinTouchTarget)
-        // Let the touch ripples finish: a capture mid-animation differs between machines.
-        compose.mainClock.advanceTimeBy(RIPPLES_DONE_MS)
-        compose.waitForIdle()
-        compose.onRoot().captureRoboImage("src/test/screenshots/gallery-select-26.png")
         compose.onNodeWithText("Select all").performClick()
         assertEquals(tiles.size, selected.size)
         compose.onNodeWithContentDescription("Stop selecting").performClick()
         assertTrue(selected.isEmpty())
+    }
+
+    /** Screen 26 from a fixed state: no gestures, so no animation frame differs between machines. */
+    @Test
+    fun selection_screenshot() {
+        val tiles = (1..6).map { Tile("p$it", "Photo, Today, 09:0$it") { null } }
+        compose.setContent {
+            CalotypeTheme {
+                GalleryScreen(
+                    tiles,
+                    onBack = {},
+                    onOpen = {},
+                    selection =
+                    GallerySelection(
+                        keys = setOf("p1", "p2"),
+                        keptSelected = 0,
+                        onToggle = {},
+                        onAll = {},
+                        onClose = {},
+                        actions = SelectionActions(onShare = {}, onFreeKept = {}, onDelete = {})
+                    )
+                )
+            }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/gallery-select-26.png")
     }
 
     @Test
