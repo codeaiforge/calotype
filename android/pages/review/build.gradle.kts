@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":features:edit-in-another-app"))
     implementation(project(":widgets:compare-slider"))
     implementation(project(":widgets:photo-record"))
     implementation(project(":entities:photo"))

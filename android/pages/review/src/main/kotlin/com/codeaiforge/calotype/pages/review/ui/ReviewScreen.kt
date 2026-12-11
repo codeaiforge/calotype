@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,6 +34,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.shared.ui.components.BackButton
+import com.codeaiforge.calotype.shared.ui.components.CalotypeSheet
 import com.codeaiforge.calotype.shared.ui.components.UndoSnackbar
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
@@ -47,7 +46,8 @@ import com.codeaiforge.calotype.widgets.photorecord.api.PhotoRecordSheet
 
 /**
  * Screen 2, Review — before/after (Figma node 4:95), with the record sheet of screen 14 (node
- * 8:179). Share, Edit and Keep RAW arrive with their features (M9); until then only Delete shows.
+ * 8:179). Edit hands the photo to another app (screen 39); Keep RAW arrives with #65, and Share
+ * stays in the viewer's bottom bar (one Share button).
  * Delete is recoverable, so it gets Undo (screen 19) rather than a dialog (Figma confirmation rule).
  * The location line arrives with the location opt-in; the subtitle names the lens.
  */
@@ -59,6 +59,7 @@ fun ReviewScreen(
     summary: RecordSummary?,
     onBack: () -> Unit,
     onDelete: () -> Unit,
+    onEdit: () -> Unit = {},
     message: String? = null,
     trashed: Boolean = false,
     onUndo: () -> Unit = {},
@@ -99,31 +100,20 @@ fun ReviewScreen(
                 modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp)
             )
         }
-        Box(Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp), contentAlignment = Alignment.Center) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(31.dp, Alignment.CenterHorizontally),
+            modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 24.dp)
+        ) {
+            OutlinedAction("Edit", enabled = !trashed, onClick = onEdit)
             OutlinedAction("Delete", enabled = !trashed, onClick = onDelete)
         }
     }
     if (recordOpen && summary != null) RecordSheet(summary) { recordOpen = false }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RecordSheet(summary: RecordSummary, onClose: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        containerColor = CalotypeColor.Surface1,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = {
-            Box(
-                Modifier.padding(
-                    top = 10.dp,
-                    bottom = 19.dp
-                ).size(40.dp, 4.dp).background(CalotypeColor.BorderStrong, RoundedCornerShape(CalotypeRadius.R2))
-            )
-        }
-    ) {
-        PhotoRecordSheet(summary, onClose = onClose)
-    }
+    CalotypeSheet(onClose) { PhotoRecordSheet(summary, onClose = onClose) }
 }
 
 /** Back, the capture time and the lens (Figma node 4:96). */

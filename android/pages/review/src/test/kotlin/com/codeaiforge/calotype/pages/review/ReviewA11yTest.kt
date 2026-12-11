@@ -61,11 +61,12 @@ class ReviewA11yTest {
     @Test
     fun review_is_labelled_and_large_enough() {
         var back = false
+        var edited = false
         compose.setContent {
             CalotypeTheme {
                 ReviewScreen("Today, 09:28", flat(Color(0xFF3A3A40)), flat(Color(0xFF6A6A70)), summary, onBack = {
                     back = true
-                }, onDelete = {})
+                }, onDelete = {}, onEdit = { edited = true })
             }
         }
         compose.onNodeWithText("Today, 09:28").assertIsDisplayed()
@@ -75,11 +76,13 @@ class ReviewA11yTest {
         compose.onNodeWithContentDescription("Compare single frame and merged photo")
             .performSemanticsAction(SemanticsActions.SetProgress) { it(0.25f) }
         compose.onRoot().captureRoboImage("src/test/screenshots/review.png")
-        for (label in listOf("Delete", "Full record ›")) {
+        for (label in listOf("Edit", "Delete", "Full record ›")) {
             compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)
         }
         compose.onNodeWithContentDescription("Back").assertWidthIsAtLeast(MinTouchTarget).performClick()
         assertTrue(back)
+        compose.onNodeWithText("Edit").performClick()
+        assertTrue(edited)
     }
 
     @Test

@@ -5,6 +5,7 @@ plugins {
 
 dependencies {
     implementation(project(":features:share-with-credentials"))
+    implementation(project(":features:edit-in-another-app"))
     implementation(project(":widgets:photo-record"))
     implementation(project(":entities:photo"))
     implementation(project(":entities:processing-record"))

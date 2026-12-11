@@ -9,7 +9,7 @@ FSD organises code by **layers** (how broad a responsibility is), **slices** (bu
 | **app** | `:app` | Application, DI graph, navigation host, theme, global providers | — |
 | **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, trash, storage, settings, onboarding, legal, calibration, redevelop, assist |
 | **widgets** | `:widgets:<slice>` | Large self-contained UI blocks reused across pages | shutter-bar, lens-switcher, mode-strip, exposure-readout, frame-meter, processing-card, photo-record, compare-slider |
-| **features** | `:features:<slice>` | One user action with business value | capture-photo, switch-lens, toggle-overlays, manual-exposure, redevelop-photo, calibrate-lens, share-with-credentials, describe-scene, manage-storage, grant-permissions |
+| **features** | `:features:<slice>` | One user action with business value | capture-photo, switch-lens, toggle-overlays, manual-exposure, redevelop-photo, calibrate-lens, share-with-credentials, edit-in-another-app, describe-scene, manage-storage, grant-permissions |
 | **entities** | `:entities:<slice>` | Business objects + their state & small UI | photo, burst, lens, camera-session, processing-record, overlay-settings, consent |
 | **shared** | `:shared:<segment>` | No business logic; infrastructure | ui (design system), camera, gl, native, ml, storage, c2pa, a11y, lib, config |
 
@@ -45,7 +45,7 @@ Everything outside `api/` is `internal`. Module visibility plus the Konsist rule
 | Canvas screen | Page | Main widgets | Features | Entities |
 |---|---|---|---|---|
 | 1 Viewfinder | viewfinder | exposure-readout, frame-meter, lens-switcher, mode-strip, shutter-bar | capture-photo, switch-lens, toggle-overlays | camera-session, lens, overlay-settings |
-| 2 Review | review | compare-slider, photo-record | share-with-credentials | photo, processing-record |
+| 2 Review | review | compare-slider, photo-record | edit-in-another-app | photo, processing-record |
 | 3 Night | viewfinder (night state) | processing-card | capture-photo | burst |
 | 4 Pro | viewfinder (pro state) | exposure-readout | manual-exposure, toggle-overlays | camera-session |
 | 5/15 Assist | assist | shutter-bar | describe-scene, capture-photo | photo, consent |
@@ -59,3 +59,6 @@ Everything outside `api/` is `internal`. Module visibility plus the Konsist rule
 | 13 Calibration | calibration | — | calibrate-lens | lens |
 | 14 Photo record | review (sheet) | photo-record | share-with-credentials | processing-record |
 | 16–18 Privacy/legal | legal | — | grant-permissions | consent |
+| 25 Photo viewer | viewer | photo-record | share-with-credentials, edit-in-another-app | photo, processing-record |
+| 29 Share options | viewer (sheet) | — | share-with-credentials | photo, burst, processing-record |
+| 39 Edit in another app | review, viewer (sheet) | — | edit-in-another-app | photo |

@@ -64,6 +64,7 @@ data class ViewerActions(
     val onBack: () -> Unit,
     val onCompare: () -> Unit,
     val onShare: () -> Unit,
+    val onEdit: () -> Unit,
     val onDelete: () -> Unit,
     val onUndo: () -> Unit,
     val onTrashSettled: () -> Unit
@@ -77,7 +78,7 @@ fun recordLine(s: RecordSummary): String {
 
 /**
  * Screen 25, Photo viewer (Figma node 37:107): the photo full screen under a top and bottom bar.
- * Edit and Keep RAW arrive with their features (#67, #65); Delete is recoverable, so it gets Undo
+ * Keep RAW arrives with its feature (#65); Delete is recoverable, so it gets Undo
  * (screen 19) rather than a dialog. The place line arrives with location (#58).
  */
 @Composable
@@ -170,7 +171,7 @@ private fun Dots(position: Int, count: Int, modifier: Modifier) {
     }
 }
 
-/** The record line, "Record ›", and Share and Delete (Figma node 37:132). */
+/** The record line, "Record ›", and Share, Edit and Delete (Figma node 37:132). */
 @Composable
 private fun BottomBar(summary: RecordSummary?, enabled: Boolean, actions: ViewerActions, onRecord: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(CalotypeColor.Scrim80).navigationBarsPadding().padding(bottom = 12.dp)) {
@@ -193,6 +194,7 @@ private fun BottomBar(summary: RecordSummary?, enabled: Boolean, actions: Viewer
         }
         Row(horizontalArrangement = Arrangement.SpaceAround, modifier = Modifier.fillMaxWidth()) {
             BarAction(R.drawable.ic_share, "Share", CalotypeColor.TextPrimary, enabled, actions.onShare)
+            BarAction(R.drawable.ic_edit, "Edit", CalotypeColor.TextPrimary, enabled, actions.onEdit)
             BarAction(R.drawable.ic_trash, "Delete", CalotypeColor.DangerText, enabled, actions.onDelete)
         }
     }

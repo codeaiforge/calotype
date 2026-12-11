@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: icon/image (node 39:641), 18×18: stands in for an app icon the system did not give. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="18"
+    android:viewportHeight="18">
+    <path android:pathData="M3.75 3.75H14.25C15.0784 3.75 15.75 4.42157 15.75 5.25V12.75C15.75 13.5784 15.0784 14.25 14.25 14.25H3.75C2.92157 14.25 2.25 13.5784 2.25 12.75V5.25C2.25 4.42157 2.92157 3.75 3.75 3.75Z" android:strokeWidth="1.8" android:strokeColor="#A1A1AA" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M8.25 7.5C8.25 8.32843 7.57843 9 6.75 9C5.92157 9 5.25 8.32843 5.25 7.5C5.25 6.67157 5.92157 6 6.75 6C7.57843 6 8.25 6.67157 8.25 7.5Z" android:strokeWidth="1.8" android:strokeColor="#A1A1AA" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M15.75 12.75L12 9L6 15" android:strokeWidth="1.8" android:strokeColor="#A1A1AA" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

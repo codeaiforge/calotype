@@ -44,11 +44,12 @@ class ViewerA11yTest {
     @Test
     fun date_record_line_and_actions_are_read_and_large() {
         var shared = false
+        var edited = false
         compose.setContent {
             CalotypeTheme {
                 ViewerScreen(
                     bars = ViewerBars("Today, 21:52", summary, position = 2, count = 41, zoom = 100),
-                    actions = ViewerActions({}, {}, { shared = true }, {}, {}, {}),
+                    actions = ViewerActions({}, {}, { shared = true }, { edited = true }, {}, {}, {}),
                     trashed = false,
                     message = null
                 ) {
@@ -63,11 +64,13 @@ class ViewerA11yTest {
         for (label in listOf("Before and after", "Back")) {
             compose.onNodeWithContentDescription(label).assertWidthIsAtLeast(MinTouchTarget).assertHeightIsAtLeast(MinTouchTarget)
         }
-        for (label in listOf("Share", "Delete", "Record ›")) {
+        for (label in listOf("Share", "Edit", "Delete", "Record ›")) {
             compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/viewer-25.png")
         compose.onNodeWithText("Share").performClick()
         assertTrue(shared)
+        compose.onNodeWithText("Edit").performClick()
+        assertTrue(edited)
     }
 }

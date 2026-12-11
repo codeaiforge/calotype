@@ -15,6 +15,7 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.entities.processingrecord.api.SHOW_RECORD_FLAG
+import com.codeaiforge.calotype.features.editinanotherapp.api.EditFlow
 import com.codeaiforge.calotype.pages.review.ui.ReviewScreen
 import com.codeaiforge.calotype.shared.config.rememberFlag
 import com.codeaiforge.calotype.shared.gl.decodeImage
@@ -36,6 +37,8 @@ fun ReviewPage(photo: Photo, onBack: () -> Unit, onDeleted: () -> Unit) {
     var message by remember { mutableStateOf<String?>(null) }
     // The photo's gallery entry while it sits in the trash, for Undo.
     var trashed by remember { mutableStateOf<Uri?>(null) }
+    // The photo's gallery entry while another app is being chosen to edit it.
+    var editing by remember { mutableStateOf<Uri?>(null) }
     val scope = rememberCoroutineScope()
     val showRecord by rememberFlag(SHOW_RECORD_FLAG, true)
     LaunchedEffect(photo) {
@@ -54,6 +57,7 @@ fun ReviewPage(photo: Photo, onBack: () -> Unit, onDeleted: () -> Unit) {
         after = loaded.after,
         summary = loaded.summary.takeIf { showRecord },
         onBack = onBack,
+        onEdit = { scope.launch { editing = withContext(Dispatchers.IO) { library.jpeg(photo) } } },
         onDelete = {
             scope.launch {
                 trashed = withContext(Dispatchers.IO) { library.trash(photo) }
@@ -70,4 +74,5 @@ fun ReviewPage(photo: Photo, onBack: () -> Unit, onDeleted: () -> Unit) {
         onTrashSettled = onDeleted,
         message = message
     )
+    editing?.let { EditFlow(it, onDone = { editing = null }, onFailed = { m -> message = m }) }
 }

@@ -17,6 +17,7 @@ import androidx.compose.ui.unit.IntSize
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.features.editinanotherapp.api.EditFlow
 import com.codeaiforge.calotype.features.sharewithcredentials.api.ShareFlow
 import com.codeaiforge.calotype.pages.viewer.ui.ViewerActions
 import com.codeaiforge.calotype.pages.viewer.ui.ViewerBars
@@ -57,6 +58,7 @@ fun ViewerPage(photo: Photo, onBack: () -> Unit, onCompare: (Photo) -> Unit, onD
     val scope = rememberCoroutineScope()
     var summaries by remember { mutableStateOf(mapOf<Photo, RecordSummary?>()) }
     var sharing by remember { mutableStateOf<Photo?>(null) }
+    var editing by remember { mutableStateOf<Uri?>(null) }
 
     ViewerScreen(
         bars = ViewerBars(current.title, summaries[current], pager.currentPage, photos.size, zoom),
@@ -65,6 +67,7 @@ fun ViewerPage(photo: Photo, onBack: () -> Unit, onCompare: (Photo) -> Unit, onD
             onBack = onBack,
             onCompare = { onCompare(current) },
             onShare = { sharing = current },
+            onEdit = { scope.launch { editing = withContext(Dispatchers.IO) { library.jpeg(current) } } },
             onDelete = {
                 scope.launch {
                     trashed = withContext(Dispatchers.IO) { library.trash(current) }
@@ -90,6 +93,7 @@ fun ViewerPage(photo: Photo, onBack: () -> Unit, onCompare: (Photo) -> Unit, onD
         }
     }
     sharing?.let { ShareFlow(it, onDone = { sharing = null }, onFailed = { m -> message = m }) }
+    editing?.let { EditFlow(it, onDone = { editing = null }, onFailed = { m -> message = m }) }
 }
 
 /** One photo of the pager: fitted at [DISPLAY_SIDE], the full photo once zoomed past it. */
