@@ -5,6 +5,11 @@ all-features = true
 [advisories]
 # Unmaintained crates are reported but only direct dependencies fail the build.
 unmaintained = "workspace"
+ignore = [
+  # rsa (via c2pa): timing side channel when decrypting or signing with an RSA private key; no fix
+  # released. Calotype signs only with an EC P-256 Keystore key and never holds an RSA key (ADR-0010).
+  { id = "RUSTSEC-2023-0071", reason = "no RSA private-key operations; C2PA signing is ES256 in the Keystore" },
+]
 
 [licenses]
 # Permissive licences compatible with shipping the core as Apache-2.0

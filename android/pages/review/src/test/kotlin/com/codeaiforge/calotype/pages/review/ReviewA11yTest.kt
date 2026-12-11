@@ -48,7 +48,8 @@ class ReviewA11yTest {
             learnedWhiteBalance = false,
             globalTone = true,
             generative = false,
-            referenceIndex = 3
+            referenceIndex = 3,
+            credentials = RecordSummary.Credentials(strongBox = false)
         )
 
     private fun flat(color: Color): ImageBitmap {
@@ -109,6 +110,7 @@ class ReviewA11yTest {
         compose.onNodeWithText("How this photo was made").assertIsDisplayed()
         compose.onNodeWithText("No generative AI").assertIsDisplayed()
         compose.onNodeWithText("Main camera, 1/120 s, ISO 400").assertIsDisplayed()
+        compose.onNodeWithText("Content Credentials attached").assertIsDisplayed()
         compose.onRoot().captureRoboImage("src/test/screenshots/review-record.png")
         compose.onNodeWithText("Close").performClick()
         // Delete is recoverable: no dialog, it goes straight to the trash (Figma rule).

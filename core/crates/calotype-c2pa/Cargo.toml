@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: Apache-2.0
+[package]
+name = "calotype-c2pa"
+description = "Content Credentials (C2PA) from the ProcessingRecord, signed by a key held elsewhere"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+c2pa = { workspace = true }
+rcgen = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+image = { workspace = true }
+p256 = { workspace = true }
+
+[lints]
+workspace = true

@@ -6,6 +6,8 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Data | Where it lives | Leaves the phone? | Basis |
 |---|---|---|---|
 | Photos, DNG bursts | App storage / MediaStore | Only when the user shares | User action |
+| Content Credentials (C2PA) | Inside each photo: the ProcessingRecord (steps, settings, frame count, phone model and camera; no location, no faces) and a certificate naming only "Calotype" | With the photo, when the user shares it | Provenance ([ADR-0010](../adr/0010-c2pa-from-processing-record.md)) |
+| C2PA signing key | Android Keystore (StrongBox when present); never exported. Its certificate is in app-private storage (`files/c2pa/`) | Never (only the certificate, inside shared photos) | — |
 | ML inference | On device (LiteRT) | Never | — |
 | Face detection | On device, not stored, no identification | Never | Not biometric identification (no unique identification) |
 | Online description (Assist) | — | Opt-in, per tap, one downscaled photo, no location | Explicit consent screen (canvas 17) |

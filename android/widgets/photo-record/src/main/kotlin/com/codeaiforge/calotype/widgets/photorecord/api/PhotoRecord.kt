@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.widgets.photorecord.api
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,19 +17,24 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.entities.processingrecord.api.processingText
 import com.codeaiforge.calotype.entities.processingrecord.api.shutterText
+import com.codeaiforge.calotype.shared.ui.R
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
@@ -38,7 +44,7 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 /*
  * The photo record, short and full (Figma: Review — before/after / Photo record card, node 4:124;
  * Photo record + Content Credentials / Record sheet, node 8:182). Every line comes from the
- * ProcessingRecord. Content Credentials and "Share with record attached" appear with C2PA (M9).
+ * ProcessingRecord, including whether Content Credentials were attached (node 8:207).
  */
 
 private fun RecordSummary.toneText() = if (globalTone) "Global tone curve" else "Tone curve"
@@ -120,6 +126,38 @@ fun PhotoRecordSheet(summary: RecordSummary, onClose: () -> Unit, modifier: Modi
             }
         }
         for (step in summary.steps()) StepRow(step)
+        summary.credentials?.let { Credentials(it) }
+    }
+}
+
+/** Card for credentials that were attached; the signature's level is said as it is. */
+@Composable
+private fun Credentials(credentials: RecordSummary.Credentials) {
+    val shape = RoundedCornerShape(CalotypeRadius.R14)
+    Column(
+        Modifier
+            .padding(top = 8.dp)
+            .fillMaxWidth()
+            .background(CalotypeColor.PositiveSurface, shape)
+            .border(1.dp, CalotypeColor.PositiveBorder, shape)
+            .padding(14.dp)
+            .semantics(mergeDescendants = true) {},
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(painterResource(R.drawable.ic_shield_check), contentDescription = null, tint = Color.Unspecified)
+            Text("Content Credentials attached", style = CalotypeType.Text14Semibold, color = CalotypeColor.PositiveText)
+        }
+        Text(
+            "Signed on this phone. Any later edit, by this app or another, shows up when the record is checked. " +
+                if (credentials.strongBox) {
+                    "The key is kept in this phone’s dedicated security chip."
+                } else {
+                    "This phone has no dedicated security chip, so the signature is a basic-level one."
+                },
+            style = CalotypeType.Text12Regular.copy(lineHeight = 17.4.sp),
+            color = CalotypeColor.PositiveBody
+        )
     }
 }
 
@@ -141,7 +179,10 @@ private fun StepRow(step: RecordStep) {
 }
 
 private val previewSummary =
-    RecordSummary(12, 12, 8_333_333, 400, 4180.0, learnedWhiteBalance = false, globalTone = true, generative = false, referenceIndex = 0)
+    RecordSummary(
+        12, 12, 8_333_333, 400, 4180.0, learnedWhiteBalance = false, globalTone = true, generative = false, referenceIndex = 0,
+        credentials = RecordSummary.Credentials(strongBox = false)
+    )
 
 @Preview
 @Composable

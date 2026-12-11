@@ -10,6 +10,7 @@ uniffi::setup_scaffolding!();
 use calotype_finish::lens::LensProfile;
 use calotype_image::{Cfa, Plane, RawFrame};
 use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, Settings};
+use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
@@ -19,6 +20,8 @@ pub enum FfiError {
     Buffer { msg: String },
     #[error("develop failed: {msg}")]
     Develop { msg: String },
+    #[error("signing failed: {msg}")]
+    Signing { msg: String },
 }
 
 fn invalid(msg: impl Into<String>) -> FfiError {
@@ -441,6 +444,50 @@ pub fn fit_lens(views: Vec<BoardCorners>) -> Option<LensFit> {
         bend_before: f.bend_before,
         bend_after: f.bend_after,
     })
+}
+
+/// The key that signs Content Credentials (ADR-0010), implemented in Kotlin over an Android
+/// Keystore key: ECDSA P-256, SHA-256.
+#[uniffi::export(with_foreign)]
+pub trait ClaimSigner: Send + Sync {
+    /// X.509 SubjectPublicKeyInfo DER (`PublicKey.getEncoded()`).
+    fn public_key(&self) -> Vec<u8>;
+    /// A DER signature over `data` (`Signature("SHA256withECDSA")`).
+    fn sign(&self, data: Vec<u8>) -> Result<Vec<u8>, FfiError>;
+}
+
+struct Keystore(Arc<dyn ClaimSigner>);
+
+impl calotype_c2pa::KeySigner for Keystore {
+    fn public_key(&self) -> Vec<u8> {
+        self.0.public_key()
+    }
+
+    fn sign(&self, data: &[u8]) -> Result<Vec<u8>, String> {
+        self.0.sign(data.to_vec()).map_err(|e| e.to_string())
+    }
+}
+
+fn signing(e: calotype_c2pa::Error) -> FfiError {
+    FfiError::Signing { msg: e.to_string() }
+}
+
+/// A self-signed certificate (PEM) for the signer's key. Make it once and keep it with the key.
+#[uniffi::export]
+pub fn c2pa_certificate(signer: Arc<dyn ClaimSigner>) -> Result<String, FfiError> {
+    calotype_c2pa::certificate(&Keystore(signer)).map_err(signing)
+}
+
+/// `jpeg` with Content Credentials built from the ProcessingRecord, signed by `signer`.
+#[uniffi::export]
+pub fn sign_jpeg(
+    jpeg: Vec<u8>,
+    record_json: String,
+    cert_pem: String,
+    signer: Arc<dyn ClaimSigner>,
+) -> Result<Vec<u8>, FfiError> {
+    calotype_c2pa::sign_jpeg(&jpeg, &record_json, &cert_pem, Arc::new(Keystore(signer)))
+        .map_err(signing)
 }
 
 /// zstd level for kept bursts: level 1 is within 6 % of level 3's size at a third of the time.

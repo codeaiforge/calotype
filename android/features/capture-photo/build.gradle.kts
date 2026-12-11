@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":entities:burst"))
     implementation(project(":entities:lens"))
     implementation(project(":shared:camera"))
+    implementation(project(":shared:c2pa"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))
 }

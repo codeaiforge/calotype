@@ -41,6 +41,13 @@ class RecordSummaryTest {
     }
 
     @Test
+    fun credentials_are_read_when_noted() {
+        assertNull(RecordSummary.parse(record)!!.credentials)
+        val signed = org.json.JSONObject(record).put("content_credentials", org.json.JSONObject().put("strong_box", true)).toString()
+        assertEquals(RecordSummary.Credentials(strongBox = true), RecordSummary.parse(signed)!!.credentials)
+    }
+
+    @Test
     fun anything_else_is_not_a_record() {
         assertNull(RecordSummary.parse("{}"))
         assertNull(RecordSummary.parse("not json"))

@@ -217,3 +217,14 @@ buffer with vectorised passes it costs about 145 ms, with identical output.
 | sharpen (3×3 → σ 1.5 px, coring) | 112–117 ms | 143–149 ms |
 | **Develop total, models included** | **4.20 s** | **4.12 s** (settled shot; 4.94 s on the first): budget ≤ 4.5 s, met |
 | **Peak native heap** | **558 MB** | **559 MB**: budget ≤ 700 MB |
+
+### Redmi Note 14 5G, 2026-12-11 (M9, Content Credentials)
+Build: `:app:assembleBenchmark`. One 12-frame 12 MP photo, "saved in" from the capture log, which now
+includes signing (manifest, one Keystore ECDSA signature, embedding).
+
+| | Saved in |
+|---|---|
+| Before signing (same day, unsigned) | 187 ms |
+| First signed photo (also creates the Keystore key and certificate) | 382 ms |
+
+The native library is 15 MB (arm64) with c2pa-rs. Develop time and peak heap are unchanged (5.5 s, 559 MB).

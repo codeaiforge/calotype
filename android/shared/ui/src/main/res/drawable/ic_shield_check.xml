@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Photo record + Content Credentials / icon/shield-check (node 8:208), 18×18. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="18"
+    android:viewportHeight="18">
+    <path android:pathData="M9,2.25L15,4.5V9C15,12.375 12.45,15.15 9,15.75C5.55,15.15 3,12.375 3,9V4.5L9,2.25Z" android:strokeWidth="1.5" android:strokeColor="#BBF7D0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M6.75,9L8.25,10.5L11.25,7.5" android:strokeWidth="1.5" android:strokeColor="#BBF7D0" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

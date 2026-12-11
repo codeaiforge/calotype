@@ -22,8 +22,13 @@ data class RecordSummary(
     /** Always false: the pipeline never generates content. */
     val generative: Boolean,
     /** The frame the others were aligned to, for the single-frame comparison. */
-    val referenceIndex: Int
+    val referenceIndex: Int,
+    /** Content Credentials attached (ADR-0010); null if the photo was saved unsigned. */
+    val credentials: Credentials? = null
 ) {
+    /** [strongBox]: the signing key lives in a dedicated security chip. */
+    data class Credentials(val strongBox: Boolean)
+
     companion object {
         /** Null when the text is not a record this app understands. */
         fun parse(json: String): RecordSummary? = runCatching {
@@ -40,7 +45,8 @@ data class RecordSummary(
                 learnedWhiteBalance = params("white_balance_ccm")?.optString("illuminant_source") == "ml",
                 globalTone = "tone_global" in byName,
                 generative = o.getBoolean("generative"),
-                referenceIndex = params("reference_selection")?.optInt("reference_index") ?: 0
+                referenceIndex = params("reference_selection")?.optInt("reference_index") ?: 0,
+                credentials = o.optJSONObject("content_credentials")?.let { Credentials(it.getBoolean("strong_box")) }
             )
         }.getOrNull()
     }

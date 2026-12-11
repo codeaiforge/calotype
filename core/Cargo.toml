@@ -23,12 +23,17 @@ calotype-finish = { path = "crates/calotype-finish" }
 calotype-gpu = { path = "crates/calotype-gpu" }
 calotype-pipeline = { path = "crates/calotype-pipeline" }
 calotype-calib = { path = "crates/calotype-calib" }
+calotype-c2pa = { path = "crates/calotype-c2pa" }
 
 # Third party: the ONLY place versions live (see docs/VERSIONS.md)
 anyhow = "1.0.105"
 thiserror = "2.0.21"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+# C2PA (ADR-0010): Rust-native crypto, no OpenSSL, no HTTP (no network).
+c2pa = { version = "0.92.7", default-features = false, features = ["rust_native_crypto"] }
+rcgen = { version = "0.14.12", default-features = false, features = ["pem"] }
+p256 = { version = "0.14.0", features = ["ecdsa"] }
 clap = { version = "4.6.10", features = ["derive"] }
 rayon = "1.12.0"
 proptest = "1.12.0"

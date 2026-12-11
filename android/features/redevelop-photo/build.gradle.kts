@@ -8,6 +8,7 @@ dependencies {
     api(project(":entities:burst"))
     implementation(project(":entities:lens"))
     implementation(project(":entities:photo"))
+    implementation(project(":shared:c2pa"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))
 }

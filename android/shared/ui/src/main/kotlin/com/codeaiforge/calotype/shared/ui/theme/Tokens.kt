@@ -81,6 +81,12 @@ object CalotypeColor {
     /** color/status/positive-16: areas already covered (calibration). */
     val StatusPositive16 = Color(0x294ADE80)
 
+    /** Content Credentials card (Figma node 8:207; raw values, no variable yet): fill, border, title, body. */
+    val PositiveSurface = Color(0xFF0F1A12)
+    val PositiveBorder = Color(0xFF1F4D2C)
+    val PositiveText = Color(0xFFBBF7D0)
+    val PositiveBody = Color(0xFFC9E9D2)
+
     /** color/scrim/60 */
     val Scrim60 = Color(0x990B0B0C)
 

@@ -9,6 +9,7 @@ import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.photo.api.PhotoVersion
+import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import java.io.File
@@ -58,6 +59,7 @@ class Redevelop private constructor(context: Context) {
     private val kept = KeptBursts.of(appContext.filesDir)
     private val library = PhotoLibrary(appContext)
     private val lenses = LensCalibrations.of(appContext.filesDir)
+    private val credentials = ContentCredentials(appContext.filesDir)
     private val pending = File(appContext.filesDir, "redeveloped")
     private val mutableJobs = MutableStateFlow<List<RedevelopJob>>(emptyList())
     val jobs: StateFlow<List<RedevelopJob>> = mutableJobs.asStateFlow()
@@ -90,8 +92,9 @@ class Redevelop private constructor(context: Context) {
                 }
             pending.mkdirs()
             val name = burst.photo
-            File(pending, "$name.json").writeText(result.recordJson)
-            val jpeg = File(pending, "$name.jpg").apply { writeBytes(result.jpeg) }
+            val (signed, recordJson) = credentials.attach(result.jpeg, result.recordJson)
+            File(pending, "$name.json").writeText(recordJson)
+            val jpeg = File(pending, "$name.jpg").apply { writeBytes(signed) }
             set(burst, JobStatus.Done(jpeg))
         } catch (
             // Any failure only affects this photo: it keeps its current version.

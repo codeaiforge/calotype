@@ -17,6 +17,7 @@ import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
@@ -82,6 +83,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private val appContext = context.applicationContext
     private val kept = KeptBursts.of(context.filesDir)
     private val lenses = LensCalibrations.of(context.filesDir)
+    private val credentials = ContentCredentials(context.filesDir)
 
     /** The camera's calibration (#36), if it has one: straightens the photo in develop. */
     private fun lensCorrection(cameraId: String?) = lenses.get(cameraId)?.let { LensCorrection(it.k1, it.k2) }
@@ -127,7 +129,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
-                val uri = library.add(photo, result.jpeg, result.recordJson)
+                val (jpeg, recordJson) = credentials.attach(result.jpeg, result.recordJson)
+                val uri = library.add(photo, jpeg, recordJson)
                 report(result.recordJson, t1 - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
                 saveBefore(frames, photo, result.recordJson, rotation)
