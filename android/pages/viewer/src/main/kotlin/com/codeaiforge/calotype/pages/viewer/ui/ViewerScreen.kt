@@ -109,7 +109,7 @@ fun ViewerScreen(bars: ViewerBars, actions: ViewerActions, trashed: Boolean, mes
     if (recordOpen && bars.summary != null) RecordSheet(bars.summary) { recordOpen = false }
 }
 
-/** Back, the capture time; Before/after (icon/info) and Share (Figma node 37:110). */
+/** Back, the capture time and Before/after (icon/info) (Figma node 37:110); Share is in the bottom bar. */
 @Composable
 private fun TopBar(title: String, actions: ViewerActions) {
     Row(
@@ -129,7 +129,6 @@ private fun TopBar(title: String, actions: ViewerActions) {
             }
         )
         IconAction(R.drawable.ic_info, "Before and after", actions.onCompare)
-        IconAction(R.drawable.ic_share, "Share", actions.onShare)
     }
 }
 
