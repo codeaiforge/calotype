@@ -63,7 +63,9 @@ internal fun ViewfinderScreen(
                 )
             }
         }
-        OverlayToggles(settings, onSettingsChange, Modifier.height(46.dp))
+        // 32 dp chips centred in 64 dp: 16 dp to the live view, the same as the mode strip's text
+        // below it (Figma screen 1, tool chips 4:23).
+        OverlayToggles(settings, onSettingsChange, Modifier.height(64.dp))
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier.fillMaxWidth().aspectRatio(PREVIEW_ASPECT).background(CalotypeColor.Surface4)
@@ -86,8 +88,8 @@ internal fun ViewfinderScreen(
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
-            Column(horizontalAlignment = Alignment.CenterHorizontally) { bottom() }
-        }
+        // Figma screen 1: the mode strip and shutter bar sit right under the live view; extra
+        // height on taller phones goes below them, not between.
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) { bottom() }
     }
 }
