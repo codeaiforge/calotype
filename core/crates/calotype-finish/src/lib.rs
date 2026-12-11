@@ -7,6 +7,7 @@ use rayon::prelude::*;
 pub mod lens;
 pub mod local;
 pub mod look;
+pub mod ltm;
 
 pub type Mat3 = [f32; 9];
 
@@ -102,7 +103,7 @@ fn idx(c: Channel) -> usize {
 }
 
 /// Linear sRGB (D65) → XYZ.
-const SRGB_TO_XYZ: Mat3 = [
+pub(crate) const SRGB_TO_XYZ: Mat3 = [
     0.412_456_4,
     0.357_576_1,
     0.180_437_5,
@@ -289,33 +290,49 @@ pub fn tone_curve(v: f32, gain: f32) -> f32 {
 /// White balance + colour matrix, tone curve and sRGB 16-bit encoding in one pass over the
 /// demosaiced image: no full-size intermediate images.
 pub fn finish_srgb16(img: &RgbF32Image, colour: &Colour, gain: f32) -> Rgb16Image {
-    finish_srgb16_local(img, colour, gain, None)
+    finish_srgb16_local(img, colour, gain, None, None)
 }
 
 /// [`finish_srgb16`] with a local exposure boost: `(weight, boost)` multiplies the gain by
-/// `1 + (boost − 1) × weight`, the weight sampled from a small plane covering the image.
+/// `1 + (boost − 1) × weight`, the weight sampled from a small plane covering the image, and
+/// local tone mapping (`ltm`), a per-pixel gain from [`ltm::GainMap`].
 pub fn finish_srgb16_local(
     img: &RgbF32Image,
     colour: &Colour,
     gain: f32,
     boost: Option<(&Plane<f32>, f32)>,
+    ltm: Option<&ltm::GainMap>,
 ) -> Rgb16Image {
     let lut = srgb_lut();
     let (w, h) = (img.width, img.height);
-    let data = img
-        .data
-        .par_iter()
+    let mut out = Plane::new(w, h, [0u16; 3]);
+    let boost_rows = boost.map(|(p, b)| (local::RowSampler::new(p.width, w, h), p, b));
+    let ltm_rows = ltm.map(|m| (local::RowSampler::new(m.a.width, w, h), m));
+    out.data
+        .par_chunks_mut(w)
+        .zip(img.data.par_chunks(w))
         .enumerate()
-        .map(|(i, p)| {
-            let g = boost.map_or(gain, |(weight, b)| {
-                gain * (1.0 + (b - 1.0) * local::sample(weight, i % w, i / w, w, h))
-            });
-            colour
-                .apply(p)
-                .map(|v| (srgb_encode_fast(lut, tone_curve(v, g)) * 65535.0).round() as u16)
-        })
-        .collect();
-    Plane::from_vec(w, h, data)
+        .for_each(|(y, (dst, src))| {
+            let (mut wr, mut ar, mut br) = (Vec::new(), Vec::new(), Vec::new());
+            if let Some((s, p, _)) = &boost_rows {
+                s.row(p, y, &mut wr);
+            }
+            if let Some((s, m)) = &ltm_rows {
+                s.row(&m.a, y, &mut ar);
+                s.row(&m.b, y, &mut br);
+            }
+            for (x, (o, p)) in dst.iter_mut().zip(src).enumerate() {
+                let mut g = boost_rows
+                    .as_ref()
+                    .map_or(gain, |(s, _, b)| gain * (1.0 + (b - 1.0) * s.at(&wr, x)));
+                let c = colour.apply(p);
+                if let Some((s, m)) = &ltm_rows {
+                    g *= m.gain(s.at(&ar, x), s.at(&br, x), luma(c));
+                }
+                *o = c.map(|v| (srgb_encode_fast(lut, tone_curve(v, g)) * 65535.0).round() as u16);
+            }
+        });
+    out
 }
 
 /// sRGB transfer function, 0..=1 linear → 0..=1 encoded.

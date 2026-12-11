@@ -11,7 +11,7 @@ use crate::{local, luma};
 
 /// Local contrast: the luma's difference from an edge-preserving base is multiplied by
 /// `1 + CLARITY`, weighted towards mid-tones so shadows and highlights do not clip.
-pub const CLARITY: f32 = 1.5;
+pub const CLARITY: f32 = 1.0;
 /// The base is computed at 1/`CLARITY_SCALE` of the size...
 pub const CLARITY_SCALE: usize = 8;
 /// ...with a guided filter of this radius there (so 8 × 4 = 32 px at full size)...
@@ -20,11 +20,22 @@ pub const CLARITY_RADIUS: usize = 4;
 /// √ε = 0.1 are kept in the base, so they do not get halos.
 pub const CLARITY_EPS: f32 = 0.01;
 
+/// Global contrast after local tone mapping: each channel moves this share of the way to a
+/// smoothstep S-curve, so blacks stay black once shadows are lifted (HDR+ also ends with an
+/// S-curve; a lifted image without one looks flat).
+pub const CONTRAST: f32 = 0.3;
+
 /// Vibrance: saturation is raised by up to this share, most for the least saturated colours.
-pub const VIBRANCE: f32 = 0.25;
+pub const VIBRANCE: f32 = 0.45;
+
+/// [`CONTRAST`] of the way to smoothstep: 0, 0.5 and 1 stay where they are.
+#[inline]
+fn s_curve(o: f32) -> f32 {
+    o + CONTRAST * (o * o * (3.0 - 2.0 * o) - o)
+}
 
 /// Separable box mean of radius `r` over a small plane, edges clamped.
-fn box_mean(p: &Plane<f32>, r: usize) -> Plane<f32> {
+pub(crate) fn box_mean(p: &Plane<f32>, r: usize) -> Plane<f32> {
     let (w, h) = (p.width, p.height);
     let pass = |src: &[f32], n: usize, stride: usize, i: usize| {
         let lo = i.saturating_sub(r);
@@ -109,7 +120,9 @@ pub fn apply(img: &mut Rgb16Image, protect: Option<&Plane<f32>>) {
             let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
             let skin = protect.map_or(0.0, |m| local::sample(m, x, y, w, h));
             let v = 1.0 + VIBRANCE * (1.0 - sat) * (1.0 - skin);
-            *p = c.map(|ch| ((yl + (ch - yl) * v + d).clamp(0.0, 1.0) * 65535.0).round() as u16);
+            *p = c.map(|ch| {
+                (s_curve((yl + (ch - yl) * v + d).clamp(0.0, 1.0)) * 65535.0).round() as u16
+            });
         }
     });
 }
@@ -119,10 +132,22 @@ mod tests {
     use super::*;
 
     #[test]
-    fn grey_and_flat_images_do_not_change() {
-        let mut flat = Plane::new(64, 64, [30000u16; 3]);
+    fn flat_mid_grey_does_not_change_and_flat_grey_stays_neutral() {
+        let mut mid = Plane::new(64, 64, [32768u16; 3]);
+        apply(&mut mid, None);
+        assert!(
+            mid.data
+                .iter()
+                .all(|p| p.iter().all(|&c| c.abs_diff(32768) <= 1))
+        );
+        let mut flat = Plane::new(64, 64, [20000u16; 3]);
         apply(&mut flat, None);
-        assert!(flat.data.iter().all(|p| *p == [30000; 3]));
+        let p = flat.get(30, 30);
+        assert!(p[0] == p[1] && p[1] == p[2] && p[0] < 20000, "{p:?}");
+    }
+
+    fn curved(v: u16) -> u16 {
+        (s_curve(f32::from(v) / 65535.0) * 65535.0).round() as u16
     }
 
     #[test]
@@ -147,12 +172,12 @@ mod tests {
         assert!(hi - lo > 4000, "texture amplified: {lo}..{hi}");
         // 16 px from a 7× step: the base followed the edge, so less than 2 % of full scale moved.
         assert!(
-            img.get(176, 32)[1].abs_diff(8000) < 1300,
+            img.get(176, 32)[1].abs_diff(curved(8000)) < 1300,
             "{:?}",
             img.get(176, 32)
         );
         assert!(
-            img.get(208, 32)[1].abs_diff(56000) < 1300,
+            img.get(208, 32)[1].abs_diff(curved(56000)) < 1300,
             "{:?}",
             img.get(208, 32)
         );
@@ -168,6 +193,6 @@ mod tests {
 
         let mut skin = Plane::new(64, 64, dull);
         apply(&mut skin, Some(&Plane::new(4, 4, 1.0)));
-        assert_eq!(skin.get(5, 5), dull);
+        assert_eq!(skin.get(5, 5), dull.map(curved));
     }
 }

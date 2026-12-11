@@ -242,3 +242,15 @@ The look step costs about 250 ms on the phone (38 ms on the desktop): one pass f
 luma, one to apply. Within this run's noise the total does not change, but **both are over the
 4.5 s budget**: the jpeg step takes ~400 ms on the first shot and roughly doubles under sustained
 shooting, with or without the look step. Tracked in #93. Peak native heap 561–562 MB.
+
+### Redmi Note 14 5G, 2026-12-11 (M9 #60, local tone mapping)
+Same method as above ([ADR-0021](adr/0021-local-tone-mapping.md)); the first shot is left out.
+
+| | tone_local | encode | Develop total |
+|---|---|---|---|
+| Before local tone mapping | — | 115–185 ms | 4.70–5.06 s |
+| First version (per-pixel `log2`/`exp2`, per-pixel bilinear sampling) | 83–146 ms | 497–547 ms | 5.27–5.49 s |
+| Row-wise sampling, fast `log2`/`exp2`, parallel pyramid | 99–140 ms | 294–321 ms | 4.81–4.93 s |
+
+Local tone mapping costs about 250 ms on the phone (about 70 ms on the desktop). Develop is still
+over the 4.5 s budget, as before this change (#93). Peak native heap 563–564 MB.

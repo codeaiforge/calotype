@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 /// What this pipeline version does differently from the previous release, for the re-develop
 /// screen ("What changes"). Plain words; update it with every release that changes the look.
-pub const WHAT_CHANGED: &str = "Dim rooms look dim, with faces lifted out of shadow · more local contrast without halos · livelier colour that leaves skin alone";
+pub const WHAT_CHANGED: &str = "Shadows opened and bright windows and skies held · faces lifted out of shadow · more local contrast without halos · livelier colour that leaves skin alone";
 
 /// Pipeline version written into every record. `CALOTYPE_GIT_HASH` may be set at build time.
 pub fn pipeline_version() -> String {
@@ -403,19 +403,36 @@ pub fn develop(
             (e.boost, p)
         })
     });
+    let ltm = rec.step("tone_local", || {
+        let m = calotype_finish::ltm::gain_map(&rgb, &colour, gain);
+        let p = json!({
+            "applied": m.is_some(),
+            "method": "exposure fusion (Mertens) of two synthetic exposures on the 1/8-size luma, as a log2 gain map, guided-filter upsampled against log-luma",
+            "exposure_ratio": m.as_ref().map(|m| m.ratio),
+            "pyramid_levels": m.as_ref().map(|m| m.levels),
+            "max_ratio": calotype_finish::ltm::MAX_RATIO,
+            "shadow_target": calotype_finish::ltm::SHADOW_TARGET,
+            "weight_sigma": calotype_finish::ltm::SIGMA,
+            "guided_radius_px": calotype_finish::ltm::RADIUS * calotype_finish::ltm::SCALE,
+            "guided_eps": calotype_finish::ltm::EPS,
+        });
+        (m, p)
+    });
     // No lift, no per-pixel mask sampling: encode stays the plain global pass.
     let local = guides
         .as_ref()
         .zip(boost.filter(|&b| b > 1.0))
         .map(|(g, b)| (&g.weight, b));
-    let applies = if local.is_some() {
-        vec!["white_balance_ccm", "tone_global", "tone_skin"]
-    } else {
-        vec!["white_balance_ccm", "tone_global"]
-    };
+    let mut applies = vec!["white_balance_ccm", "tone_global"];
+    if local.is_some() {
+        applies.push("tone_skin");
+    }
+    if ltm.is_some() {
+        applies.push("tone_local");
+    }
     let mut image = rec.step("encode", move || {
         (
-            calotype_finish::finish_srgb16_local(&rgb, &colour, gain, local),
+            calotype_finish::finish_srgb16_local(&rgb, &colour, gain, local, ltm.as_ref()),
             json!({
                 "transfer": "sRGB",
                 "bits": 16,
@@ -537,6 +554,7 @@ mod tests {
                 "demosaic",
                 "white_balance_ccm",
                 "tone_global",
+                "tone_local",
                 "encode",
                 "look",
                 "sharpen"
@@ -566,6 +584,7 @@ mod tests {
                 "demosaic",
                 "white_balance_ccm",
                 "tone_global",
+                "tone_local",
                 "encode",
                 "look",
                 "sharpen"

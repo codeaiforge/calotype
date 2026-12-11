@@ -45,6 +45,57 @@ pub fn sample(p: &Plane<f32>, x: usize, y: usize, w: usize, h: usize) -> f32 {
     row(y0) * (1.0 - ay) + row(y1) * ay
 }
 
+/// [`sample`] for whole rows: the column weights are computed once per image and each small
+/// plane row is interpolated once per image row, so a pixel costs two multiply-adds.
+pub struct RowSampler {
+    /// For each image column: the two plane columns and the weight of the second.
+    cols: Vec<(u32, u32, f32)>,
+    w: usize,
+    h: usize,
+}
+
+impl RowSampler {
+    /// For planes `plane_w` wide covering a `w` × `h` image.
+    pub fn new(plane_w: usize, w: usize, h: usize) -> Self {
+        let cols = (0..w)
+            .map(|x| {
+                let f = ((x as f32 + 0.5) * plane_w as f32 / w as f32 - 0.5)
+                    .clamp(0.0, (plane_w - 1) as f32);
+                let x0 = f as usize;
+                (x0 as u32, (x0 + 1).min(plane_w - 1) as u32, f - x0 as f32)
+            })
+            .collect();
+        Self { cols, w, h }
+    }
+
+    /// Row `y` of the image, sampled vertically from `p` into `out` (`p.width` long).
+    pub fn row(&self, p: &Plane<f32>, y: usize, out: &mut Vec<f32>) {
+        let f = ((y as f32 + 0.5) * p.height as f32 / self.h as f32 - 0.5)
+            .clamp(0.0, (p.height - 1) as f32);
+        let y0 = f as usize;
+        let y1 = (y0 + 1).min(p.height - 1);
+        let a = f - y0 as f32;
+        let (r0, r1) = (
+            &p.data[y0 * p.width..(y0 + 1) * p.width],
+            &p.data[y1 * p.width..(y1 + 1) * p.width],
+        );
+        out.clear();
+        out.extend(r0.iter().zip(r1).map(|(u, v)| u + (v - u) * a));
+    }
+
+    /// The value at image column `x` of a row made by [`Self::row`].
+    #[inline]
+    pub fn at(&self, row: &[f32], x: usize) -> f32 {
+        let (x0, x1, a) = self.cols[x];
+        let (u, v) = (row[x0 as usize], row[x1 as usize]);
+        u + (v - u) * a
+    }
+
+    pub fn width(&self) -> usize {
+        self.w
+    }
+}
+
 /// The extra exposure for skin, or why there is none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SkinExposure {

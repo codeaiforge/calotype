@@ -67,16 +67,19 @@ Same five chart bursts as M8, developed on the desktop with M9 finishing:
 - **Exposure:** the 99th-percentile target falls from 0.95 in bright scenes to 0.55 in dim ones,
   judged by scene brightness (99th-percentile luminance per exposure second × ISO / 100,
   log-interpolated between 8 and 128).
+- **Local tone mapping** ([ADR-0021](../adr/0021-local-tone-mapping.md)): two synthetic exposures
+  fused on the 1/8-size luma, applied as an edge-aware gain map; shadows lifted, highlights held.
 - **Local contrast:** detail from the 1/8-size luma minus its self-guided filter (32 px at full
-  size), × 1.5, weighted towards mid-tones.
-- **Vibrance:** +25 % saturation for the dullest colours, none on skin (the M8 skin mask).
+  size), × 1.0, weighted towards mid-tones; then a gentle S-curve.
+- **Vibrance:** +45 % saturation for the dullest colours, none on skin (the M8 skin mask; the
+  desktop runs have no mask, so their face chroma is higher than the phone's).
 
 | | Shots | Median detail per contrast | Median cheek grain | Face luma | Face chroma |
 |---|---|---|---|---|---|
 | Chart (the painting itself) | 1 | 0.284 | 2.16 | 180 | 35 |
 | Stock camera | 5 | 0.305 | 2.45 | 159 | 32 |
 | Calotype M8 | 5 | 0.236 | 1.45 | 216 | 26 |
-| Calotype M9 | 5 | **0.299** | **1.63** | **171** | **31** |
+| Calotype M9 | 5 | **0.312** | **1.58** | **188** | 40 |
 
 ![Face crops: stock, Calotype M8, Calotype M9](face-test-m9-dim.png)
 
@@ -91,13 +94,13 @@ with each app. The photos and RAW bursts were measured locally and deleted.
 |---|---|---|---|---|---|
 | Stock camera | 5 | 0.265 | 4.00 | 117 | 34 |
 | Calotype M9, first try (skin floor 0.08) | 5 | 0.293 | 7.47 | 77 | 23 |
-| Calotype M9 (skin floor 0.12, coarse local contrast) | 5 | **0.276** | 5.16 | **97** | 30 |
+| Calotype M9 (skin floor 0.12, coarse local contrast, before local tone mapping) | 5 | **0.276** | 5.16 | **97** | 30 |
 
 ## Findings (M9)
 
-- On the chart Calotype now keeps 105 % of the painting's detail per contrast (M8: 84 %), with
-  less grain than stock and the face no longer pushed towards white. Stock still scores 2 % higher
-  on detail, and above the painting itself: that is texture it adds.
+- On the chart Calotype now has more detail per contrast than stock (0.312 against 0.305; M8: 0.236)
+  with less grain. The face is close to the painting's own brightness (188 against 180), brighter
+  than stock (159): local tone mapping lifts the dark room around the chart.
 - On a real face Calotype has more detail than stock. The first try was too dark: the lamp set the
   global exposure, and the skin lift stopped at linear 0.08 (8-bit ~79). The floor is now 0.12
   (~97). It stays below mid-grey on purpose, so the darkest skin tones are not brightened beyond
