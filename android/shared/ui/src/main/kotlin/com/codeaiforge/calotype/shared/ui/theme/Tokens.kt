@@ -72,6 +72,9 @@ object CalotypeColor {
     /** color/status/danger: the confirm button of destructive dialogs */
     val StatusDanger = Color(0xFFDC2626)
 
+    /** `color/status/danger-text`: destructive labels on dark (Delete). */
+    val DangerText = Color(0xFFFCA5A5)
+
     /** color/white */
     val White = Color(0xFFFFFFFF)
 

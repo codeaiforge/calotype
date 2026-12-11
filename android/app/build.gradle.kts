@@ -6,6 +6,7 @@ plugins {
 dependencies {
     implementation(project(":pages:viewfinder"))
     implementation(project(":pages:review"))
+    implementation(project(":pages:viewer"))
     implementation(project(":pages:gallery"))
     implementation(project(":pages:settings"))
     implementation(project(":pages:onboarding"))

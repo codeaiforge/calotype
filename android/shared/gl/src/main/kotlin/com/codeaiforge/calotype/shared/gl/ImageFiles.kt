@@ -3,10 +3,12 @@ package com.codeaiforge.calotype.shared.gl
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.unit.IntSize
 import java.io.File
 import java.io.IOException
 
@@ -17,6 +19,15 @@ import java.io.IOException
  */
 fun decodeImage(context: Context, uri: Uri, maxSide: Int): ImageBitmap? =
     decode(ImageDecoder.createSource(context.contentResolver, uri), maxSide)
+
+/** The image's full size in px, read from its header only; null if unreadable. */
+fun imageSize(context: Context, uri: Uri): IntSize? = try {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+    IntSize(options.outWidth, options.outHeight).takeIf { it.width > 0 && it.height > 0 }
+} catch (_: IOException) {
+    null
+}
 
 /** [decodeImage] for a file. */
 fun decodeImage(file: File, maxSide: Int): ImageBitmap? = if (file.exists()) decode(ImageDecoder.createSource(file), maxSide) else null

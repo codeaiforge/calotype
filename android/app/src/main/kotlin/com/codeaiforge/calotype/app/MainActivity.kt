@@ -26,6 +26,7 @@ import com.codeaiforge.calotype.pages.onboarding.api.startScreen
 import com.codeaiforge.calotype.pages.redevelop.api.RedevelopPage
 import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
+import com.codeaiforge.calotype.pages.viewer.api.ViewerPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.config.readFlag
@@ -68,7 +69,7 @@ class MainActivity : ComponentActivity() {
                     composable(PHOTOS) {
                         GalleryPage(
                             onBack = { nav.popBackStack() },
-                            onOpenPhoto = { nav.navigate("$REVIEW/${it.name}") },
+                            onOpenPhoto = { nav.navigate("$VIEWER/${it.name}") },
                             onRedevelop = { nav.navigate(REDEVELOP) }
                         )
                     }
@@ -88,10 +89,7 @@ class MainActivity : ComponentActivity() {
                     }
                     composable(LICENCES) { LicencesPage(onBack = { nav.popBackStack() }) }
                     composable(REDEVELOP) { RedevelopPage(onBack = { nav.popBackStack() }) }
-                    composable("$REVIEW/{$NAME}") { entry ->
-                        val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
-                        ReviewPage(photo, onBack = { nav.popBackStack() }, onDeleted = { nav.popBackStack() })
-                    }
+                    photo(nav)
                 }
             }
         }
@@ -102,6 +100,23 @@ class MainActivity : ComponentActivity() {
         StartScreen.Viewfinder -> if (readFlag(this, AssistSettings.START_IN_ASSIST, false)) ASSIST else VIEWFINDER
         StartScreen.FirstLaunch -> FIRST_LAUNCH
         StartScreen.CameraOff -> CAMERA_OFF
+    }
+
+    /** One photo: the viewer (screen 25) and its before/after review (screen 2). */
+    private fun NavGraphBuilder.photo(nav: NavHostController) {
+        composable("$VIEWER/{$NAME}") { entry ->
+            val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
+            ViewerPage(
+                photo,
+                onBack = { nav.popBackStack() },
+                onCompare = { nav.navigate("$REVIEW/${it.name}") },
+                onDeleted = { nav.popBackStack() }
+            )
+        }
+        composable("$REVIEW/{$NAME}") { entry ->
+            val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
+            ReviewPage(photo, onBack = { nav.popBackStack() }, onDeleted = { nav.popBackStack() })
+        }
     }
 
     /** Assist (screens 5, 15). Opened at start ("Assist mode"), Back leads to the viewfinder, not out. */
@@ -125,6 +140,7 @@ class MainActivity : ComponentActivity() {
         const val LEGAL = "legal"
         const val LICENCES = "licences"
         const val REVIEW = "review"
+        const val VIEWER = "viewer"
         const val REDEVELOP = "redevelop"
         const val CALIBRATION = "calibration"
         const val ASSIST = "assist"
