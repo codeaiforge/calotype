@@ -10,9 +10,11 @@ use rayon::prelude::*;
 
 use crate::{Colour, luma};
 
-/// Skin below this linear luminance (after the global gain) is lifted towards it: about L* 34,
-/// a face left in shadow. Properly exposed skin of any tone sits above it, so skin tone is kept.
-const SKIN_FLOOR: f32 = 0.08;
+/// Skin below this linear luminance (after the global gain) is lifted towards it: about L* 41
+/// (8-bit sRGB ~97), a face left in shadow or beside a lamp. Raised from 0.08 in #60: real faces
+/// indoors came out at ~77 against ~117 for stock. Kept below mid-grey so the darkest skin tones
+/// are not brightened beyond their real tone.
+const SKIN_FLOOR: f32 = 0.12;
 /// At most one stop of extra exposure on skin.
 const MAX_BOOST: f32 = 2.0;
 /// Below this share of the frame, skin is too small to judge exposure by.

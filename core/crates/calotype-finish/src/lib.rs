@@ -6,6 +6,7 @@ use rayon::prelude::*;
 
 pub mod lens;
 pub mod local;
+pub mod look;
 
 pub type Mat3 = [f32; 9];
 
@@ -213,11 +214,33 @@ pub fn refine_neutral(as_shot: [f32; 3], estimate: [f32; 3]) -> [f32; 3] {
     })
 }
 
+/// Exposure target for the 99th-percentile luminance in bright scenes.
+pub const TARGET_BRIGHT: f32 = 0.95;
+/// Target in dim scenes: about a stop lower, so a dim room looks dim and faces are not pushed
+/// towards white (the indoor face test, #60: faces at 8-bit luma ~213 against ~159 for stock).
+pub const TARGET_DIM: f32 = 0.55;
+/// Scene brightness (see [`ToneGain::scene_brightness`]) at or below which [`TARGET_DIM`] applies,
+/// and at or above which [`TARGET_BRIGHT`] does; log-interpolated between.
+pub const SCENE_DIM: f32 = 8.0;
+pub const SCENE_BRIGHT: f32 = 128.0;
+
+/// The global exposure gain and why.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ToneGain {
+    pub gain: f32,
+    /// Where the 99th-percentile luminance is put.
+    pub target: f32,
+    /// 99th-percentile linear luminance per (exposure seconds × ISO / 100): proportional to the
+    /// scene's luminance. `None` when the frame has no exposure metadata (synthetic bursts).
+    pub scene_brightness: Option<f32>,
+}
+
 /// Global exposure gain on linear sRGB (camera RGB through `colour`): brings the
-/// 99th-percentile luminance of every 7th pixel to 0.95; never darkens, at most 16×.
+/// 99th-percentile luminance of every 7th pixel to a target that is lower in dim scenes;
+/// never darkens, at most 16×. `exposure` is (seconds, ISO) of the frame, when known.
 ///
-/// ponytail: global curve for M1; segmentation-aware local tone mapping replaces it later.
-pub fn tone_gain(img: &RgbF32Image, colour: &Colour) -> f32 {
+/// ponytail: global curve; segmentation-aware local tone mapping replaces it later.
+pub fn tone_gain(img: &RgbF32Image, colour: &Colour, exposure: Option<(f32, u32)>) -> ToneGain {
     let mut ys: Vec<f32> = img
         .data
         .par_iter()
@@ -230,7 +253,19 @@ pub fn tone_gain(img: &RgbF32Image, colour: &Colour) -> f32 {
     } else {
         *ys.select_nth_unstable_by(k, f32::total_cmp).1
     };
-    (0.95 / p99.max(1e-6)).clamp(1.0, 16.0)
+    let scene_brightness = exposure
+        .filter(|&(t, iso)| t > 0.0 && iso > 0)
+        .map(|(t, iso)| p99 / (t * iso as f32 / 100.0));
+    let target = scene_brightness.map_or(TARGET_BRIGHT, |b| {
+        let t = ((b.max(1e-6).ln() - SCENE_DIM.ln()) / (SCENE_BRIGHT.ln() - SCENE_DIM.ln()))
+            .clamp(0.0, 1.0);
+        TARGET_DIM + (TARGET_BRIGHT - TARGET_DIM) * t
+    });
+    ToneGain {
+        gain: (target / p99.max(1e-6)).clamp(1.0, 16.0),
+        target,
+        scene_brightness,
+    }
 }
 
 /// Rec. 709 luminance.

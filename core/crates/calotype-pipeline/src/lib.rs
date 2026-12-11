@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json};
 
 /// What this pipeline version does differently from the previous release, for the re-develop
 /// screen ("What changes"). Plain words; update it with every release that changes the look.
-pub const WHAT_CHANGED: &str = "Sharper detail from a better demosaic and sharpening that leaves grain alone · white balance gently refined from the scene · same colours";
+pub const WHAT_CHANGED: &str = "Dim rooms look dim, with faces lifted out of shadow · more local contrast without halos · livelier colour that leaves skin alone";
 
 /// Pipeline version written into every record. `CALOTYPE_GIT_HASH` may be set at build time.
 pub fn pipeline_version() -> String {
@@ -180,11 +180,16 @@ pub fn preview(frame: &RawFrame, max_side: usize, rotation_degrees: u16) -> Plan
         *out = std::array::from_fn(|c| sum[c] / n[c].max(1.0));
     }
     let colour = calotype_finish::Colour::new(frame.as_shot_neutral, &frame.color_matrix);
-    let gain = calotype_finish::tone_gain(&rgb, &colour);
+    let gain = calotype_finish::tone_gain(&rgb, &colour, exposure(frame)).gain;
     let encoded = calotype_finish::finish_srgb16(&rgb, &colour, gain);
     encoded
         .map(|px| px.map(|v| (v >> 8) as u8))
         .rotated(rotation_degrees)
+}
+
+/// (seconds, ISO) of a frame, when it has them.
+fn exposure(frame: &RawFrame) -> Option<(f32, u32)> {
+    (frame.exposure_ns > 0).then_some((frame.exposure_ns as f32 * 1e-9, frame.iso))
 }
 
 /// Which compute backend runs align and merge.
@@ -366,10 +371,16 @@ pub fn develop(
         )
     });
     let gain = rec.step("tone_global", || {
-        let gain = calotype_finish::tone_gain(&rgb, &colour);
+        let t = calotype_finish::tone_gain(&rgb, &colour, exposure(reference));
         (
-            gain,
-            json!({ "exposure_gain": gain, "curve": "linear + highlight shoulder above 0.8" }),
+            t.gain,
+            json!({
+                "exposure_gain": t.gain,
+                "p99_target": t.target,
+                "scene_brightness": t.scene_brightness,
+                "rule": "99th-percentile luminance to 0.95 in bright scenes, 0.55 in dim ones (log-interpolated by scene brightness); never darkens",
+                "curve": "linear + highlight shoulder above 0.8",
+            }),
         )
     });
     let boost = guides.as_ref().map(|g| {
@@ -387,7 +398,7 @@ pub fn develop(
                 "mask_confidence": e.confidence,
                 "faces_confirmed": g.confirmed,
                 "faces_rejected": g.rejected,
-                "rule": "with a face confirmed, lift skin below linear 0.08 towards it, at most 1 stop; never darken",
+                "rule": "with a face confirmed, lift skin below linear 0.12 towards it, at most 1 stop; never darken",
             });
             (e.boost, p)
         })
@@ -409,6 +420,25 @@ pub fn develop(
                 "transfer": "sRGB",
                 "bits": 16,
                 "applies": applies,
+            }),
+        )
+    });
+    rec.step("look", || {
+        let protect = guides.as_ref().map(|g| &g.weight);
+        calotype_finish::look::apply(&mut image, protect);
+        (
+            (),
+            json!({
+                "local_contrast": {
+                    "method": "self-guided filter base (fast guided filter), mid-tone weighted",
+                    "amount": calotype_finish::look::CLARITY,
+                    "radius_px": calotype_finish::look::CLARITY_SCALE * calotype_finish::look::CLARITY_RADIUS,
+                    "eps": calotype_finish::look::CLARITY_EPS,
+                },
+                "vibrance": {
+                    "amount": calotype_finish::look::VIBRANCE,
+                    "skin_protected": protect.is_some(),
+                },
             }),
         )
     });
@@ -508,6 +538,7 @@ mod tests {
                 "white_balance_ccm",
                 "tone_global",
                 "encode",
+                "look",
                 "sharpen"
             ]
         );
@@ -536,6 +567,7 @@ mod tests {
                 "white_balance_ccm",
                 "tone_global",
                 "encode",
+                "look",
                 "sharpen"
             ]
         );

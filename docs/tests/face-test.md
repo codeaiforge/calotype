@@ -22,6 +22,11 @@ Photos of real people are measured locally and never committed.
    - **Detail per contrast**: mean Sobel gradient of the face's luma divided by its luma SD,
      so a brighter or flatter rendering is not counted as more or less detail.
    - **Cheek grain**: SD of a 4-neighbour high-pass over a smooth cheek patch (8-bit levels).
+   - **Face luma** and **face chroma**: medians over the crop of luma and of max − min of R, G, B
+     (8-bit): how bright and how saturated the face is rendered.
+
+Calotype JPEGs developed on the desktop (`calotype develop`) are in the sensor's orientation: turn
+them upright before measuring, or the cheek patch lands elsewhere.
 
 The chart itself is measured the same way as the reference.
 
@@ -55,3 +60,50 @@ the same on faces.
 - Limits of this run: a static chart on a screen. The stock camera's main indoor weakness,
   motion blur from long exposures on moving faces, does not show here; #60 repeats the test with
   a moving real face (metrics only).
+
+## Results, 2026-12-11 (#60, M9: exposure, local contrast, vibrance)
+
+Same five chart bursts as M8, developed on the desktop with M9 finishing:
+- **Exposure:** the 99th-percentile target falls from 0.95 in bright scenes to 0.55 in dim ones,
+  judged by scene brightness (99th-percentile luminance per exposure second × ISO / 100,
+  log-interpolated between 8 and 128).
+- **Local contrast:** detail from the 1/8-size luma minus its self-guided filter (32 px at full
+  size), × 1.5, weighted towards mid-tones.
+- **Vibrance:** +25 % saturation for the dullest colours, none on skin (the M8 skin mask).
+
+| | Shots | Median detail per contrast | Median cheek grain | Face luma | Face chroma |
+|---|---|---|---|---|---|
+| Chart (the painting itself) | 1 | 0.284 | 2.16 | 180 | 35 |
+| Stock camera | 5 | 0.305 | 2.45 | 159 | 32 |
+| Calotype M8 | 5 | 0.236 | 1.45 | 216 | 26 |
+| Calotype M9 | 5 | **0.299** | **1.63** | **171** | **31** |
+
+![Face crops: stock, Calotype M8, Calotype M9](face-test-m9-dim.png)
+
+*Left to right: stock, Calotype M8, Calotype M9 (shot 1 of 5, 256 px crops).*
+
+### A moving real face (metrics only)
+
+Front camera, a dim room lit by one lamp in the frame, the subject moving slightly; five shots
+with each app. The photos and RAW bursts were measured locally and deleted.
+
+| | Shots | Median detail per contrast | Median cheek grain | Face luma | Face chroma |
+|---|---|---|---|---|---|
+| Stock camera | 5 | 0.265 | 4.00 | 117 | 34 |
+| Calotype M9, first try (skin floor 0.08) | 5 | 0.293 | 7.47 | 77 | 23 |
+| Calotype M9 (skin floor 0.12, coarse local contrast) | 5 | **0.276** | 5.16 | **97** | 30 |
+
+## Findings (M9)
+
+- On the chart Calotype now keeps 105 % of the painting's detail per contrast (M8: 84 %), with
+  less grain than stock and the face no longer pushed towards white. Stock still scores 2 % higher
+  on detail, and above the painting itself: that is texture it adds.
+- On a real face Calotype has more detail than stock. The first try was too dark: the lamp set the
+  global exposure, and the skin lift stopped at linear 0.08 (8-bit ~79). The floor is now 0.12
+  (~97). It stays below mid-grey on purpose, so the darkest skin tones are not brightened beyond
+  their real tone; stock puts faces at ~117.
+- Local contrast first took its detail from the full-size luma and added grain on the real face
+  (5.0 → 7.0). Taken from the 1/8-size luma it adds none.
+- Cheek "grain" on a real face is mostly skin texture: after the merge, pixel-level noise is about
+  0.5 of 255 levels (Immerkær), and the remainder is texture that Calotype keeps and stock smooths
+  away. Calotype will stay above stock on this number unless it smooths skin, which it does not.

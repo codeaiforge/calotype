@@ -228,3 +228,17 @@ includes signing (manifest, one Keystore ECDSA signature, embedding).
 | First signed photo (also creates the Keystore key and certificate) | 382 ms |
 
 The native library is 15 MB (arm64) with c2pa-rs. Develop time and peak heap are unchanged (5.5 s, 559 MB).
+
+### Redmi Note 14 5G, 2026-12-11 (M9 #60, look step)
+Build: `:app:assembleBenchmark`, back camera, 12 × 12 MP, six shots 13 s apart after a cold start;
+the first shot is left out. The same run with the look step switched off is the baseline.
+
+| | look step | jpeg step | Develop total |
+|---|---|---|---|
+| Look off | — | 1,067–1,139 ms | 4.97–5.16 s |
+| Look on (local contrast + vibrance) | 229–279 ms | 849–913 ms | 4.70–5.06 s |
+
+The look step costs about 250 ms on the phone (38 ms on the desktop): one pass for the 1/8-size
+luma, one to apply. Within this run's noise the total does not change, but **both are over the
+4.5 s budget**: the jpeg step takes ~400 ms on the first shot and roughly doubles under sustained
+shooting, with or without the look step. Tracked in #93. Peak native heap 561–562 MB.

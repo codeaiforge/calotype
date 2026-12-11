@@ -12,6 +12,8 @@
         detail   mean Sobel gradient of the face's luma per unit of its contrast (luma SD), so a
                  brighter or flatter rendering does not count as more or less detail
         grain    SD of a 4-neighbour high-pass over a smooth cheek patch (8-bit levels)
+        luma     median luma of the face crop (8-bit): how bright the face is rendered
+        chroma   median of max(R,G,B) − min(R,G,B) over the face crop (8-bit): how saturated
       Photos are grouped by file-name prefix before the first "_" (stock_1.jpg, calotype_1.jpg);
       prints a table with medians per group, writes it to <out-dir>/metrics.md with each crop.
 
@@ -87,6 +89,11 @@ def grain(y: np.ndarray) -> float:
     return float(hp.std())
 
 
+def chroma(img: Image.Image) -> float:
+    a = np.asarray(img.convert("RGB"), np.float32)
+    return float(np.median(a.max(axis=2) - a.min(axis=2)))
+
+
 def face_crop(img: Image.Image, interp) -> Image.Image:
     x0, y0, x1, y1 = detect(img, interp)
     face = img.crop((round(x0), round(y0), round(x1), round(y1)))
@@ -100,21 +107,23 @@ def measure(chart_path: str, out_dir: str, photos: list[str]) -> None:
     interp.allocate_tensors()
     out = pathlib.Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    ref = luma(face_crop(Image.open(chart_path).convert("RGB"), interp))
-    rows = [("chart", "chart (source)", detail(ref), grain(ref))]
+    chart_face = face_crop(Image.open(chart_path).convert("RGB"), interp)
+    ref = luma(chart_face)
+    rows = [("chart", "chart (source)", detail(ref), grain(ref), float(np.median(ref)), chroma(chart_face))]
     for p in photos:
         face = face_crop(ImageOps.exif_transpose(Image.open(p)).convert("RGB"), interp)
         name = pathlib.Path(p).stem
         face.save(out / f"{name}_face.png")
         y = luma(face)
-        rows.append((name.split("_")[0], name, detail(y), grain(y)))
-    lines = ["| Photo | Detail per contrast | Cheek grain (8-bit) |", "|---|---|---|"]
-    lines += [f"| {n} | {d:.3f} | {g:.2f} |" for _, n, d, g in rows]
-    lines += ["", "| Camera | Shots | Median detail | Median grain |", "|---|---|---|---|"]
+        rows.append((name.split("_")[0], name, detail(y), grain(y), float(np.median(y)), chroma(face)))
+    lines = ["| Photo | Detail per contrast | Cheek grain (8-bit) | Face luma | Face chroma |", "|---|---|---|---|---|"]
+    lines += [f"| {n} | {d:.3f} | {g:.2f} | {lu:.0f} | {c:.0f} |" for _, n, d, g, lu, c in rows]
+    lines += ["", "| Camera | Shots | Median detail | Median grain | Median luma | Median chroma |", "|---|---|---|---|---|---|"]
     for grp in sorted({r[0] for r in rows} - {"chart"}):
         rs = [r for r in rows if r[0] == grp]
         lines.append(
-            f"| {grp} | {len(rs)} | {statistics.median(r[2] for r in rs):.3f} | {statistics.median(r[3] for r in rs):.2f} |"
+            f"| {grp} | {len(rs)} | {statistics.median(r[2] for r in rs):.3f} | {statistics.median(r[3] for r in rs):.2f}"
+            f" | {statistics.median(r[4] for r in rs):.0f} | {statistics.median(r[5] for r in rs):.0f} |"
         )
     (out / "metrics.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines))
