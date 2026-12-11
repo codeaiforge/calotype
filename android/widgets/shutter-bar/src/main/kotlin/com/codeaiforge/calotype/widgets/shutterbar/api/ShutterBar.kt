@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.widgets.shutterbar.api
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -11,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -20,7 +22,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -28,6 +35,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
@@ -44,7 +52,9 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * [trailing] fills the slot opposite the photos (Camera flip, node 21:147), 36 dp from the edge.
  *
  * [onOpenPhotos] shows the newest photo's [thumbnail] in the "Open photos" slot (node 4:82);
- * without photos the slot stays empty.
+ * without photos the slot stays empty. While photos develop ([processing], 0..1 of the oldest),
+ * the slot is "Open photo being processed" (Figma screen 7, node 6:95): a progress ring and, for
+ * more than one, a count badge of [pending] photos.
  */
 @Composable
 fun ShutterBar(
@@ -54,7 +64,9 @@ fun ShutterBar(
     modifier: Modifier = Modifier,
     thumbnail: ImageBitmap? = null,
     onOpenPhotos: (() -> Unit)? = null,
-    trailing: (@Composable () -> Unit)? = null
+    trailing: (@Composable () -> Unit)? = null,
+    processing: Float? = null,
+    pending: Int = 0
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -63,21 +75,7 @@ fun ShutterBar(
     ) {
         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
             if (onOpenPhotos != null) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 36.dp)
-                        .size(52.dp)
-                        .clip(RoundedCornerShape(CalotypeRadius.R12))
-                        .background(CalotypeColor.BorderDefault)
-                        .border(2.dp, CalotypeColor.BorderStrong, RoundedCornerShape(CalotypeRadius.R12))
-                        .clickable(role = Role.Button, onClick = onOpenPhotos)
-                        .semantics { contentDescription = "Open photos" }
-                ) {
-                    thumbnail?.let {
-                        Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    }
-                }
+                PhotosSlot(thumbnail, onOpenPhotos, processing, pending, Modifier.align(Alignment.CenterStart))
             }
             Shutter(enabled, onShutter)
             trailing?.let { Box(Modifier.align(Alignment.CenterEnd).padding(end = 36.dp)) { it() } }
@@ -91,6 +89,87 @@ fun ShutterBar(
         )
     }
 }
+
+/** The thumbnail slot; with [processing], the ring and badge of Figma node 6:95. */
+@Composable
+private fun PhotosSlot(thumbnail: ImageBitmap?, onOpen: () -> Unit, processing: Float?, pending: Int, modifier: Modifier) {
+    val side = if (processing == null) 52.dp else 48.dp
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+        modifier
+            .padding(start = 34.dp)
+            .size(56.dp)
+            .clickable(role = Role.Button, onClick = onOpen)
+            .semantics {
+                contentDescription = "Open photos"
+                if (processing != null) stateDescription = if (pending > 1) "Processing $pending photos" else "Processing a photo"
+            }
+    ) {
+        Box(
+            Modifier
+                .size(side)
+                .clip(RoundedCornerShape(CalotypeRadius.R12))
+                .background(CalotypeColor.BorderDefault)
+                .then(
+                    if (processing ==
+                        null
+                    ) {
+                        Modifier.border(2.dp, CalotypeColor.BorderStrong, RoundedCornerShape(CalotypeRadius.R12))
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            thumbnail?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        }
+        if (processing != null) {
+            ProgressRing(processing, Modifier.fillMaxSize())
+            if (pending > 1) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier.align(
+                        Alignment.TopEnd
+                    ).offset(x = 6.dp, y = (-6).dp).size(20.dp).background(CalotypeColor.AccentDefault, CircleShape)
+                ) { Text("$pending", style = CalotypeType.Text11Semibold, color = CalotypeColor.BgCanvas) }
+            }
+        }
+    }
+}
+
+/** Figma "progress ring" (node 6:97): a rounded-square track, amber from the top-left clockwise. */
+@Composable
+private fun ProgressRing(progress: Float, modifier: Modifier) {
+    Canvas(modifier) {
+        val inset = RING_INSET.toPx()
+        val radius = CalotypeRadius.R14.toPx()
+        val path = roundedSquare(Rect(inset, inset, size.width - inset, size.height - inset), radius)
+        val stroke = Stroke(RING_WIDTH.toPx(), cap = StrokeCap.Round)
+        drawPath(path, CalotypeColor.BorderStrong, style = Stroke(RING_WIDTH.toPx()))
+        val measure = PathMeasure().apply { setPath(path, false) }
+        val done = Path()
+        measure.getSegment(0f, measure.length * progress.coerceIn(0f, 1f), done, true)
+        drawPath(done, CalotypeColor.AccentDefault, style = stroke)
+    }
+}
+
+/** A rounded square path starting at the top-left, after the corner, going clockwise. */
+private fun roundedSquare(r: Rect, radius: Float) = Path().apply {
+    val d = radius * 2
+    moveTo(r.left + radius, r.top)
+    lineTo(r.right - radius, r.top)
+    arcTo(Rect(r.right - d, r.top, r.right, r.top + d), -QUARTER, QUARTER, false)
+    lineTo(r.right, r.bottom - radius)
+    arcTo(Rect(r.right - d, r.bottom - d, r.right, r.bottom), 0f, QUARTER, false)
+    lineTo(r.left + radius, r.bottom)
+    arcTo(Rect(r.left, r.bottom - d, r.left + d, r.bottom), QUARTER, QUARTER, false)
+    lineTo(r.left, r.top + radius)
+    arcTo(Rect(r.left, r.top, r.left + d, r.top + d), 2 * QUARTER, QUARTER, false)
+}
+
+private const val QUARTER = 90f
+private val RING_INSET: Dp = 2.dp
+private val RING_WIDTH: Dp = 3.dp
 
 @Composable
 private fun Shutter(enabled: Boolean, onShutter: () -> Unit) {

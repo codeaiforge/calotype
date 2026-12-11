@@ -7,6 +7,7 @@ Measured on the first target device, Redmi Note 14 5G. A change that breaks a bu
 | Cold start → UI first drawn | ≤ 600 ms | `am start -W` `TotalTime` on `:app:assembleBenchmark`, median of ≥ 5 runs (ADR-0016) |
 | Cold start → first live camera frame | ≤ 1.1 s | log `startup: first camera frame drawn` on `:app:assembleBenchmark`, median of ≥ 5 runs (ADR-0016) |
 | Shutter → "ready for next shot" | ≤ 150 ms | Trace section `capture.ready` in `features/capture-photo` |
+| Shutter → first image on screen | ≤ 500 ms | Log `capture: first image after … ms` (quick preview in the thumbnail slot, #95), median of ≥ 5 settled shots |
 | Develop 12 × 12 MP burst | ≤ 4.5 s (GPU merge, CPU align; was 2.0 s until M6.1), ≤ 10 s (CPU fallback) | `calotype bench` on device; criterion `align_merge` on desktop for trends |
 | Viewfinder overlays cost | ≤ 2 ms per frame | GPU timer queries in `shared/gl` |
 | Peak native memory during develop | ≤ 700 MB | `dumpsys meminfo` native heap peak during `develop` |
@@ -272,3 +273,15 @@ and dropped: the rotated reads cost what the separate orient step does (~150 ms)
 at 0), larger than these savings. The 4.5 s budget is met on some runs and not on others. Closing
 the gap is tracked in #96 (fewer frames when the light allows) and #95 (a photo on screen within
 0.5 s while develop finishes).
+
+### Redmi Note 14 5G, 2026-12-11 (#95, first image on screen)
+Build `:app:assembleBenchmark`, back camera, 12 × 12 MP, six shots 13 s apart, first left out.
+Right after the frames are copied, a 208 px preview of one frame (the models' fast path, no merge)
+fills the thumbnail slot with a progress ring (Figma screen 7) while the photo develops.
+
+| | Shutter → first image |
+|---|---|
+| Before | ~4.7 s (the saved photo's thumbnail) |
+| After | 390–499 ms, median 404 ms: budget ≤ 500 ms, met |
+
+Copying the frames out of the camera buffers is most of it (~350 ms); the preview takes tens of ms.

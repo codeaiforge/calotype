@@ -9,6 +9,7 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.codeaiforge.calotype.entities.burst.api.KEEP_DAYS
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
@@ -21,9 +22,11 @@ import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
+import com.codeaiforge.calotype.shared.gl.rgbImage
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -44,6 +47,9 @@ private const val BYTES_PER_MB = 1L shl 20
 
 /** Longer side of the review screen's single-frame "before" image, in px: enough for the screen. */
 private const val BEFORE_MAX_SIDE = 1600u
+
+/** The quick preview fills the 52 dp thumbnail at up to xxxhdpi (#95). */
+private const val QUICK_SIDE = 208u
 
 /** "normalize 562 ms, align 2159 ms (backend), …" from a ProcessingRecord. */
 /** The mask-guided steps' parameters (white balance, skin tone, sharpening), for on-device checks. */
@@ -66,7 +72,11 @@ private fun stepSummary(record: JSONObject): String {
 sealed interface CaptureStatus {
     data object Idle : CaptureStatus
 
-    data class Working(val step: String) : CaptureStatus
+    /**
+     * Photos are being developed: [pending] of them, the oldest shown as [quick], a fast preview of
+     * one frame (not the photo; never saved), from [since] (elapsedRealtime) (#95).
+     */
+    data class Working(val step: String, val pending: Int = 1, val quick: ImageBitmap? = null, val since: Long = 0) : CaptureStatus
 
     data class Saved(val photo: Photo, val uri: Uri, val framesMerged: Int, val developMs: Long) : CaptureStatus
 
@@ -88,6 +98,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     /** The camera's calibration (#36), if it has one: straightens the photo in develop. */
     private fun lensCorrection(cameraId: String?) = lenses.get(cameraId)?.let { LensCorrection(it.k1, it.k2) }
     private val mutableStatus = MutableStateFlow<CaptureStatus>(CaptureStatus.Idle)
+
+    /** Photos taken and not yet saved (or failed). */
+    private val pending = AtomicInteger(0)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
 
     init {
@@ -110,20 +123,28 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             TAG,
             "capture: ready after %.1f ms (%d frames)".format((SystemClock.elapsedRealtimeNanos() - start) / NS_PER_MS, taken.count)
         )
-        mutableStatus.value = CaptureStatus.Working("Copying frames")
-        worker.launch { process(taken) }
+        val waiting = pending.incrementAndGet()
+        (mutableStatus.value as? CaptureStatus.Working)?.let { mutableStatus.value = it.copy(pending = waiting) }
+            ?: run { mutableStatus.value = CaptureStatus.Working("Copying frames", waiting, since = SystemClock.elapsedRealtime()) }
+        val shutterAt = SystemClock.elapsedRealtime()
+        worker.launch { process(taken, shutterAt) }
         return true
     }
 
-    private fun process(taken: TakenFrames) {
+    private fun process(taken: TakenFrames, shutterAt: Long) {
         try {
             val t0 = SystemClock.elapsedRealtime()
             val copied = taken.use(::ingest)
             camera.resumeRaw()
-            val t1 = SystemClock.elapsedRealtime()
-            mutableStatus.value = CaptureStatus.Working("Developing")
+            val copiedAt = SystemClock.elapsedRealtime()
             // The app is portrait-only: the sensor orientation turns the image upright.
             val rotation = camera.sensorOrientation.toUShort()
+            val quick = runCatching {
+                copied.preview(QUICK_SIDE, rotation).let { rgbImage(it.width.toInt(), it.height.toInt(), it.rgb) }
+            }.getOrNull()
+            Log.i(TAG, "capture: first image after ${SystemClock.elapsedRealtime() - shutterAt} ms")
+            val t1 = SystemClock.elapsedRealtime()
+            mutableStatus.value = CaptureStatus.Working("Developing", pending.get(), quick, t1)
             copied.use { frames ->
                 val ml = FrameModels.analyseLater(appContext, frames, rotation)
                 val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
@@ -131,7 +152,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val photo = Photo.takenNow()
                 val (jpeg, recordJson) = credentials.attach(result.jpeg, result.recordJson)
                 val uri = library.add(photo, jpeg, recordJson)
-                report(result.recordJson, t1 - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
+                report(result.recordJson, copiedAt - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
+                pending.decrementAndGet()
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
                 saveBefore(frames, photo, result.recordJson, rotation)
                 keepBurst(frames, photo, rotation, JSONObject(result.recordJson))
@@ -142,6 +164,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         ) {
             Log.w(TAG, "capture failed", e)
             camera.resumeRaw()
+            pending.decrementAndGet()
             mutableStatus.value = CaptureStatus.Failed("Could not save the photo: ${e.message}")
         }
     }

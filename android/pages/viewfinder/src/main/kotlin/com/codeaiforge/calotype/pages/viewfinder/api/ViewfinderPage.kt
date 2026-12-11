@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.viewfinder.api
 
+import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
@@ -15,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -53,6 +55,7 @@ import com.codeaiforge.calotype.widgets.lensswitcher.api.LensSwitcher
 import com.codeaiforge.calotype.widgets.modestrip.api.ModeStrip
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -80,6 +83,8 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     val framesReady by camera.frames.count.collectAsStateWithLifecycle()
     val view = LocalView.current
     val latest = rememberLatestPhoto(captureStatus)
+    val working = captureStatus as? CaptureStatus.Working
+    val progress = rememberProgress(captureStatus)
 
     val (message, action) = cameraMessage(access, state)
     ViewfinderScreen(
@@ -97,8 +102,10 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
                 status = statusText(captureStatus) ?: FRONT_CAPTION.takeIf { facing == Facing.Front },
                 onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) },
-                thumbnail = latest?.second,
-                onOpenPhotos = onOpenPhotos.takeIf { latest != null },
+                thumbnail = working?.quick ?: latest?.second,
+                onOpenPhotos = onOpenPhotos.takeIf { latest != null || working != null },
+                processing = progress,
+                pending = working?.pending ?: 0,
                 // Hidden, not disabled, when one side has no RAW camera (Figma: Camera flip).
                 trailing = if (camera.canSwitch) ({ CameraFlip(facing, onSwitch = camera::switchFacing) }) else null
             )
@@ -193,6 +200,31 @@ private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, Image
     return latest
 }
 
+/**
+ * How far the oldest photo in [status] has developed, 0..1, while photos develop, else null: the
+ * time since it started over the last develop's time (develop reports no progress of its own),
+ * never more than [MAX_SHOWN_PROGRESS] until it is saved.
+ */
+@Composable
+private fun rememberProgress(status: CaptureStatus): Float? {
+    var expected by remember { mutableLongStateOf(FIRST_DEVELOP_MS) }
+    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(status) {
+        (status as? CaptureStatus.Saved)?.let { expected = it.developMs.coerceAtLeast(1) }
+        while (status is CaptureStatus.Working) {
+            now = SystemClock.elapsedRealtime()
+            delay(PROGRESS_TICK_MS)
+        }
+    }
+    val working = status as? CaptureStatus.Working ?: return null
+    val elapsed = if (working.since == 0L) 0L else now - working.since
+    return (elapsed.toFloat() / expected).coerceIn(0f, MAX_SHOWN_PROGRESS)
+}
+
+private const val FIRST_DEVELOP_MS = 4_500L
+private const val PROGRESS_TICK_MS = 100L
+private const val MAX_SHOWN_PROGRESS = 0.95f
+
 /** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
 private const val MIN_FRAMES = 4
 private const val PHOTO = "Photo"
@@ -204,7 +236,8 @@ private const val THUMBNAIL_SIDE = 208
 
 private fun statusText(status: CaptureStatus): String? = when (status) {
     CaptureStatus.Idle -> null
-    is CaptureStatus.Working -> "${status.step}…"
+    // Figma screen 7: the photo finishes on its own; the shutter is ready.
+    is CaptureStatus.Working -> "Keep shooting. Photos finish in the background."
     is CaptureStatus.Saved -> "Saved · ${status.framesMerged} frames merged · %.1f s".format(status.developMs / MS_PER_S)
     is CaptureStatus.Failed -> status.reason
 }

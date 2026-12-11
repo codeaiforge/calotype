@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.shared.gl
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
@@ -19,6 +20,23 @@ fun decodeImage(context: Context, uri: Uri, maxSide: Int): ImageBitmap? =
 
 /** [decodeImage] for a file. */
 fun decodeImage(file: File, maxSide: Int): ImageBitmap? = if (file.exists()) decode(ImageDecoder.createSource(file), maxSide) else null
+
+/** An image from the core's packed RGB (3 bytes a pixel, rows top to bottom), for display. */
+fun rgbImage(width: Int, height: Int, rgb: ByteArray): ImageBitmap {
+    val pixels =
+        IntArray(width * height) { i ->
+            val o = i * RGB_BYTES
+            OPAQUE or ((rgb[o].toInt() and BYTE) shl RED_SHIFT) or ((rgb[o + 1].toInt() and BYTE) shl GREEN_SHIFT) or
+                (rgb[o + 2].toInt() and BYTE)
+        }
+    return Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+private const val RGB_BYTES = 3
+private const val BYTE = 0xFF
+private const val OPAQUE = -0x1000000
+private const val RED_SHIFT = 16
+private const val GREEN_SHIFT = 8
 
 private fun decode(source: ImageDecoder.Source, maxSide: Int): ImageBitmap? = try {
     ImageDecoder.decodeBitmap(source) { decoder, info, _ ->

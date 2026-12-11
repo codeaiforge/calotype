@@ -10,8 +10,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
@@ -69,6 +72,29 @@ class ViewfinderA11yTest {
         assertTrue(settings.zebra)
         compose.onNodeWithContentDescription("Camera preview").assertIsDisplayed()
         compose.onRoot().captureRoboImage("src/test/screenshots/viewfinder.png")
+    }
+
+    @Test
+    fun a_photo_being_processed_is_announced_and_stays_large() {
+        compose.setContent {
+            CalotypeTheme {
+                ShutterBar(
+                    enabled = true,
+                    status = "Keep shooting. Photos finish in the background.",
+                    onShutter = {},
+                    onOpenPhotos = {},
+                    processing = 0.6f,
+                    pending = 2
+                )
+            }
+        }
+        compose
+            .onNodeWithContentDescription("Open photos")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Processing 2 photos"))
+            .assertWidthIsAtLeast(MinTouchTarget)
+            .assertHeightIsAtLeast(MinTouchTarget)
+        compose.onNodeWithText("Keep shooting. Photos finish in the background.").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/viewfinder-processing.png")
     }
 
     @Test

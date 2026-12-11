@@ -13,4 +13,5 @@ dependencies {
     implementation(project(":shared:c2pa"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))
+    implementation(project(":shared:gl"))
 }
