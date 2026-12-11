@@ -132,6 +132,9 @@ object CalotypeType {
     /** First-launch headline: Space Grotesk Bold 34, 1.12 line height (no Figma text style). */
     val Headline34 = style(SpaceGrotesk, 34, FontWeight.Bold).copy(lineHeight = 38.08.sp)
 
+    /** Explanation headline: Space Grotesk Bold 28, 1.15 line height (screen 18; no Figma text style). */
+    val Headline28 = style(SpaceGrotesk, 28, FontWeight.Bold).copy(lineHeight = 32.2.sp)
+
     /** Readout/24 Semibold (Figma style uses Space Grotesk Bold 700): page titles */
     val Readout24Semibold = style(SpaceGrotesk, 24, FontWeight.Bold)
 

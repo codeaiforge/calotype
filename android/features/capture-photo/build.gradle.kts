@@ -9,6 +9,9 @@ dependencies {
     // rememberCapturePhoto takes the CaptureMode.
     api(project(":entities:processing-record"))
     implementation(project(":entities:burst"))
+    implementation(project(":entities:consent"))
+    implementation(project(":shared:lib"))
+    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(project(":entities:lens"))
     implementation(project(":shared:camera"))
     implementation(project(":shared:c2pa"))

@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -32,7 +33,8 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * Screen 9, Settings (Figma node 6:166). Only settings that already do something are shown. Under
  * Capture, "Keep raw frames for re-developing" shows the chosen period and opens Storage (screen 28);
  * "Save RAW with every photo" and "Processing" arrive with their features, as do the Content
- * Credentials switch, "Online features" and "Location in photos".
+ * Credentials switch and "Online features". "Location in photos" shows On or Off: off, it opens the
+ * explanation (screen 18); on, a tap turns it off.
  */
 @Composable
 fun SettingsScreen(
@@ -44,7 +46,8 @@ fun SettingsScreen(
     lens: LensRow? = null,
     onCalibrate: () -> Unit = {},
     accessibility: Accessibility? = null,
-    onAccessibilityChange: (Accessibility) -> Unit = {}
+    onAccessibilityChange: (Accessibility) -> Unit = {},
+    location: LocationRow = LocationRow(on = false) {}
 ) {
     Column(
         Modifier
@@ -83,12 +86,19 @@ fun SettingsScreen(
                 SwitchRow("Vibration cues", a.vibrationCues) { onAccessibilityChange(a.copy(vibrationCues = it)) }
             }
         }
-        Section("Privacy") { LinkRow("Privacy & legal", "What leaves your phone: nothing by default", "Open", onPrivacy) }
+        Section("Privacy") {
+            LinkRow("Privacy & legal", "What leaves your phone: nothing by default", "Open", onPrivacy)
+            HorizontalDivider(color = CalotypeColor.Surface5)
+            LinkRow("Location in photos", null, if (location.on) "On" else "Off", location.onClick)
+        }
     }
 }
 
 /** Settings › Capture: the keep period ("7 days") and opening Storage, where it is chosen. */
 class KeepRawFrames(val period: String, val onOpen: () -> Unit)
+
+/** Settings › Privacy › Location in photos (Figma node 6:225). */
+class LocationRow(val on: Boolean, val onClick: () -> Unit)
 
 /** Settings › Accessibility (Figma node 6:166): Assist mode opens the app in Assist. */
 data class Accessibility(val startInAssist: Boolean, val spokenGuidance: Boolean, val vibrationCues: Boolean)

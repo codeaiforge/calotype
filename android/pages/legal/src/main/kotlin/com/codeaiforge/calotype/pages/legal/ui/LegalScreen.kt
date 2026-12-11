@@ -54,20 +54,20 @@ private data class Ledger(val what: String, val answer: String, val stays: Boole
 
 // Only what is true today (docs/privacy/data-inventory.md). Rows for online descriptions, AI
 // processing and crash reports arrive with those features; the app requests no internet access,
-// which Android shows in the app's info.
-private val ledger =
-    listOf(
-        Ledger("Photos and their records", "STAY ON PHONE", stays = true),
-        Ledger("Location in photos", "NOT RECORDED", stays = true),
-        Ledger("Internet access", "NOT REQUESTED", stays = true)
-    )
+// which Android shows in the app's info. A place goes into the photo file only, and is removed
+// from shared copies unless the user keeps it (ADR-0023).
+private fun ledger(locationOn: Boolean) = listOf(
+    Ledger("Photos and their records", "STAY ON PHONE", stays = true),
+    if (locationOn) Ledger("Location in photos", "IN THE FILE ONLY", stays = true) else Ledger("Location in photos", "OFF", stays = false),
+    Ledger("Internet access", "NOT REQUESTED", stays = true)
+)
 
 /**
  * Screen 16, Privacy & legal (Figma node 9:119). The privacy policy and terms links appear when
  * the hosted pages exist; "Online features" only with an online description (none in v1, ADR-0022).
  */
 @Composable
-fun LegalScreen(onBack: () -> Unit, onLicences: () -> Unit, onDeleteAll: () -> Unit, message: String? = null) {
+fun LegalScreen(onBack: () -> Unit, onLicences: () -> Unit, onDeleteAll: () -> Unit, message: String? = null, locationOn: Boolean = false) {
     var confirm by remember { mutableStateOf(false) }
     Column(
         Modifier
@@ -76,7 +76,7 @@ fun LegalScreen(onBack: () -> Unit, onLicences: () -> Unit, onDeleteAll: () -> U
             .verticalScroll(rememberScrollState())
     ) {
         PageTopBar("Privacy & legal", onBack, style = CalotypeType.Readout22Semibold)
-        Receipt(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
+        Receipt(ledger(locationOn), Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
         Column(
             Modifier
                 .padding(start = 16.dp, end = 16.dp, top = 14.dp)
@@ -132,7 +132,7 @@ private fun ConfirmDeleteAll(onConfirm: () -> Unit, onDismiss: () -> Unit) {
 
 /** "What leaves your phone": a paper receipt with a dashed-rule ledger. */
 @Composable
-private fun Receipt(modifier: Modifier) {
+private fun Receipt(ledger: List<Ledger>, modifier: Modifier) {
     Column(
         modifier
             .fillMaxWidth()

@@ -11,6 +11,7 @@ import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.photo.api.PhotoVersion
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
+import com.codeaiforge.calotype.shared.lib.withGpsOf
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import java.io.File
@@ -95,7 +96,9 @@ class Redevelop private constructor(context: Context) {
             val name = burst.photo
             // The new record keeps how the photo was taken (gallery filters).
             val mode = library.recordJson(Photo(name))?.let(CaptureMode::of) ?: CaptureMode.Photo
-            val (signed, recordJson) = credentials.attach(result.jpeg, mode.writeInto(result.recordJson))
+            // The photo keeps its place (EXIF only), written before signing (ADR-0023).
+            val placed = library.current(Photo(name))?.jpeg?.let { withGpsOf(it, result.jpeg, appContext.cacheDir) }
+            val (signed, recordJson) = credentials.attach(placed ?: result.jpeg, mode.writeInto(result.recordJson))
             File(pending, "$name.json").writeText(recordJson)
             val jpeg = File(pending, "$name.jpg").apply { writeBytes(signed) }
             set(burst, JobStatus.Done(jpeg))

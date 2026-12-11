@@ -32,13 +32,16 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 
 private const val BYTES_PER_MB = 1_000_000.0
 
-/** What the sheet offers for one photo; [rawBytes] is null when no raw frames are kept. */
-class ShareChoices(val options: ShareOptions, val rawBytes: Long?)
+/**
+ * What the sheet offers for one photo; [rawBytes] is null when no raw frames are kept, and
+ * [hasLocation] says whether the saved photo carries a place.
+ */
+class ShareChoices(val options: ShareOptions, val rawBytes: Long?, val hasLocation: Boolean = false)
 
 /**
  * Screen 29, Share options (Figma node 37:404): the content of the sheet the viewer opens from
- * Share. The Remove location row arrives with location capture (#58): photos carry no location
- * yet, so there is nothing to remove. Include RAW shows only while the raw frames are kept.
+ * Share. Include RAW shows only while the raw frames are kept; Remove location only when the photo
+ * has a place (the DNG never carries one).
  */
 @Composable
 fun ShareOptionsSheet(choices: ShareChoices, onOptions: (ShareOptions) -> Unit, onCancel: () -> Unit, onShare: () -> Unit) {
@@ -63,11 +66,16 @@ fun ShareOptionsSheet(choices: ShareChoices, onOptions: (ShareOptions) -> Unit, 
                     onOptions(o.copy(includeRaw = it))
                 }
             }
+            if (choices.hasLocation) {
+                OptionRow("Remove location", "From the shared copy only", o.removeLocation, divider = choices.rawBytes != null) {
+                    onOptions(o.copy(removeLocation = it))
+                }
+            }
             OptionRow(
                 "Attach photo record",
                 if (o.heic) "JPEG only: turning it on shares a JPEG" else "Content Credentials travel with the file",
                 o.attachRecord,
-                divider = choices.rawBytes != null
+                divider = choices.rawBytes != null || choices.hasLocation
             ) { onOptions(o.withRecord(it)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp)) {

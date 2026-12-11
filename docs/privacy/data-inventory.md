@@ -6,7 +6,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Data | Where it lives | Leaves the phone? | Basis |
 |---|---|---|---|
 | Photos, DNG bursts | App storage / MediaStore | Only when the user shares | User action |
-| Shared copies (Share options, screen 29) | App cache (`cache/shared/`): the JPEG or HEIC copy and, if chosen, the reference RAW frame as a DNG. Replaced by the next share; the gallery photo is never changed | Only to the app the user picks in the system share sheet, which gets read access to those files for that share | User action |
+| Shared copies (Share options, screen 29) | App cache (`cache/shared/`): the JPEG or HEIC copy and, if chosen, the reference RAW frame as a DNG. Without the photo's place when "Remove location" is on (the default); a HEIC copy and the DNG never carry one. Replaced by the next share; the gallery photo is never changed | Only to the app the user picks in the system share sheet, which gets read access to those files for that share | User action |
 | Photo opened for editing (Edit in another app, screen 39) | MediaStore: the gallery JPEG itself, read only | Only to the editing app the user picks, which may read that one photo and saves its own edited copy; the original and its record are not changed | User action |
 | Content Credentials (C2PA) | Inside each photo: the ProcessingRecord (steps, settings, frame count, phone model and camera; no location, no faces) and a certificate naming only "Calotype" | With the photo, when the user shares it | Provenance ([ADR-0010](../adr/0010-c2pa-from-processing-record.md)) |
 | C2PA signing key | Android Keystore (StrongBox when present); never exported. Its certificate is in app-private storage (`files/c2pa/`) | Never (only the certificate, inside shared photos) | — |
@@ -16,7 +16,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Assist speech | Android text-to-speech, offline voices only; nothing stored | Never | — |
 | Online description (Assist) | — | Not in v1: Assist describes on the phone only ([ADR-0022](../adr/0022-assist-on-device-only-v1.md)) | — |
 | Crash reports | — | Off by default; opt-in | Consent |
-| Location | Not recorded: photos carry no location until location capture (#58) | Never today. Share options gets its "Remove location" choice (on by default) with location capture | Pre-permission explanation (canvas 18) |
+| Location | Off by default. When the user turns on "Location in photos" (Settings, then the explanation, canvas 18, then Android's permission), the phone's place at the shutter (platform LocationManager, no Play services; at most 2 minutes old) is written into the photo's EXIF only, before signing. Never in the ProcessingRecord, Content Credentials, logs or app-private files; never in kept DNG bursts. Location updates run only while a camera screen is open; no background location ([ADR-0023](../adr/0023-location-in-exif-only.md)) | Only inside a photo the user shares, and only when they turn "Remove location" off (on by default; a selection from Photos follows "Remove place when sharing") | Consent: pre-permission explanation (canvas 18) and Android's location permission |
 
 ## Retention
 - DNG bursts: kept in app-private storage, zstd-compressed, for the period chosen on Storage (screen 28): 1 day, 7 days (default), 30 days or until the user deletes them; then deleted (after a capture, or when Photos or Storage opens). Storage frees one photo's or all of them; finished photos stay. "Delete all app data" deletes them too and resets the period ([ADR-0011](../adr/0011-keep-raw-bursts.md)).
@@ -41,4 +41,4 @@ Neither exists yet, so the app requests no internet permission at all (checked b
 | Recently deleted (canvas 27) | `pages/trash`: deleted photos sit in the system trash ~30 days, then Android deletes them; their records and kept raw frames go with them on the next visit. "Delete for good" and "Delete all" remove them at once | done (M10, #64) |
 | Storage (canvas 28) | `pages/storage`: kept raw frames' size, the keep period, Free per photo and Free all, each confirmed once; finished photos are never deleted here | done (M10, #65) |
 | Online feature consent (canvas 17) | `pages/legal`, with `features/describe-scene` | later, with an online provider (#57, ADR-0022) |
-| Location explanation (canvas 18) | `pages/legal`, with location capture | not planned yet |
+| Location explanation (canvas 18) | `pages/legal` (`LocationPage`), from Settings › Location in photos; asks via `features/grant-permissions` | done (M10, #58) |

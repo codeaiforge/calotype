@@ -7,15 +7,23 @@ import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.consent.api.LocationInPhotos
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
+import com.codeaiforge.calotype.entities.photo.api.PhotoVersion
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.sharewithcredentials.lib.hasCredentials
 import com.codeaiforge.calotype.features.sharewithcredentials.lib.heicCopy
 import com.codeaiforge.calotype.features.sharewithcredentials.lib.withoutCredentials
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
+import com.codeaiforge.calotype.shared.lib.hasGpsTags
+import com.codeaiforge.calotype.shared.lib.hasReadableGps
+import com.codeaiforge.calotype.shared.lib.withoutGps
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import java.io.File
+
+/** FileProvider authority of the shared copies (see this module's manifest). */
+private const val AUTHORITY = "%s.shared"
 
 /** The copies made for one share, ready for the system share sheet. */
 class SharedCopies(val uris: List<Uri>, val mimeType: String)
@@ -32,6 +40,34 @@ class SharePhoto(private val context: Context) {
     /** How many bytes the DNG adds, or null when no raw frames are kept for [photo]. */
     fun rawBytes(photo: Photo): Long? = runCatching { rawFrame(photo)?.let { CalotypeCore.keptFrameSize(it.path) } }.getOrNull()
 
+    /** True when [photo]'s JPEG has a place in its EXIF (the Remove location row shows only then). */
+    fun hasLocation(photo: Photo): Boolean = library.current(photo)?.jpeg?.let(::hasGpsTags) ?: false
+
+    /**
+     * Photos shared without the options sheet (a selection in Photos): each as saved, except that
+     * with "Remove place when sharing" on (screen 18) a photo with a place goes as a copy without
+     * it, re-signed if it was signed. Null if such a copy cannot be made.
+     */
+    fun withoutPlaces(photos: List<Pair<Photo, Uri>>): List<Uri>? {
+        if (!LocationInPhotos.removeOnShare(context)) return photos.map { it.second }
+        dir.deleteRecursively()
+        dir.mkdirs()
+        val shared =
+            photos.map { (photo, uri) ->
+                val original = library.current(photo)
+                when {
+                    original == null -> null
+                    !hasGpsTags(original.jpeg) -> uri
+                    else ->
+                        jpegCopy(original, ShareOptions(removeLocation = true, attachRecord = hasCredentials(original.jpeg)))?.let {
+                            val file = File(dir, "${photo.name}.jpg").apply { writeBytes(it) }
+                            FileProvider.getUriForFile(context, AUTHORITY.format(context.packageName), file)
+                        }
+                }
+            }
+        return shared.takeIf { null !in it }?.filterNotNull()
+    }
+
     /** The copies for [photo], or null when its JPEG cannot be read or a copy cannot be made. */
     fun prepare(photo: Photo, options: ShareOptions): SharedCopies? {
         // Copies of an earlier share are no longer needed once a new one starts.
@@ -46,15 +82,32 @@ class SharePhoto(private val context: Context) {
                 options.heic -> "image/heic"
                 else -> "image/jpeg"
             }
-        return SharedCopies(files.map { FileProvider.getUriForFile(context, "${context.packageName}.shared", it) }, mime)
+        return SharedCopies(files.map { FileProvider.getUriForFile(context, AUTHORITY.format(context.packageName), it) }, mime)
     }
 
-    /** The photo as HEIC, or as JPEG with or without its Content Credentials; null if it cannot be made. */
+    /**
+     * The photo as HEIC (re-encoded pixels: no EXIF, so never a place), or as JPEG with or without
+     * its Content Credentials and place; null if it cannot be made.
+     */
     private fun image(photo: Photo, options: ShareOptions): File? {
         val original = library.current(photo) ?: return null
         if (options.heic) return File(dir, "${photo.name}.heic").takeIf { heicCopy(original.jpeg, it) }
-        val bytes = if (options.attachRecord) signed(original.jpeg, original.recordJson) else withoutCredentials(original.jpeg)
+        val bytes = jpegCopy(original, options) ?: return null
         return File(dir, "${photo.name}.jpg").apply { writeBytes(bytes) }
+    }
+
+    /**
+     * The shared JPEG. Without its place (ADR-0023): credentials off, GPS tags out, then signed again
+     * if the record goes along, so the copy still verifies. The place also goes when Android hid it
+     * from this read (no ACCESS_MEDIA_LOCATION): the zeroed tags would otherwise break the signature.
+     */
+    private fun jpegCopy(original: PhotoVersion, options: ShareOptions): ByteArray? {
+        val jpeg = original.jpeg
+        val placeGoes = hasGpsTags(jpeg) && (options.removeLocation || !hasReadableGps(jpeg))
+        if (!placeGoes) return if (options.attachRecord) signed(jpeg, original.recordJson) else withoutCredentials(jpeg)
+        return withoutGps(withoutCredentials(jpeg), File(context.cacheDir, "exif"))?.let { bare ->
+            if (options.attachRecord) ContentCredentials(context.filesDir).attach(bare, original.recordJson).first else bare
+        }
     }
 
     /** The JPEG with Content Credentials: as saved, or signed now if signing failed at capture. */

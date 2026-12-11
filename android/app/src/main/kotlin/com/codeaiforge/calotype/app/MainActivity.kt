@@ -19,6 +19,7 @@ import com.codeaiforge.calotype.pages.calibration.api.CalibrationPage
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
 import com.codeaiforge.calotype.pages.legal.api.LicencesPage
+import com.codeaiforge.calotype.pages.legal.api.LocationPage
 import com.codeaiforge.calotype.pages.onboarding.api.CameraOffPage
 import com.codeaiforge.calotype.pages.onboarding.api.FirstLaunchPage
 import com.codeaiforge.calotype.pages.onboarding.api.StartScreen
@@ -74,9 +75,11 @@ class MainActivity : ComponentActivity() {
                             onBack = { nav.popBackStack() },
                             onPrivacy = { nav.navigate(LEGAL) },
                             onCalibrate = { nav.navigate(CALIBRATION) },
-                            onKeepRawFrames = { nav.navigate(STORAGE) }
+                            onKeepRawFrames = { nav.navigate(STORAGE) },
+                            onLocation = { nav.navigate(LOCATION) }
                         )
                     }
+                    composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
                     composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }) }
                     composable(LEGAL) {
                         LegalPage(
@@ -153,6 +156,7 @@ class MainActivity : ComponentActivity() {
         const val SETTINGS = "settings"
         const val LEGAL = "legal"
         const val LICENCES = "licences"
+        const val LOCATION = "location"
         const val REVIEW = "review"
         const val VIEWER = "viewer"
         const val REDEVELOP = "redevelop"

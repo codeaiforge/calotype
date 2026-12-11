@@ -42,14 +42,14 @@ import org.robolectric.annotation.GraphicsMode
 class ShareOptionsA11yTest {
     @get:Rule val compose = createComposeRule()
 
-    private fun show(rawBytes: Long?, log: MutableList<String>) {
+    private fun show(rawBytes: Long?, log: MutableList<String>, hasLocation: Boolean = false) {
         compose.setContent {
             var options by remember { mutableStateOf(ShareOptions()) }
             CalotypeTheme {
                 Box(Modifier.fillMaxSize().background(CalotypeColor.Black)) {
                     Box(Modifier.align(Alignment.BottomCenter).background(CalotypeColor.Surface1)) {
                         ShareOptionsSheet(
-                            ShareChoices(options, rawBytes),
+                            ShareChoices(options, rawBytes, hasLocation),
                             onOptions = { options = it },
                             onCancel = { log += "cancel" },
                             onShare = { log += "share $options" }
@@ -86,5 +86,18 @@ class ShareOptionsA11yTest {
         show(rawBytes = null, mutableListOf())
         compose.onNodeWithText("Attach photo record").assertIsDisplayed()
         compose.onNodeWithText("Include RAW (DNG)").assertDoesNotExist()
+        compose.onNodeWithText("Remove location").assertDoesNotExist()
+    }
+
+    @Test
+    fun a_photo_with_a_place_offers_remove_location_on_by_default() {
+        val log = mutableListOf<String>()
+        show(rawBytes = 24_800_000, log, hasLocation = true)
+        compose.onNodeWithText("From the shared copy only").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/share-options-29-location.png")
+        compose.onNodeWithContentDescription("Remove location").assertIsOn().assertHeightIsAtLeast(MinTouchTarget).performClick()
+        compose.onNodeWithContentDescription("Remove location").assertIsOff()
+        compose.onNodeWithText("Share").performClick()
+        assertEquals(listOf("share ${ShareOptions(removeLocation = false)}"), log)
     }
 }

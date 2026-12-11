@@ -20,4 +20,12 @@ class NoNetworkTest {
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         assertFalse(info.requestedPermissions.orEmpty().contains(android.Manifest.permission.INTERNET))
     }
+
+    /** Places are taken only while the camera is open (ADR-0023): never in the background. */
+    @Test
+    fun the_app_does_not_request_background_location() {
+        val context = RuntimeEnvironment.getApplication()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        assertFalse(info.requestedPermissions.orEmpty().contains(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION))
+    }
 }

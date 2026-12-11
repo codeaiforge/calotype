@@ -10,6 +10,7 @@ dependencies {
     implementation(project(":entities:photo"))
     implementation(project(":entities:processing-record"))
     implementation(project(":shared:c2pa"))
+    implementation(project(":shared:lib"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))
 }

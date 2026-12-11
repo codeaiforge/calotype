@@ -60,5 +60,5 @@ Everything outside `api/` is `internal`. Module visibility plus the Konsist rule
 | 14 Photo record | review (sheet) | photo-record | share-with-credentials | processing-record |
 | 16–18 Privacy/legal | legal | — | grant-permissions | consent |
 | 25 Photo viewer | viewer | photo-record | share-with-credentials, edit-in-another-app | photo, processing-record |
-| 29 Share options | viewer (sheet) | — | share-with-credentials | photo, burst, processing-record |
+| 29 Share options | viewer (sheet) | — | share-with-credentials | photo, burst, processing-record, consent |
 | 39 Edit in another app | review, viewer (sheet) | — | edit-in-another-app | photo |

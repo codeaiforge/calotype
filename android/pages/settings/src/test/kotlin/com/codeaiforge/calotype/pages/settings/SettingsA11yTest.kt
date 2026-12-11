@@ -16,10 +16,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.codeaiforge.calotype.pages.settings.ui.KeepRawFrames
+import com.codeaiforge.calotype.pages.settings.ui.LocationRow
 import com.codeaiforge.calotype.pages.settings.ui.SettingsScreen
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -59,5 +61,18 @@ class SettingsA11yTest {
         compose.onNodeWithText("30 days").assertIsDisplayed()
         compose.onNodeWithText("Keep raw frames for re-developing").assertHasClickAction().performClick()
         assertTrue(opened)
+    }
+
+    @Test
+    fun location_in_photos_shows_its_state_and_opens_the_explanation() {
+        var on by mutableStateOf(false)
+        var opened = 0
+        compose.setContent { CalotypeTheme { SettingsScreen(true, {}, onBack = {}, location = LocationRow(on) { opened++ }) } }
+        compose.onNodeWithText("Location in photos").assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget)
+        compose.onNodeWithText("Off").assertIsDisplayed()
+        compose.onNodeWithText("Location in photos").performClick()
+        on = true
+        compose.onNodeWithText("On").assertIsDisplayed()
+        assertEquals(1, opened)
     }
 }

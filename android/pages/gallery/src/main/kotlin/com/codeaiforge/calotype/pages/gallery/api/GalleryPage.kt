@@ -22,6 +22,7 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.features.redevelopphoto.api.Redevelop
+import com.codeaiforge.calotype.features.sharewithcredentials.api.SharePhoto
 import com.codeaiforge.calotype.features.sharewithcredentials.api.sendToShareSheet
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryFilters
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryScreen
@@ -151,10 +152,7 @@ private fun rememberSelection(
             onClose = { selected = emptySet() },
             actions =
             SelectionActions(
-                onShare = {
-                    val chosen = selected.mapNotNull { uris[Photo(it)] }
-                    sendToShareSheet(context, chosen, title = if (chosen.size == 1) "Share photo" else "Share ${chosen.size} photos")
-                },
+                onShare = { scope.launch { share(context, selected.mapNotNull { n -> uris[Photo(n)]?.let { Photo(n) to it } }) } },
                 onFreeKept = { confirmFree = true },
                 onDelete = {
                     val chosen = selected.map(::Photo)
@@ -219,4 +217,10 @@ private fun keptSummary(context: Context): KeptSummary? {
         size = Formatter.formatShortFileSize(context, all.sumOf { it.bytes }),
         photos = all.size
     )
+}
+
+/** Shares the chosen photos; those with a place go as copies without it when "Remove place when sharing" is on. */
+private suspend fun share(context: Context, chosen: List<Pair<Photo, Uri>>) {
+    val shared = withContext(Dispatchers.IO) { SharePhoto(context.applicationContext).withoutPlaces(chosen) }.orEmpty()
+    sendToShareSheet(context, shared, title = if (shared.size == 1) "Share photo" else "Share ${shared.size} photos")
 }

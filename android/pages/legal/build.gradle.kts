@@ -5,4 +5,7 @@ plugins {
 
 dependencies {
     implementation(project(":features:manage-storage"))
+    implementation(project(":features:grant-permissions"))
+    implementation(project(":entities:consent"))
+    implementation(project(":shared:config"))
 }

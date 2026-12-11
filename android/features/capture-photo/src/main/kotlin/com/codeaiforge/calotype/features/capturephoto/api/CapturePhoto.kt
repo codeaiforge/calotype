@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.compose.LifecycleStartEffect
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
 import com.codeaiforge.calotype.entities.burst.api.keepPeriod
@@ -19,11 +20,14 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
+import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.gl.rgbImage
+import com.codeaiforge.calotype.shared.lib.GeoFix
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import java.util.Locale
@@ -96,6 +100,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private val lenses = LensCalibrations.of(context.filesDir)
     private val credentials = ContentCredentials(context.filesDir)
 
+    /** The place for each shot when "Location in photos" is on (screen 18); EXIF only. */
+    internal val places = PlaceFinder(appContext)
+
     /** The camera's calibration (#36), if it has one: straightens the photo in develop. */
     private fun lensCorrection(cameraId: String?) = lenses.get(cameraId)?.let { LensCorrection(it.k1, it.k2) }
     private val mutableStatus = MutableStateFlow<CaptureStatus>(CaptureStatus.Idle)
@@ -128,11 +135,13 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         (mutableStatus.value as? CaptureStatus.Working)?.let { mutableStatus.value = it.copy(pending = waiting) }
             ?: run { mutableStatus.value = CaptureStatus.Working("Copying frames", waiting, since = SystemClock.elapsedRealtime()) }
         val shutterAt = SystemClock.elapsedRealtime()
-        worker.launch { process(taken, shutterAt) }
+        // The latest place already known, if fresh: never waits for one.
+        val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
+        worker.launch { process(taken, shutterAt, place) }
         return true
     }
 
-    private fun process(taken: TakenFrames, shutterAt: Long) {
+    private fun process(taken: TakenFrames, shutterAt: Long, place: GeoFix?) {
         try {
             val t0 = SystemClock.elapsedRealtime()
             val copied = taken.use(::ingest)
@@ -151,7 +160,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
-                val (jpeg, recordJson) = credentials.attach(result.jpeg, mode.writeInto(result.recordJson))
+                // The place goes into the EXIF before signing, so the signature covers it (ADR-0023).
+                val (placed, record) = withPlace(result.jpeg, mode.writeInto(result.recordJson), place, appContext.cacheDir)
+                val (jpeg, recordJson) = credentials.attach(placed, record)
                 val uri = library.add(photo, jpeg, recordJson)
                 report(result.recordJson, copiedAt - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
                 pending.decrementAndGet()
@@ -261,8 +272,14 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     }
 }
 
+/** The capture for a camera screen; while the screen is started it also follows the place (if on). */
 @Composable
 fun rememberCapturePhoto(camera: CameraController, mode: CaptureMode = CaptureMode.Photo): CapturePhoto {
     val context = LocalContext.current.applicationContext
-    return remember(camera, mode) { CapturePhoto(context, camera, mode) }
+    val capture = remember(camera, mode) { CapturePhoto(context, camera, mode) }
+    LifecycleStartEffect(capture) {
+        capture.places.start()
+        onStopOrDispose { capture.places.stop() }
+    }
+    return capture
 }

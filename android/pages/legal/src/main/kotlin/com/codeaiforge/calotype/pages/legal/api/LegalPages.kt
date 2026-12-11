@@ -10,18 +10,23 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.codeaiforge.calotype.entities.consent.api.LocationInPhotos
+import com.codeaiforge.calotype.features.grantpermissions.api.rememberLocationRequest
 import com.codeaiforge.calotype.features.managestorage.api.deleteAllAppData
 import com.codeaiforge.calotype.pages.legal.model.LicenceSet
 import com.codeaiforge.calotype.pages.legal.model.parseAboutLibraries
 import com.codeaiforge.calotype.pages.legal.ui.LegalScreen
 import com.codeaiforge.calotype.pages.legal.ui.LicencesScreen
+import com.codeaiforge.calotype.pages.legal.ui.LocationScreen
+import com.codeaiforge.calotype.pages.legal.ui.RemoveOnShare
+import com.codeaiforge.calotype.shared.config.rememberFlag
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONException
 
-/** Screen 16: what leaves the phone, the licences and "Delete all app data". */
+/** Screen 16: what leaves the phone (including whether photos get a place), the licences and "Delete all app data". */
 @Composable
 fun LegalPage(onBack: () -> Unit, onLicences: () -> Unit, onDeletedAll: () -> Unit) {
     val context = LocalContext.current.applicationContext
@@ -37,8 +42,25 @@ fun LegalPage(onBack: () -> Unit, onLicences: () -> Unit, onDeletedAll: () -> Un
                 onDeletedAll()
             }
         },
-        message = message
+        message = message,
+        locationOn = remember { LocationInPhotos.isOn(context) }
     )
+}
+
+/**
+ * Screen 18: why the app would like the place, before Android asks. "Location in photos" turns on
+ * only when Android allows at least an approximate place; [onDone] in every case.
+ */
+@Composable
+fun LocationPage(onDone: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    var removeOnShare by rememberFlag(LocationInPhotos.REMOVE_ON_SHARE, true)
+    val request =
+        rememberLocationRequest { granted ->
+            if (granted) LocationInPhotos.set(context, true)
+            onDone()
+        }
+    LocationScreen(RemoveOnShare(removeOnShare) { removeOnShare = it }, onContinue = request, onNotNow = onDone)
 }
 
 /** The open-source licences, read from the files the build generates (ADR-0017). */
