@@ -225,6 +225,20 @@ pub const TARGET_DIM: f32 = 0.55;
 pub const SCENE_DIM: f32 = 8.0;
 pub const SCENE_BRIGHT: f32 = 128.0;
 
+/// Where the 99th-percentile luminance `p99` goes, and the scene brightness that decided it
+/// (see [`ToneGain`]); `exposure` is (seconds, ISO) when known.
+pub fn exposure_target(p99: f32, exposure: Option<(f32, u32)>) -> (f32, Option<f32>) {
+    let scene_brightness = exposure
+        .filter(|&(t, iso)| t > 0.0 && iso > 0)
+        .map(|(t, iso)| p99 / (t * iso as f32 / 100.0));
+    let target = scene_brightness.map_or(TARGET_BRIGHT, |b| {
+        let t = ((b.max(1e-6).ln() - SCENE_DIM.ln()) / (SCENE_BRIGHT.ln() - SCENE_DIM.ln()))
+            .clamp(0.0, 1.0);
+        TARGET_DIM + (TARGET_BRIGHT - TARGET_DIM) * t
+    });
+    (target, scene_brightness)
+}
+
 /// The global exposure gain and why.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToneGain {
@@ -254,14 +268,7 @@ pub fn tone_gain(img: &RgbF32Image, colour: &Colour, exposure: Option<(f32, u32)
     } else {
         *ys.select_nth_unstable_by(k, f32::total_cmp).1
     };
-    let scene_brightness = exposure
-        .filter(|&(t, iso)| t > 0.0 && iso > 0)
-        .map(|(t, iso)| p99 / (t * iso as f32 / 100.0));
-    let target = scene_brightness.map_or(TARGET_BRIGHT, |b| {
-        let t = ((b.max(1e-6).ln() - SCENE_DIM.ln()) / (SCENE_BRIGHT.ln() - SCENE_DIM.ln()))
-            .clamp(0.0, 1.0);
-        TARGET_DIM + (TARGET_BRIGHT - TARGET_DIM) * t
-    });
+    let (target, scene_brightness) = exposure_target(p99, exposure);
     ToneGain {
         gain: (target / p99.max(1e-6)).clamp(1.0, 16.0),
         target,

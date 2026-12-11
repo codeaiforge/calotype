@@ -187,6 +187,46 @@ pub fn preview(frame: &RawFrame, max_side: usize, rotation_degrees: u16) -> Plan
         .rotated(rotation_degrees)
 }
 
+/// Predicted noise (8-bit sRGB levels, standard deviation) in the shadows of the finished photo
+/// for one frame, from the frame's half-size luma and its noise model (variance = S·x + O):
+/// the 25th-percentile level is carried through the global gain and the local tone-mapping lift
+/// (the same rules as `tone_gain` and `ltm::gain_map`) and the sRGB curve (#96).
+pub fn shadow_noise(luma: &Plane<f32>, frame: &RawFrame, noise: [f32; 2]) -> f32 {
+    let mut s: Vec<f32> = luma.data.iter().step_by(7).copied().collect();
+    if s.is_empty() {
+        return 0.0;
+    }
+    let n = s.len();
+    let p99 = *s
+        .select_nth_unstable_by((n * 99 / 100).min(n - 1), f32::total_cmp)
+        .1;
+    let p25 = *s.select_nth_unstable_by(n / 4, f32::total_cmp).1;
+    let (target, _) = calotype_finish::exposure_target(p99, exposure(frame));
+    let gain = (target / p99.max(1e-6)).clamp(1.0, 16.0);
+    let lift = (calotype_finish::ltm::SHADOW_TARGET / (p25 * gain).max(1e-6))
+        .clamp(1.0, calotype_finish::ltm::MAX_RATIO);
+    let x = p25.max(1e-6);
+    let y = (x * gain * lift).clamp(1e-4, 1.0);
+    let sigma = (noise[0] * x + noise[1]).max(0.0).sqrt() * gain * lift;
+    // d sRGB / d linear at y (the power segment).
+    let slope = 1.055 / 2.4 * y.powf(1.0 / 2.4 - 1.0);
+    255.0 * slope * sigma
+}
+
+/// Predicted shadow noise (8-bit levels) that a merge may leave: 1.2 (#96). Measured on real
+/// bursts, the prediction is never lower than the noise actually left, so this rule never merges
+/// fewer frames than a scene needs; docs/tests/frame-count.md.
+pub const SHADOW_NOISE_TARGET: f32 = 1.2;
+/// Never fewer than this: a few frames also protect against one blurred or ghosted frame.
+pub const MIN_FRAMES: usize = 3;
+pub const MAX_FRAMES: usize = 12;
+
+/// How many frames to merge for a predicted one-frame shadow noise: noise falls as 1/√n.
+pub fn frames_needed(one_frame: f32) -> usize {
+    let n = (one_frame / SHADOW_NOISE_TARGET).powi(2).ceil();
+    (n as usize).clamp(MIN_FRAMES, MAX_FRAMES)
+}
+
 /// (seconds, ISO) of a frame, when it has them.
 fn exposure(frame: &RawFrame) -> Option<(f32, u32)> {
     (frame.exposure_ns > 0).then_some((frame.exposure_ns as f32 * 1e-9, frame.iso))
@@ -293,17 +333,35 @@ pub fn develop_late(
     let be = backend(settings.backend)?;
     let (mosaic, reference) = match normalized {
         Ok(single) => (single, first),
-        Err(lumas) => {
-            let r = rec.step("reference_selection", || {
+        Err(mut lumas) => {
+            let (r, start, noise) = rec.step("reference_selection", || {
                 let scores: Vec<f32> = lumas.iter().map(calotype_align::sharpness).collect();
                 let r = (0..scores.len())
                     .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
                     .expect("non-empty");
+                let noise = burst[r]
+                    .noise
+                    .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
+                let predicted = shadow_noise(&lumas[r], &burst[r], noise);
+                let n = frames_needed(predicted).min(burst.len());
+                // A run of n frames around the reference: close in time, so little moves.
+                let start = r.saturating_sub(n / 2).min(burst.len() - n);
                 (
-                    r,
-                    json!({ "method": "gradient energy", "reference_index": r }),
+                    (r, start..start + n, noise),
+                    json!({
+                        "method": "gradient energy",
+                        "reference_index": r,
+                        "predicted_shadow_noise_one_frame": predicted,
+                        "frames_used": n,
+                        "first_frame": start,
+                        "rule": "fewest frames (3 to 12) whose predicted shadow noise is at most 1.2 levels (8-bit), from the reference frame's noise model, levels and gains",
+                    }),
                 )
             });
+            // Only the chosen frames are aligned and merged.
+            let burst = &burst[start.clone()];
+            let lumas: Vec<_> = lumas.drain(start.clone()).collect();
+            let r = r - start.start;
             let params = AlignParams::default();
             // ponytail: align stays on the CPU; the GPU kernels are ~4× slower on the PowerVR
             // BXM-8-256 (load-bound). Route through `be` once a GPU kernel beats the CPU.
@@ -321,9 +379,6 @@ pub fn develop_late(
             });
             // Only alignment needs the lumas; free them before merge allocates.
             drop(lumas);
-            let noise = burst[r]
-                .noise
-                .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
             let merged = rec.step("merge", || {
                 let m = be.merge(burst, r, &offsets, &MergeParams::with_noise(noise));
                 let p = json!({
@@ -565,6 +620,14 @@ mod tests {
                 assert_eq!(json["generative"], Value::Bool(false));
             }
         }
+    }
+
+    #[test]
+    fn frames_follow_predicted_noise_within_bounds() {
+        assert_eq!(frames_needed(0.5), MIN_FRAMES, "clean light: the minimum");
+        assert_eq!(frames_needed(2.09), 4, "sunny balcony (measured)");
+        assert_eq!(frames_needed(4.2), MAX_FRAMES, "indoor ISO 600: all");
+        assert_eq!(frames_needed(50.0), MAX_FRAMES);
     }
 
     #[test]
