@@ -10,18 +10,23 @@ import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
+import com.codeaiforge.calotype.pages.gallery.ui.GalleryFilters
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryScreen
 import com.codeaiforge.calotype.pages.gallery.ui.GallerySelection
 import com.codeaiforge.calotype.pages.gallery.ui.KeptSummary
+import com.codeaiforge.calotype.pages.gallery.ui.PhotoKind
 import com.codeaiforge.calotype.pages.gallery.ui.SelectionActions
 import com.codeaiforge.calotype.pages.gallery.ui.Tile
 import com.codeaiforge.calotype.pages.gallery.ui.TrashEntry
@@ -130,6 +135,37 @@ class GalleryA11yTest {
             }
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/gallery-select-26.png")
+    }
+
+    @Test
+    fun filters_are_large_and_announce_which_is_selected() {
+        val tiles = (1..5).map { Tile("p$it", "Photo, Today, 09:0$it") { null } }
+        var filter by mutableStateOf<PhotoKind?>(null)
+        compose.setContent {
+            CalotypeTheme {
+                GalleryScreen(tiles, onBack = {}, onOpen = {}, filters = GalleryFilters(PhotoKind.entries, filter) { filter = it })
+            }
+        }
+        compose.onRoot().captureRoboImage("src/test/screenshots/gallery-filters.png")
+        compose.onNodeWithText("All").assertIsSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        for (label in listOf("All", "RAW", "Assist")) {
+            compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget).assertWidthIsAtLeast(MinTouchTarget)
+        }
+        compose.onNodeWithText("Assist").assertIsNotSelected().performClick()
+        assertEquals(PhotoKind.Assist, filter)
+        compose.onNodeWithText("Assist").assertIsSelected()
+        compose.onNodeWithText("All").assertIsNotSelected()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Not selected"))
+    }
+
+    @Test
+    fun without_kinds_there_is_no_filter_row() {
+        val tiles = (1..3).map { Tile("p$it", "Photo $it") { null } }
+        compose.setContent {
+            CalotypeTheme { GalleryScreen(tiles, onBack = {}, onOpen = {}, filters = GalleryFilters(emptyList(), null) {}) }
+        }
+        compose.onAllNodesWithText("All").assertCountEquals(0)
     }
 
     @Test

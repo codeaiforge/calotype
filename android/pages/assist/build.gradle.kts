@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":features:describe-scene"))
     implementation(project(":features:capture-photo"))
     implementation(project(":entities:photo"))
+    implementation(project(":entities:processing-record"))
     implementation(project(":shared:a11y"))
     implementation(project(":shared:camera"))
     implementation(project(":shared:config"))

@@ -58,7 +58,8 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 /**
  * Screen 8, Photos (Figma node 6:104): a 3-column grid of 126 dp tiles with 3 dp gaps, newest
  * first, under the re-develop banner (6:119) when kept photos can be re-developed, and over the
- * kept-frames footer (6:163). The filters (Night, RAW, Assist) arrive with their features (#68).
+ * kept-frames footer (6:163). [filters] (6:110) show under the top bar while some kind has photos;
+ * [tiles] are already filtered.
  * Long-press starts [selection] (screen 26); [undo] offers Undo after photos were deleted.
  */
 @Composable
@@ -71,11 +72,13 @@ fun GalleryScreen(
     onFreeKept: () -> Unit = {},
     selection: GallerySelection? = null,
     undo: UndoNotice? = null,
-    trash: TrashEntry? = null
+    trash: TrashEntry? = null,
+    filters: GalleryFilters? = null
 ) {
     val selecting = selection?.active == true
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
         if (selecting) SelectionTopBar(selection!!) else PhotosTopBar(onBack, trash)
+        if (!selecting && filters != null && filters.kinds.isNotEmpty()) FilterRow(filters)
         if (kept != null && kept.redevelopable > 0) RedevelopBanner(kept, onRedevelop)
         if (tiles.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

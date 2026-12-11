@@ -22,6 +22,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeaiforge.calotype.entities.photo.api.Photo
+import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.features.capturephoto.api.CapturePhoto
 import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
@@ -76,7 +77,7 @@ fun AssistPage(onSaved: (Photo) -> Unit) {
     val voice by rememberFlag(AssistSettings.SPOKEN_GUIDANCE, true)
     val haptics by rememberFlag(AssistSettings.VIBRATION_CUES, true)
     var autoShoot by rememberFlag(AssistSettings.AUTO_SHOOT, true)
-    val capture = rememberCapturePhoto(camera)
+    val capture = rememberCapturePhoto(camera, CaptureMode.Assist)
     val scene by describe.scene.collectAsStateWithLifecycle()
     val guidance = scene?.let(::guide)
     var said by remember { mutableStateOf<Pair<String, String>?>(null) }

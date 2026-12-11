@@ -9,6 +9,7 @@ import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.photo.api.PhotoVersion
+import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
@@ -92,7 +93,9 @@ class Redevelop private constructor(context: Context) {
                 }
             pending.mkdirs()
             val name = burst.photo
-            val (signed, recordJson) = credentials.attach(result.jpeg, result.recordJson)
+            // The new record keeps how the photo was taken (gallery filters).
+            val mode = library.recordJson(Photo(name))?.let(CaptureMode::of) ?: CaptureMode.Photo
+            val (signed, recordJson) = credentials.attach(result.jpeg, mode.writeInto(result.recordJson))
             File(pending, "$name.json").writeText(recordJson)
             val jpeg = File(pending, "$name.jpg").apply { writeBytes(signed) }
             set(burst, JobStatus.Done(jpeg))

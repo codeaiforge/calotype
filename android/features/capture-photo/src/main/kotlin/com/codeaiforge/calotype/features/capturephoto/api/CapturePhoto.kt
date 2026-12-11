@@ -17,6 +17,7 @@ import com.codeaiforge.calotype.entities.burst.api.KeptBursts
 import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
+import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -86,9 +87,9 @@ sealed interface CaptureStatus {
 /**
  * Shutter → photo (overview §5.3). [capture] returns as soon as the RAW frames are taken from the
  * ring ("ready for the next shot"); copying, developing and saving run in the background, one
- * capture at a time, and survive leaving the screen.
+ * capture at a time, and survive leaving the screen. Each record names its [mode].
  */
-class CapturePhoto internal constructor(context: Context, private val camera: CameraController) {
+class CapturePhoto internal constructor(context: Context, private val camera: CameraController, private val mode: CaptureMode) {
     private val library = PhotoLibrary(context)
     private val appContext = context.applicationContext
     private val kept = KeptBursts.of(context.filesDir)
@@ -150,7 +151,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
-                val (jpeg, recordJson) = credentials.attach(result.jpeg, result.recordJson)
+                val (jpeg, recordJson) = credentials.attach(result.jpeg, mode.writeInto(result.recordJson))
                 val uri = library.add(photo, jpeg, recordJson)
                 report(result.recordJson, copiedAt - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
                 pending.decrementAndGet()
@@ -258,7 +259,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
 }
 
 @Composable
-fun rememberCapturePhoto(camera: CameraController): CapturePhoto {
+fun rememberCapturePhoto(camera: CameraController, mode: CaptureMode = CaptureMode.Photo): CapturePhoto {
     val context = LocalContext.current.applicationContext
-    return remember(camera) { CapturePhoto(context, camera) }
+    return remember(camera, mode) { CapturePhoto(context, camera, mode) }
 }

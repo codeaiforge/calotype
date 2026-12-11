@@ -7,6 +7,7 @@ dependencies {
     implementation(project(":features:redevelop-photo"))
     implementation(project(":entities:burst"))
     implementation(project(":entities:photo"))
+    implementation(project(":entities:processing-record"))
     implementation(project(":shared:native"))
     implementation(project(":shared:gl"))
     implementation(libs.androidx.activity.compose)

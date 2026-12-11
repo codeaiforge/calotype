@@ -20,14 +20,18 @@ import androidx.compose.ui.platform.LocalContext
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
+import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.features.redevelopphoto.api.Redevelop
+import com.codeaiforge.calotype.pages.gallery.ui.GalleryFilters
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryScreen
 import com.codeaiforge.calotype.pages.gallery.ui.GallerySelection
 import com.codeaiforge.calotype.pages.gallery.ui.KeptSummary
+import com.codeaiforge.calotype.pages.gallery.ui.PhotoKind
 import com.codeaiforge.calotype.pages.gallery.ui.SelectionActions
 import com.codeaiforge.calotype.pages.gallery.ui.Tile
 import com.codeaiforge.calotype.pages.gallery.ui.TrashEntry
 import com.codeaiforge.calotype.pages.gallery.ui.UndoNotice
+import com.codeaiforge.calotype.pages.gallery.ui.photoKinds
 import com.codeaiforge.calotype.shared.gl.decodeImage
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
 import com.codeaiforge.calotype.shared.ui.components.CalotypeDialog
@@ -44,19 +48,15 @@ private const val TILE_SIDE = 504
 fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: () -> Unit = {}, onOpenTrash: () -> Unit = {}) {
     val context = LocalContext.current
     val library = remember { PhotoLibrary(context.applicationContext) }
-    var photos by remember { mutableStateOf<List<Pair<Photo, Uri>>>(emptyList()) }
-    var kept by remember { mutableStateOf<KeptSummary?>(null) }
+    var shelf by remember { mutableStateOf(Shelf.EMPTY) }
     var refresh by remember { mutableIntStateOf(0) }
-    var keptNames by remember { mutableStateOf(setOf<String>()) }
-    var trashCount by remember { mutableIntStateOf(0) }
+    var filter by remember { mutableStateOf<PhotoKind?>(null) }
     val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) {
-        // Photos deleted in another app have no gallery entry any more: leave them out.
-        photos = withContext(Dispatchers.IO) { library.photos().mapNotNull { p -> library.jpeg(p)?.let { p to it } } }
-        kept = withContext(Dispatchers.IO) { keptSummary(context) }
-        keptNames = withContext(Dispatchers.IO) { KeptBursts.of(context.filesDir).all().map { it.photo }.toSet() }
-        trashCount = withContext(Dispatchers.IO) { library.trashed().size }
-    }
+    LaunchedEffect(refresh) { shelf = withContext(Dispatchers.IO) { Shelf.load(context, library) } }
+    // A filter whose photos are all gone falls back to All.
+    val kinds = PhotoKind.entries.filter { k -> shelf.kinds.values.any { k in it } }
+    val active = filter?.takeIf { it in kinds }
+    val photos = if (active == null) shelf.photos else shelf.photos.filter { (p, _) -> active in shelf.kinds[p.name].orEmpty() }
     val tiles =
         photos.map { (photo, uri) ->
             Tile(photo.name, "Photo, ${photo.title}") {
@@ -67,12 +67,12 @@ fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: (
                 image
             }
         }
-    val sel = rememberSelection(photos, keptNames, library) { refresh++ }
+    val sel = rememberSelection(photos, shelf.keptNames, library) { refresh++ }
     GalleryScreen(
         tiles,
         onBack = onBack,
         onOpen = { onOpenPhoto(Photo(it)) },
-        kept = kept,
+        kept = shelf.kept,
         onRedevelop = onRedevelop,
         onFreeKept = {
             scope.launch {
@@ -82,9 +82,38 @@ fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: (
         },
         selection = sel.selection,
         undo = sel.undo,
-        trash = TrashEntry(trashCount, onOpenTrash)
+        trash = TrashEntry(shelf.trashCount, onOpenTrash),
+        filters = GalleryFilters(kinds, active) { filter = it }
     )
     sel.dialog()
+}
+
+/** What the page shows, read off the main thread. */
+private class Shelf(
+    /** Photos with their gallery entry; those deleted in another app are left out. */
+    val photos: List<Pair<Photo, Uri>>,
+    /** Photos whose RAW frames are kept. */
+    val keptNames: Set<String>,
+    /** Each photo's kinds, by name, for the filters. */
+    val kinds: Map<String, Set<PhotoKind>>,
+    val kept: KeptSummary?,
+    val trashCount: Int
+) {
+    companion object {
+        val EMPTY = Shelf(emptyList(), emptySet(), emptyMap(), null, 0)
+
+        /** Blocking: gallery queries and small record files. */
+        fun load(context: Context, library: PhotoLibrary): Shelf {
+            val photos = library.photos().mapNotNull { p -> library.jpeg(p)?.let { p to it } }
+            val keptNames = KeptBursts.of(context.filesDir).all().map { it.photo }.toSet()
+            val kinds =
+                photos.associate { (p, _) ->
+                    val mode = library.recordJson(p)?.let(CaptureMode::of) ?: CaptureMode.Photo
+                    p.name to photoKinds(mode, rawKept = p.name in keptNames)
+                }
+            return Shelf(photos, keptNames, kinds, keptSummary(context), library.trashed().size)
+        }
+    }
 }
 
 /** Screen 26's selection: which photos, Share / Free raw frames / Delete, Undo and the dialog. */

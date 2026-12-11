@@ -6,7 +6,8 @@ plugins {
 dependencies {
     // CaptureStatus.Saved carries the Photo.
     api(project(":entities:photo"))
-    implementation(project(":entities:processing-record"))
+    // rememberCapturePhoto takes the CaptureMode.
+    api(project(":entities:processing-record"))
     implementation(project(":entities:burst"))
     implementation(project(":entities:lens"))
     implementation(project(":shared:camera"))
