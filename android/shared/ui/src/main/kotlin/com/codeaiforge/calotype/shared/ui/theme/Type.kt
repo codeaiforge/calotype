@@ -134,4 +134,7 @@ object CalotypeType {
 
     /** Readout/24 Semibold (Figma style uses Space Grotesk Bold 700): page titles */
     val Readout24Semibold = style(SpaceGrotesk, 24, FontWeight.Bold)
+
+    /** Readout/48 Semibold (Figma style uses Space Grotesk Bold 700): Storage's size (screen 28) */
+    val Readout48Semibold = style(SpaceGrotesk, 48, FontWeight.Bold)
 }

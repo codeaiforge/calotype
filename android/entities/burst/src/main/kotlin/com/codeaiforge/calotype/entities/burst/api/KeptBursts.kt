@@ -2,11 +2,7 @@
 package com.codeaiforge.calotype.entities.burst.api
 
 import java.io.File
-import java.util.concurrent.TimeUnit
 import org.json.JSONObject
-
-/** How long a photo's RAW burst is kept for re-developing (ADR-0011; Settings shows it). */
-const val KEEP_DAYS = 7L
 
 /**
  * A photo's RAW burst kept for re-developing (ADR-0011): its frames as zstd-compressed DNGs in
@@ -69,9 +65,9 @@ class KeptBursts(private val root: File) {
 
     fun deleteAll() = root.deleteRecursively()
 
-    /** Drops bursts kept longer than [KEEP_DAYS]; returns how many. */
-    fun prune(now: Long = System.currentTimeMillis()): Int {
-        val old = all().filter { now - it.keptAt > TimeUnit.DAYS.toMillis(KEEP_DAYS) }
+    /** Drops bursts kept longer than [period] (only raw frames: finished photos stay); returns how many. */
+    fun prune(period: KeepPeriod, now: Long = System.currentTimeMillis()): Int {
+        val old = expired(period, now)
         old.forEach { delete(it.photo) }
         return old.size
     }

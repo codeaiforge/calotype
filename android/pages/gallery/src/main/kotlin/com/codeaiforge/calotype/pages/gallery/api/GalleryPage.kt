@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.burst.api.pruneKept
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
@@ -45,14 +46,26 @@ private const val TILE_SIDE = 504
 
 /** Screen 8: every photo Calotype took that is still in the gallery. */
 @Composable
-fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: () -> Unit = {}, onOpenTrash: () -> Unit = {}) {
+fun GalleryPage(
+    onBack: () -> Unit,
+    onOpenPhoto: (Photo) -> Unit,
+    onRedevelop: () -> Unit = {},
+    onOpenTrash: () -> Unit = {},
+    onOpenStorage: () -> Unit = {}
+) {
     val context = LocalContext.current
     val library = remember { PhotoLibrary(context.applicationContext) }
     var shelf by remember { mutableStateOf(Shelf.EMPTY) }
     var refresh by remember { mutableIntStateOf(0) }
     var filter by remember { mutableStateOf<PhotoKind?>(null) }
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(refresh) { shelf = withContext(Dispatchers.IO) { Shelf.load(context, library) } }
+    LaunchedEffect(refresh) {
+        shelf =
+            withContext(Dispatchers.IO) {
+                // Raw frames past the chosen keep period go before anything is counted (ADR-0011).
+                pruneKept(context)
+                Shelf.load(context, library)
+            }
+    }
     // A filter whose photos are all gone falls back to All.
     val kinds = PhotoKind.entries.filter { k -> shelf.kinds.values.any { k in it } }
     val active = filter?.takeIf { it in kinds }
@@ -74,12 +87,7 @@ fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: (
         onOpen = { onOpenPhoto(Photo(it)) },
         kept = shelf.kept,
         onRedevelop = onRedevelop,
-        onFreeKept = {
-            scope.launch {
-                withContext(Dispatchers.IO) { KeptBursts.of(context.filesDir).deleteAll() }
-                refresh++
-            }
-        },
+        onManageKept = onOpenStorage,
         selection = sel.selection,
         undo = sel.undo,
         trash = TrashEntry(shelf.trashCount, onOpenTrash),

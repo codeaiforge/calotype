@@ -5,17 +5,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import com.codeaiforge.calotype.pages.settings.ui.KeepRawFrames
 import com.codeaiforge.calotype.pages.settings.ui.SettingsScreen
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import com.github.takahirom.roborazzi.captureRoboImage
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,5 +48,16 @@ class SettingsA11yTest {
         compose.onRoot().captureRoboImage("src/test/screenshots/settings.png")
         record.performClick().assertIsOff()
         compose.onNodeWithContentDescription("Back").assertHeightIsAtLeast(MinTouchTarget)
+    }
+
+    @Test
+    fun keep_raw_frames_shows_the_period_and_opens_storage() {
+        var opened = false
+        compose.setContent {
+            CalotypeTheme { SettingsScreen(true, {}, onBack = {}, keepRawFrames = KeepRawFrames("30 days") { opened = true }) }
+        }
+        compose.onNodeWithText("30 days").assertIsDisplayed()
+        compose.onNodeWithText("Keep raw frames for re-developing").assertHasClickAction().performClick()
+        assertTrue(opened)
     }
 }

@@ -29,10 +29,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -46,8 +42,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.shared.ui.R
-import com.codeaiforge.calotype.shared.ui.components.CalotypeDialog
-import com.codeaiforge.calotype.shared.ui.components.DialogTone
 import com.codeaiforge.calotype.shared.ui.components.PageTopBar
 import com.codeaiforge.calotype.shared.ui.components.UndoSnackbar
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
@@ -69,7 +63,7 @@ fun GalleryScreen(
     onOpen: (String) -> Unit,
     kept: KeptSummary? = null,
     onRedevelop: () -> Unit = {},
-    onFreeKept: () -> Unit = {},
+    onManageKept: () -> Unit = {},
     selection: GallerySelection? = null,
     undo: UndoNotice? = null,
     trash: TrashEntry? = null,
@@ -105,7 +99,7 @@ fun GalleryScreen(
         if (selecting) {
             SelectionBar(selection!!)
         } else {
-            if (kept != null) StorageFooter(kept, onFreeKept)
+            if (kept != null) StorageFooter(kept, onManageKept)
             Spacer(Modifier.navigationBarsPadding())
         }
     }
@@ -206,9 +200,9 @@ private fun RedevelopBanner(kept: KeptSummary, onRedevelop: () -> Unit) {
     }
 }
 
+/** "Kept raw frames: 2.1 GB · Manage" (Figma node 6:163); Manage opens Storage (screen 28). */
 @Composable
-private fun StorageFooter(kept: KeptSummary, onFreeKept: () -> Unit) {
-    var confirm by remember { mutableStateOf(false) }
+private fun StorageFooter(kept: KeptSummary, onManage: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp)
@@ -221,9 +215,10 @@ private fun StorageFooter(kept: KeptSummary, onFreeKept: () -> Unit) {
         )
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.sizeIn(minWidth = MinTouchTarget, minHeight = MinTouchTarget).clickable(role = Role.Button) {
-                confirm = true
-            }
+            modifier = Modifier.sizeIn(
+                minWidth = MinTouchTarget,
+                minHeight = MinTouchTarget
+            ).clickable(role = Role.Button, onClick = onManage)
         ) {
             Text(
                 "Manage",
@@ -232,20 +227,5 @@ private fun StorageFooter(kept: KeptSummary, onFreeKept: () -> Unit) {
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
         }
-    }
-    if (confirm) {
-        val photos = if (kept.photos == 1) "this photo" else "these ${kept.photos} photos"
-        // Figma screen 21: irreversible, so a dialog (destructive tone).
-        CalotypeDialog(
-            title = "Delete kept raw frames?",
-            body = "Frees ${kept.size}. Your finished photos stay, but $photos can no longer be re-developed. This can\u2019t be undone.",
-            confirmLabel = "Delete frames",
-            tone = DialogTone.Destructive,
-            onConfirm = {
-                confirm = false
-                onFreeKept()
-            },
-            onDismiss = { confirm = false }
-        )
     }
 }

@@ -7,7 +7,7 @@ FSD organises code by **layers** (how broad a responsibility is), **slices** (bu
 | Layer | Gradle path | Holds | Example slices |
 |---|---|---|---|
 | **app** | `:app` | Application, DI graph, navigation host, theme, global providers | — |
-| **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, settings, onboarding, legal, calibration, redevelop, assist |
+| **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, trash, storage, settings, onboarding, legal, calibration, redevelop, assist |
 | **widgets** | `:widgets:<slice>` | Large self-contained UI blocks reused across pages | shutter-bar, lens-switcher, mode-strip, exposure-readout, frame-meter, processing-card, photo-record, compare-slider |
 | **features** | `:features:<slice>` | One user action with business value | capture-photo, switch-lens, toggle-overlays, manual-exposure, redevelop-photo, calibrate-lens, share-with-credentials, describe-scene, manage-storage, grant-permissions |
 | **entities** | `:entities:<slice>` | Business objects + their state & small UI | photo, burst, lens, camera-session, processing-record, overlay-settings, consent |

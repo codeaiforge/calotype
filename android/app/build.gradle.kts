@@ -9,6 +9,7 @@ dependencies {
     implementation(project(":pages:viewer"))
     implementation(project(":pages:gallery"))
     implementation(project(":pages:trash"))
+    implementation(project(":pages:storage"))
     implementation(project(":pages:settings"))
     implementation(project(":pages:onboarding"))
     implementation(project(":pages:legal"))

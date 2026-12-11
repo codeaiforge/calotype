@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.entities.burst
 
+import com.codeaiforge.calotype.entities.burst.api.KeepPeriod
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.burst.api.expired
+import com.codeaiforge.calotype.entities.burst.api.keepPeriod
+import com.codeaiforge.calotype.entities.burst.api.pruneKept
+import com.codeaiforge.calotype.entities.burst.api.setKeepPeriod
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 
 @RunWith(RobolectricTestRunner::class)
 class KeptBurstsTest {
@@ -49,11 +55,39 @@ class KeptBurstsTest {
     }
 
     @Test
-    fun prune_drops_bursts_older_than_seven_days() {
+    fun prune_drops_bursts_older_than_seven_days_by_default() {
         val now = TimeUnit.DAYS.toMillis(30)
         keep("fresh", at = now - TimeUnit.DAYS.toMillis(6))
         keep("stale", at = now - TimeUnit.DAYS.toMillis(8))
-        assertEquals(1, store.prune(now))
+        assertEquals(1, store.prune(KeepPeriod.DEFAULT, now))
         assertEquals(listOf("fresh"), store.all().map { it.photo })
+    }
+
+    @Test
+    fun each_period_drops_only_what_outlived_it() {
+        val now = TimeUnit.DAYS.toMillis(100)
+        for ((name, days) in listOf("hours" to 0L, "days" to 2L, "weeks" to 10L, "months" to 40L)) {
+            keep(name, at = now - TimeUnit.DAYS.toMillis(days) - 1)
+        }
+        assertEquals(emptyList<String>(), store.expired(KeepPeriod.UNTIL_DELETED, now).map { it.photo })
+        assertEquals(listOf("weeks", "months"), store.expired(KeepPeriod.SEVEN_DAYS, now).map { it.photo })
+        assertEquals(listOf("months"), store.expired(KeepPeriod.THIRTY_DAYS, now).map { it.photo })
+        assertEquals(3, store.prune(KeepPeriod.ONE_DAY, now))
+        assertEquals(listOf("hours"), store.all().map { it.photo })
+    }
+
+    @Test
+    fun the_chosen_period_persists_and_prunes() {
+        val context = RuntimeEnvironment.getApplication()
+        assertEquals(KeepPeriod.SEVEN_DAYS, keepPeriod(context))
+        setKeepPeriod(context, KeepPeriod.UNTIL_DELETED)
+        assertEquals(KeepPeriod.UNTIL_DELETED, keepPeriod(context))
+        val app = KeptBursts.of(context.filesDir)
+        val dir = app.newDir("old")
+        app.saved(KeptBurst("old", dir, 12, 100L, keptAt = 0, rotation = 0, device = "Test", pipelineVersion = "0.8.0"))
+        assertEquals(0, pruneKept(context))
+        setKeepPeriod(context, KeepPeriod.THIRTY_DAYS)
+        assertEquals(1, pruneKept(context))
+        assertEquals(emptyList<KeptBurst>(), app.all())
     }
 }

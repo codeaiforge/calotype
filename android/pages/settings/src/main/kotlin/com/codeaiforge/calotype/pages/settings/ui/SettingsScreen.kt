@@ -30,7 +30,7 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 
 /**
  * Screen 9, Settings (Figma node 6:166). Only settings that already do something are shown. Under
- * Capture, "Keep raw frames for re-developing" shows the period (fixed at [keepDays] for now);
+ * Capture, "Keep raw frames for re-developing" shows the chosen period and opens Storage (screen 28);
  * "Save RAW with every photo" and "Processing" arrive with their features, as do the Content
  * Credentials switch, "Online features" and "Location in photos".
  */
@@ -40,7 +40,7 @@ fun SettingsScreen(
     onShowRecordChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onPrivacy: () -> Unit = {},
-    keepDays: Long = 7,
+    keepRawFrames: KeepRawFrames = KeepRawFrames("7 days") {},
     lens: LensRow? = null,
     onCalibrate: () -> Unit = {},
     accessibility: Accessibility? = null,
@@ -56,7 +56,12 @@ fun SettingsScreen(
         Section("Capture") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 57.dp).padding(horizontal = 14.dp).semantics(mergeDescendants = true) {}
+                modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 57.dp)
+                    .clickable(role = Role.Button, onClick = keepRawFrames.onOpen)
+                    .padding(horizontal = 14.dp)
             ) {
                 Text(
                     "Keep raw frames for re-developing",
@@ -64,7 +69,7 @@ fun SettingsScreen(
                     color = CalotypeColor.TextPrimary,
                     modifier = Modifier.weight(1f)
                 )
-                Text("$keepDays days", style = CalotypeType.Text14Regular, color = CalotypeColor.TextSecondary)
+                Text(keepRawFrames.period, style = CalotypeType.Text14Regular, color = CalotypeColor.TextSecondary)
             }
         }
         lens?.let { Section("Lenses") { LinkRow("Calibrate ultra-wide", it.detail, it.action, onCalibrate) } }
@@ -81,6 +86,9 @@ fun SettingsScreen(
         Section("Privacy") { LinkRow("Privacy & legal", "What leaves your phone: nothing by default", "Open", onPrivacy) }
     }
 }
+
+/** Settings › Capture: the keep period ("7 days") and opening Storage, where it is chosen. */
+class KeepRawFrames(val period: String, val onOpen: () -> Unit)
 
 /** Settings › Accessibility (Figma node 6:166): Assist mode opens the app in Assist. */
 data class Accessibility(val startInAssist: Boolean, val spokenGuidance: Boolean, val vibrationCues: Boolean)

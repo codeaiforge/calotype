@@ -17,7 +17,8 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Location | EXIF only | Stripped on share by default | Pre-permission explanation (canvas 18) |
 
 ## Retention
-- DNG bursts: kept 7 days in app-private storage, zstd-compressed, then deleted; the size is shown under Photos, where "Manage" deletes them all; "Delete all app data" deletes them too ([ADR-0011](../adr/0011-keep-raw-bursts.md)). Choosing another period comes later.
+- DNG bursts: kept in app-private storage, zstd-compressed, for the period chosen on Storage (screen 28): 1 day, 7 days (default), 30 days or until the user deletes them; then deleted (after a capture, or when Photos or Storage opens). Storage frees one photo's or all of them; finished photos stay. "Delete all app data" deletes them too and resets the period ([ADR-0011](../adr/0011-keep-raw-bursts.md)).
+- Keep period choice: in the app's preferences until changed or until "Delete all app data".
 - Processing records: kept with their photo; deleted with it.
 - Lens calibration: k1, k2 and how bent the board's lines were, per camera, in app-private storage (`files/lens/`); no images are kept. Calibration progress (board corner positions only) is kept until the calibration is finished or discarded ([ADR-0019](../adr/0019-in-app-lens-calibration.md)).
 - Consent choices: kept until changed or until "Delete all app data".
@@ -36,5 +37,6 @@ Neither exists yet, so the app requests no internet permission at all (checked b
 | Open-source licences screen | AboutLibraries Gradle plugin + `cargo about` for Rust ([ADR-0017](../adr/0017-licences-aboutlibraries-cargo-about.md)) | done (M7) |
 | "Delete all app data" action | `pages/legal` via `features/manage-storage`: app-private files, records and settings; gallery photos stay | done (M7) |
 | Recently deleted (canvas 27) | `pages/trash`: deleted photos sit in the system trash ~30 days, then Android deletes them; their records and kept raw frames go with them on the next visit. "Delete for good" and "Delete all" remove them at once | done (M10, #64) |
+| Storage (canvas 28) | `pages/storage`: kept raw frames' size, the keep period, Free per photo and Free all, each confirmed once; finished photos are never deleted here | done (M10, #65) |
 | Online feature consent (canvas 17) | `pages/legal`, with `features/describe-scene` | later, with an online provider (#57, ADR-0022) |
 | Location explanation (canvas 18) | `pages/legal`, with location capture | not planned yet |

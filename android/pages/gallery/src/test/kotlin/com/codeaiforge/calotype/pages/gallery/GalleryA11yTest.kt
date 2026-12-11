@@ -175,14 +175,14 @@ class GalleryA11yTest {
     }
 
     @Test
-    fun redevelop_banner_and_kept_frames_footer_are_large_and_confirm_before_freeing() {
+    fun redevelop_banner_and_kept_frames_footer_are_large_and_manage_opens_storage() {
         var redevelop = 0
-        var freed = 0
+        var manage = 0
         val kept = KeptSummary(redevelopable = 3, whatChanged = "The new version: sharper detail.", size = "2.1 GB", photos = 41)
         val tiles = (1..4).map { Tile("p$it", "Photo $it") { null } }
         compose.setContent {
             CalotypeTheme {
-                GalleryScreen(tiles, onBack = {}, onOpen = {}, kept = kept, onRedevelop = { redevelop++ }, onFreeKept = { freed++ })
+                GalleryScreen(tiles, onBack = {}, onOpen = {}, kept = kept, onRedevelop = { redevelop++ }, onManageKept = { manage++ })
             }
         }
         compose.onRoot().captureRoboImage("src/test/screenshots/gallery-kept.png")
@@ -190,10 +190,8 @@ class GalleryA11yTest {
         compose.onNodeWithText("Re-develop").assertHeightIsAtLeast(MinTouchTarget).performClick()
         assertEquals(1, redevelop)
         compose.onNodeWithText("Kept raw frames: 2.1 GB").assertIsDisplayed()
+        // Storage (screen 28) asks before freeing anything.
         compose.onNodeWithText("Manage").assertHeightIsAtLeast(MinTouchTarget).performClick()
-        // Irreversible: nothing is freed before the dialog's confirm.
-        assertEquals(0, freed)
-        compose.onNodeWithText("Delete frames").performClick()
-        assertEquals(1, freed)
+        assertEquals(1, manage)
     }
 }

@@ -11,9 +11,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import com.codeaiforge.calotype.entities.burst.api.KEEP_DAYS
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.burst.api.keepPeriod
 import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
@@ -187,7 +187,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
 
     /**
      * Keeps the RAW burst for re-developing (ADR-0011), zstd-compressed, and drops bursts older
-     * than [KEEP_DAYS]. If it fails, only re-developing this photo is lost.
+     * than the chosen keep period (screen 28). If it fails, only re-developing this photo is lost.
      */
     private fun keepBurst(frames: CopiedFrames, photo: Photo, rotation: UShort, record: JSONObject) {
         try {
@@ -206,7 +206,10 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                     pipelineVersion = record.getString("pipeline_version")
                 )
             )
-            Log.i(TAG, "capture: kept ${frames.count()} frames, ${bytes.toLong() / BYTES_PER_MB} MB; pruned ${kept.prune()}")
+            Log.i(
+                TAG,
+                "capture: kept ${frames.count()} frames, ${bytes.toLong() / BYTES_PER_MB} MB; pruned ${kept.prune(keepPeriod(appContext))}"
+            )
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception
         ) {

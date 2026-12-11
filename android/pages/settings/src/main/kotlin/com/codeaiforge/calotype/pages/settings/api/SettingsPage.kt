@@ -6,11 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import com.codeaiforge.calotype.entities.burst.api.KEEP_DAYS
+import com.codeaiforge.calotype.entities.burst.api.keepPeriod
 import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.processingrecord.api.SHOW_RECORD_FLAG
 import com.codeaiforge.calotype.features.describescene.api.AssistSettings
 import com.codeaiforge.calotype.pages.settings.ui.Accessibility
+import com.codeaiforge.calotype.pages.settings.ui.KeepRawFrames
 import com.codeaiforge.calotype.pages.settings.ui.LensRow
 import com.codeaiforge.calotype.pages.settings.ui.SettingsScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -18,7 +19,7 @@ import com.codeaiforge.calotype.shared.config.rememberFlag
 
 /** Screen 9: the app's settings, kept across restarts. */
 @Composable
-fun SettingsPage(onBack: () -> Unit, onPrivacy: () -> Unit, onCalibrate: () -> Unit = {}) {
+fun SettingsPage(onBack: () -> Unit, onPrivacy: () -> Unit, onCalibrate: () -> Unit = {}, onKeepRawFrames: () -> Unit = {}) {
     var showRecord by rememberFlag(SHOW_RECORD_FLAG, true)
     var startInAssist by rememberFlag(AssistSettings.START_IN_ASSIST, false)
     var spoken by rememberFlag(AssistSettings.SPOKEN_GUIDANCE, true)
@@ -35,7 +36,7 @@ fun SettingsPage(onBack: () -> Unit, onPrivacy: () -> Unit, onCalibrate: () -> U
         onShowRecordChange = { showRecord = it },
         onBack = onBack,
         onPrivacy = onPrivacy,
-        keepDays = KEEP_DAYS,
+        keepRawFrames = KeepRawFrames(remember { keepPeriod(context).label }, onKeepRawFrames),
         lens = lens,
         onCalibrate = onCalibrate,
         accessibility = Accessibility(startInAssist, spoken, vibration),

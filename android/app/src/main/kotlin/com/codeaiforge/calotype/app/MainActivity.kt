@@ -26,6 +26,7 @@ import com.codeaiforge.calotype.pages.onboarding.api.startScreen
 import com.codeaiforge.calotype.pages.redevelop.api.RedevelopPage
 import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
+import com.codeaiforge.calotype.pages.storage.api.StoragePage
 import com.codeaiforge.calotype.pages.trash.api.TrashPage
 import com.codeaiforge.calotype.pages.viewer.api.ViewerPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
@@ -67,19 +68,14 @@ class MainActivity : ComponentActivity() {
                         )
                     }
                     assist(nav)
-                    composable(PHOTOS) {
-                        GalleryPage(
-                            onBack = { nav.popBackStack() },
-                            onOpenPhoto = { nav.navigate("$VIEWER/${it.name}") },
-                            onRedevelop = { nav.navigate(REDEVELOP) },
-                            onOpenTrash = { nav.navigate(TRASH) }
-                        )
-                    }
-                    composable(TRASH) { TrashPage(onBack = { nav.popBackStack() }) }
+                    library(nav)
                     composable(SETTINGS) {
-                        SettingsPage(onBack = {
-                            nav.popBackStack()
-                        }, onPrivacy = { nav.navigate(LEGAL) }, onCalibrate = { nav.navigate(CALIBRATION) })
+                        SettingsPage(
+                            onBack = { nav.popBackStack() },
+                            onPrivacy = { nav.navigate(LEGAL) },
+                            onCalibrate = { nav.navigate(CALIBRATION) },
+                            onKeepRawFrames = { nav.navigate(STORAGE) }
+                        )
                     }
                     composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }) }
                     composable(LEGAL) {
@@ -103,6 +99,21 @@ class MainActivity : ComponentActivity() {
         StartScreen.Viewfinder -> if (readFlag(this, AssistSettings.START_IN_ASSIST, false)) ASSIST else VIEWFINDER
         StartScreen.FirstLaunch -> FIRST_LAUNCH
         StartScreen.CameraOff -> CAMERA_OFF
+    }
+
+    /** The library: Photos (screen 8), Recently deleted (27) and Storage (28). */
+    private fun NavGraphBuilder.library(nav: NavHostController) {
+        composable(PHOTOS) {
+            GalleryPage(
+                onBack = { nav.popBackStack() },
+                onOpenPhoto = { nav.navigate("$VIEWER/${it.name}") },
+                onRedevelop = { nav.navigate(REDEVELOP) },
+                onOpenTrash = { nav.navigate(TRASH) },
+                onOpenStorage = { nav.navigate(STORAGE) }
+            )
+        }
+        composable(TRASH) { TrashPage(onBack = { nav.popBackStack() }) }
+        composable(STORAGE) { StoragePage(onBack = { nav.popBackStack() }) }
     }
 
     /** One photo: the viewer (screen 25) and its before/after review (screen 2). */
@@ -146,6 +157,7 @@ class MainActivity : ComponentActivity() {
         const val VIEWER = "viewer"
         const val REDEVELOP = "redevelop"
         const val TRASH = "trash"
+        const val STORAGE = "storage"
         const val CALIBRATION = "calibration"
         const val ASSIST = "assist"
         const val ASSIST_RESULT = "assist-result"

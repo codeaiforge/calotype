@@ -21,6 +21,14 @@ fun writeFlag(context: Context, key: String, value: Boolean) {
     context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(key, value).apply()
 }
 
+/** One of several options the user chose (stored by name), kept across restarts. */
+fun readChoice(context: Context, key: String, default: String): String =
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(key, default) ?: default
+
+fun writeChoice(context: Context, key: String, value: String) {
+    context.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(key, value).apply()
+}
+
 /** [readFlag] as Compose state; setting it writes through. */
 @Composable
 fun rememberFlag(key: String, default: Boolean): MutableState<Boolean> {
