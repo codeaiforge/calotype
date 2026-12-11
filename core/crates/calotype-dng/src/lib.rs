@@ -375,6 +375,7 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         noise,
         // Not written to kept DNGs: a re-develop records the focus as unknown.
         focus_position: None,
+        ois_on: None,
     })
 }
 
@@ -541,6 +542,7 @@ mod tests {
             device: "Xiaomi Redmi Note 14 5G/24094RAD4G".into(),
             noise: Some([2.5e-4, 1.2e-6]),
             focus_position: None,
+            ois_on: None,
         }
     }
 

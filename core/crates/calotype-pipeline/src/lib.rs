@@ -53,6 +53,9 @@ pub struct ProcessingRecord {
     /// `None` when unknown. Tells a photo out of focus from one softened in processing.
     #[serde(default)]
     pub focus_position: Option<f32>,
+    /// How many of the merged frames had optical stabilisation on; `None` when unknown (#99).
+    #[serde(default)]
+    pub ois_frames: Option<u8>,
     pub steps: Vec<Step>,
     pub ml_models: Vec<ModelUse>,
     /// MUST be false: the pipeline never generates image content (ADR-0008).
@@ -231,6 +234,17 @@ pub fn frames_needed(one_frame: f32) -> usize {
     (n as usize).clamp(MIN_FRAMES, MAX_FRAMES)
 }
 
+/// How many of `frames` had optical stabilisation on; `None` if no frame says.
+fn ois_frames(frames: &[RawFrame]) -> Option<u8> {
+    frames.iter().any(|f| f.ois_on.is_some()).then(|| {
+        frames
+            .iter()
+            .filter(|f| f.ois_on == Some(true))
+            .count()
+            .min(u8::MAX as usize) as u8
+    })
+}
+
 /// (seconds, ISO) of a frame, when it has them.
 fn exposure(frame: &RawFrame) -> Option<(f32, u32)> {
     (frame.exposure_ns > 0).then_some((frame.exposure_ns as f32 * 1e-9, frame.iso))
@@ -318,6 +332,7 @@ pub fn develop_late(
         exposure_ns: first.exposure_ns,
         iso: first.iso,
         focus_position: first.focus_position,
+        ois_frames: ois_frames(std::slice::from_ref(first)),
         steps: Vec::new(),
         ml_models: Vec::new(),
         generative: false,
@@ -399,6 +414,7 @@ pub fn develop_late(
             rec.exposure_ns = burst[r].exposure_ns;
             rec.iso = burst[r].iso;
             rec.focus_position = burst[r].focus_position;
+            rec.ois_frames = ois_frames(burst);
             (merged.data, &burst[r])
         }
     };
@@ -609,6 +625,7 @@ mod tests {
             device: "Test Cam".into(),
             noise: None,
             focus_position: None,
+            ois_on: None,
         }
     }
 
@@ -627,6 +644,18 @@ mod tests {
                 assert_eq!(json["generative"], Value::Bool(false));
             }
         }
+    }
+
+    #[test]
+    fn record_counts_the_frames_with_optical_stabilisation() {
+        let mut frames = vec![frame(500), frame(510), frame(490)];
+        frames[0].ois_on = Some(true);
+        frames[1].ois_on = Some(true);
+        frames[2].ois_on = Some(false);
+        let d = develop(&frames, &AuxInputs::default(), &Settings::default()).unwrap();
+        assert_eq!(d.record.ois_frames, Some(2));
+        let unknown = develop(&[frame(500)], &AuxInputs::default(), &Settings::default()).unwrap();
+        assert_eq!(unknown.record.ois_frames, None);
     }
 
     #[test]

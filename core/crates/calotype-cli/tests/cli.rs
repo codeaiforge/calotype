@@ -33,6 +33,7 @@ fn develop_writes_jpeg_and_record() {
         device: "Test Cam".into(),
         noise: None,
         focus_position: None,
+        ois_on: None,
     };
     calotype_dng::write_dng(&dng, &frame).unwrap();
 

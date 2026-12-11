@@ -425,6 +425,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                 camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                     addTarget(surface)
                     rawReader?.let { addTarget(it.surface) }
+                    stabilise(this)
                 }
             previewRequest = request.build()
             s.setRepeatingRequest(previewRequest!!, results, handler)
@@ -441,6 +442,20 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
     fun close() {
         handler.post { closeOnCameraThread() }
+    }
+
+    /**
+     * Optical stabilisation on for every frame that can end up in a burst (#99): the templates
+     * leave it off on some phones (the Redmi's), and it takes a few frames to engage, so it is
+     * set on the repeating request, not only at the shutter. Video / preview stabilisation stays
+     * off: it overrides OIS and does not apply to RAW.
+     */
+    private fun stabilise(request: CaptureRequest.Builder) {
+        val modes = characteristics?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: return
+        if (CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in modes) {
+            request.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
+        }
+        request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
     }
 
     private fun closeOnCameraThread() {

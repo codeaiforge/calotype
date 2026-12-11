@@ -168,6 +168,8 @@ pub struct RawFrame {
     /// (`LENS_FOCUS_DISTANCE` / `LENS_INFO_MINIMUM_FOCUS_DISTANCE`, so it holds on cameras whose
     /// focus distance is uncalibrated); `None` when unknown (e.g. a kept DNG).
     pub focus_position: Option<f32>,
+    /// Optical stabilisation was on for this frame (the capture result's mode); `None` unknown.
+    pub ois_on: Option<bool>,
 }
 
 impl RawFrame {
@@ -250,6 +252,7 @@ mod tests {
             device: String::new(),
             noise: None,
             focus_position: None,
+            ois_on: None,
         };
         let (a, b) = (f.luma_half(), bayer::luma_half(&f.normalized()));
         let worst = a
@@ -310,6 +313,7 @@ mod tests {
             device: String::new(),
             noise: None,
             focus_position: None,
+            ois_on: None,
         };
         assert_eq!(f.normalized().data, vec![0.0, 1.0]);
     }

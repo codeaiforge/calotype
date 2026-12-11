@@ -219,6 +219,7 @@ fn frame(data: Plane<u16>, spec: &BurstSpec, i: usize) -> RawFrame {
         device: "Synthetic".into(),
         noise: Some(spec.noise),
         focus_position: None,
+        ois_on: None,
     }
 }
 

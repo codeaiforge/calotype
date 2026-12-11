@@ -66,7 +66,8 @@ internal fun frameMeta(width: Int, height: Int, timestampNs: Long, result: Total
         colorMatrix = d65Transform(camera) ?: listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f),
         asShotNeutral = neutral,
         noise = noise?.let { n -> meanNoise(n.map { it.first to it.second }) },
-        focusPosition = focusPosition(camera, result)
+        focusPosition = focusPosition(camera, result),
+        oisOn = result?.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON }
     )
 }
 
