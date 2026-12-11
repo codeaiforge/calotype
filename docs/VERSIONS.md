@@ -70,6 +70,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | JUnit 4 | 4.13.2 | 2026-12-09 |
 | androidx.test.ext:junit | 1.3.0 | 2026-12-09 |
 | LiteRT (com.google.ai.edge.litert) | 2.4.1 | 2026-12-09 |
+| androidx.heifwriter:heifwriter (HEIC copies in Share options) | 1.2.0 | 2026-12-11 |
 | OSS licenses plugin | 0.13.0 | 2026-12-09 |
 | androidx.baselineprofile plugin | 1.5.0 | 2026-12-09 |
 | androidx.benchmark:benchmark-macro-junit4 | 1.5.0 | 2026-12-09 |

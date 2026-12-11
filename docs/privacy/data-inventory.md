@@ -6,6 +6,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Data | Where it lives | Leaves the phone? | Basis |
 |---|---|---|---|
 | Photos, DNG bursts | App storage / MediaStore | Only when the user shares | User action |
+| Shared copies (Share options, screen 29) | App cache (`cache/shared/`): the JPEG or HEIC copy and, if chosen, the reference RAW frame as a DNG. Replaced by the next share; the gallery photo is never changed | Only to the app the user picks in the system share sheet, which gets read access to those files for that share | User action |
 | Content Credentials (C2PA) | Inside each photo: the ProcessingRecord (steps, settings, frame count, phone model and camera; no location, no faces) and a certificate naming only "Calotype" | With the photo, when the user shares it | Provenance ([ADR-0010](../adr/0010-c2pa-from-processing-record.md)) |
 | C2PA signing key | Android Keystore (StrongBox when present); never exported. Its certificate is in app-private storage (`files/c2pa/`) | Never (only the certificate, inside shared photos) | — |
 | ML inference | On device (LiteRT) | Never | — |
@@ -14,7 +15,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Assist speech | Android text-to-speech, offline voices only; nothing stored | Never | — |
 | Online description (Assist) | — | Not in v1: Assist describes on the phone only ([ADR-0022](../adr/0022-assist-on-device-only-v1.md)) | — |
 | Crash reports | — | Off by default; opt-in | Consent |
-| Location | EXIF only | Stripped on share by default | Pre-permission explanation (canvas 18) |
+| Location | Not recorded: photos carry no location until location capture (#58) | Never today. Share options gets its "Remove location" choice (on by default) with location capture | Pre-permission explanation (canvas 18) |
 
 ## Retention
 - DNG bursts: kept in app-private storage, zstd-compressed, for the period chosen on Storage (screen 28): 1 day, 7 days (default), 30 days or until the user deletes them; then deleted (after a capture, or when Photos or Storage opens). Storage frees one photo's or all of them; finished photos stay. "Delete all app data" deletes them too and resets the period ([ADR-0011](../adr/0011-keep-raw-bursts.md)).

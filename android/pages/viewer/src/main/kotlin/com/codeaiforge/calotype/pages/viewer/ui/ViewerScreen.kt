@@ -21,9 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.shared.ui.R
 import com.codeaiforge.calotype.shared.ui.components.BackButton
+import com.codeaiforge.calotype.shared.ui.components.CalotypeSheet
 import com.codeaiforge.calotype.shared.ui.components.UndoSnackbar
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
@@ -215,22 +214,7 @@ private fun BarAction(@DrawableRes icon: Int, label: String, color: Color, enabl
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RecordSheet(summary: RecordSummary, onClose: () -> Unit) {
-    ModalBottomSheet(
-        onDismissRequest = onClose,
-        containerColor = CalotypeColor.Surface1,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-        dragHandle = {
-            Box(
-                Modifier.padding(
-                    top = 10.dp,
-                    bottom = 19.dp
-                ).size(40.dp, 4.dp).background(CalotypeColor.BorderStrong, RoundedCornerShape(CalotypeRadius.R2))
-            )
-        }
-    ) {
-        PhotoRecordSheet(summary, onClose = onClose)
-    }
+    CalotypeSheet(onClose) { PhotoRecordSheet(summary, onClose = onClose) }
 }

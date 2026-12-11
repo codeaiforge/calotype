@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":features:share-with-credentials"))
     implementation(project(":widgets:photo-record"))
     implementation(project(":entities:photo"))
     implementation(project(":entities:processing-record"))

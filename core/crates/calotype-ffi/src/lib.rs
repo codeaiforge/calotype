@@ -672,6 +672,32 @@ pub fn load_kept_burst(
     Ok(std::sync::Arc::new(CopiedFrames { frames }))
 }
 
+/// The size of a kept frame (`00.dng.zst`) once unpacked, read from its zstd header, so the
+/// share sheet can say how much a DNG adds without unpacking it.
+#[uniffi::export]
+pub fn kept_frame_size(path: String) -> Result<u64, FfiError> {
+    use std::io::Read;
+    let mut head = [0u8; 18];
+    let n = std::fs::File::open(&path)
+        .and_then(|mut f| f.read(&mut head))
+        .map_err(|e| invalid(format!("{path}: {e}")))?;
+    zstd::zstd_safe::get_frame_content_size(&head[..n])
+        .ok()
+        .flatten()
+        .ok_or_else(|| invalid(format!("{path}: no content size")))
+}
+
+/// Unpacks one kept frame (`00.dng.zst`) to a plain DNG at `dst`, for sharing a copy of the RAW.
+/// The kept frame stays as it is. Returns the DNG's size.
+#[uniffi::export]
+pub fn unpack_kept_frame(src: String, dst: String) -> Result<u64, FfiError> {
+    let packed = std::fs::read(&src).map_err(|e| invalid(format!("{src}: {e}")))?;
+    let dng = zstd::stream::decode_all(packed.as_slice())
+        .map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+    std::fs::write(&dst, &dng).map_err(|e| FfiError::Buffer { msg: e.to_string() })?;
+    Ok(dng.len() as u64)
+}
+
 /// Copies RAW frames handed over as `AHardwareBuffer` handles (from `HardwareBuffers.use` in
 /// Kotlin). The caller keeps ownership of the handles and may close the images afterwards.
 #[uniffi::export]
@@ -1063,6 +1089,18 @@ mod tests {
                 String::new()
             )
             .is_err()
+        );
+        // Shared as a plain DNG: the size promised beforehand, the bytes of the kept frame.
+        let first = dir.join("00.dng.zst").to_string_lossy().into_owned();
+        let dng = dir.join("shared.dng");
+        let size = kept_frame_size(first.clone()).unwrap();
+        assert_eq!(
+            unpack_kept_frame(first, dng.to_string_lossy().into_owned()).unwrap(),
+            size
+        );
+        assert_eq!(
+            std::fs::read(&dng).unwrap(),
+            calotype_dng::write_dng_bytes(&frames[0])
         );
         std::fs::remove_dir_all(&dir).unwrap();
     }

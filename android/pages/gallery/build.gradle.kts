@@ -4,6 +4,7 @@ plugins {
 }
 
 dependencies {
+    implementation(project(":features:share-with-credentials"))
     implementation(project(":features:redevelop-photo"))
     implementation(project(":entities:burst"))
     implementation(project(":entities:photo"))

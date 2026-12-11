@@ -2,7 +2,6 @@
 package com.codeaiforge.calotype.pages.gallery.api
 
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.text.format.Formatter
 import androidx.activity.compose.BackHandler
@@ -23,6 +22,7 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.features.redevelopphoto.api.Redevelop
+import com.codeaiforge.calotype.features.sharewithcredentials.api.sendToShareSheet
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryFilters
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryScreen
 import com.codeaiforge.calotype.pages.gallery.ui.GallerySelection
@@ -151,7 +151,10 @@ private fun rememberSelection(
             onClose = { selected = emptySet() },
             actions =
             SelectionActions(
-                onShare = { shareAll(context, selected.mapNotNull { uris[Photo(it)] }) },
+                onShare = {
+                    val chosen = selected.mapNotNull { uris[Photo(it)] }
+                    sendToShareSheet(context, chosen, title = if (chosen.size == 1) "Share photo" else "Share ${chosen.size} photos")
+                },
                 onFreeKept = { confirmFree = true },
                 onDelete = {
                     val chosen = selected.map(::Photo)
@@ -205,16 +208,6 @@ private fun FreeKeptDialog(names: List<String>, onDismiss: () -> Unit, onConfirm
 }
 
 /** Shares [uris] in one go; each JPEG carries its Content Credentials. */
-private fun shareAll(context: Context, uris: List<Uri>) {
-    if (uris.isEmpty()) return
-    val send =
-        Intent(Intent.ACTION_SEND_MULTIPLE)
-            .setType("image/jpeg")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(uris))
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, if (uris.size == 1) "Share photo" else "Share ${uris.size} photos"))
-}
-
 /** Kept bursts for the banner and footer; null when nothing is kept. Blocking (file reads). */
 private fun keptSummary(context: Context): KeptSummary? {
     val all = KeptBursts.of(context.filesDir).all()

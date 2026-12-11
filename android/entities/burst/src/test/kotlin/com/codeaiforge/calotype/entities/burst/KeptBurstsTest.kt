@@ -37,6 +37,14 @@ class KeptBurstsTest {
     }
 
     @Test
+    fun frames_are_found_by_index_as_the_core_names_them() {
+        val b = keep("A", at = 1_000)
+        java.io.File(b.dir, "03.dng.zst").writeText("frame")
+        assertEquals("03.dng.zst", b.frame(3)?.name)
+        assertEquals(null, b.frame(4))
+    }
+
+    @Test
     fun lists_newest_first_and_sums_sizes() {
         keep("A", at = 1_000)
         keep("B", at = 2_000)

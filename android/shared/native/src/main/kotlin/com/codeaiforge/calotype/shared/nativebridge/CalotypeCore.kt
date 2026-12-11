@@ -11,7 +11,9 @@ import uniffi.calotype_ffi.FrameMeta
 import uniffi.calotype_ffi.GpuReport
 import uniffi.calotype_ffi.capabilities as ffiCapabilities
 import uniffi.calotype_ffi.ingestHardwareBuffers
+import uniffi.calotype_ffi.keptFrameSize as ffiKeptFrameSize
 import uniffi.calotype_ffi.loadKeptBurst
+import uniffi.calotype_ffi.unpackKeptFrame
 import uniffi.calotype_ffi.version as ffiVersion
 import uniffi.calotype_ffi.whatChanged
 
@@ -48,6 +50,14 @@ object CalotypeCore {
 
     /** Frames kept by [CopiedFrames.keepBurst], read back from [dir] for re-developing. */
     fun loadKept(dir: String, device: String): CopiedFrames = loadKeptBurst(dir, device)
+
+    /** A kept frame's size as a plain DNG, read from its header. */
+    fun keptFrameSize(frame: String): Long = ffiKeptFrameSize(frame).toLong()
+
+    /** A kept frame unpacked to a plain DNG at [dng], for sharing; the kept frame stays. */
+    fun unpackKept(frame: String, dng: String) {
+        unpackKeptFrame(frame, dng)
+    }
 
     /** What this pipeline version changes, for the re-develop screen. */
     val whatChanged: String get() = whatChanged()

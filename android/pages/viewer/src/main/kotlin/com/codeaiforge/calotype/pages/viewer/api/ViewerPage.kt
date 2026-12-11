@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.viewer.api
 
-import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -19,6 +17,7 @@ import androidx.compose.ui.unit.IntSize
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.features.sharewithcredentials.api.ShareFlow
 import com.codeaiforge.calotype.pages.viewer.ui.ViewerActions
 import com.codeaiforge.calotype.pages.viewer.ui.ViewerBars
 import com.codeaiforge.calotype.pages.viewer.ui.ViewerScreen
@@ -57,6 +56,7 @@ fun ViewerPage(photo: Photo, onBack: () -> Unit, onCompare: (Photo) -> Unit, onD
     var message by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var summaries by remember { mutableStateOf(mapOf<Photo, RecordSummary?>()) }
+    var sharing by remember { mutableStateOf<Photo?>(null) }
 
     ViewerScreen(
         bars = ViewerBars(current.title, summaries[current], pager.currentPage, photos.size, zoom),
@@ -64,7 +64,7 @@ fun ViewerPage(photo: Photo, onBack: () -> Unit, onCompare: (Photo) -> Unit, onD
         ViewerActions(
             onBack = onBack,
             onCompare = { onCompare(current) },
-            onShare = { share(context, library.jpeg(current)) },
+            onShare = { sharing = current },
             onDelete = {
                 scope.launch {
                     trashed = withContext(Dispatchers.IO) { library.trash(current) }
@@ -89,6 +89,7 @@ fun ViewerPage(photo: Photo, onBack: () -> Unit, onCompare: (Photo) -> Unit, onD
             }
         }
     }
+    sharing?.let { ShareFlow(it, onDone = { sharing = null }, onFailed = { m -> message = m }) }
 }
 
 /** One photo of the pager: fitted at [DISPLAY_SIDE], the full photo once zoomed past it. */
@@ -124,12 +125,4 @@ private fun PhotoPage(p: Photo, library: PhotoLibrary, onSummary: (Photo, Record
             }
         }
     )
-}
-
-private fun share(context: Context, uri: Uri?) {
-    uri ?: return
-    val send = Intent(
-        Intent.ACTION_SEND
-    ).setType("image/jpeg").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-    context.startActivity(Intent.createChooser(send, "Share photo"))
 }

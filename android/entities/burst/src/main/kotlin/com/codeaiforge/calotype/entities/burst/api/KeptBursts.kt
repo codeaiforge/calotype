@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.entities.burst.api
 
 import java.io.File
+import java.util.Locale
 import org.json.JSONObject
 
 /**
@@ -24,7 +25,10 @@ data class KeptBurst(
     val pipelineVersion: String,
     /** The camera that took it, for its lens calibration; null in bursts kept before 0.9. */
     val cameraId: String? = null
-)
+) {
+    /** Frame [index] as the core keeps it (`00.dng.zst`, …); null if it is not there. */
+    fun frame(index: Int): File? = File(dir, "%02d.dng.zst".format(Locale.ROOT, index)).takeIf(File::exists)
+}
 
 /** Kept bursts in app-private storage, `files/kept/<photo>/`. Not in the gallery, not backed up. */
 class KeptBursts(private val root: File) {
