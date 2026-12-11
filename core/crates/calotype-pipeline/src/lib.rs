@@ -370,6 +370,17 @@ pub fn develop(
             }),
         )
     });
+    rec.step("highlights", || {
+        (
+            (),
+            json!({
+                "clipped_share": calotype_finish::clipped_share(&rgb),
+                "method": "pixels near the sensor's white level blended towards neutral at their luminance, before tone",
+                "clip_start": calotype_finish::CLIP_START,
+                "clip_full": calotype_finish::CLIP_FULL,
+            }),
+        )
+    });
     let gain = rec.step("tone_global", || {
         let t = calotype_finish::tone_gain(&rgb, &colour, exposure(reference));
         (
@@ -424,7 +435,7 @@ pub fn develop(
         .as_ref()
         .zip(boost.filter(|&b| b > 1.0))
         .map(|(g, b)| (&g.weight, b));
-    let mut applies = vec!["white_balance_ccm", "tone_global"];
+    let mut applies = vec!["white_balance_ccm", "highlights", "tone_global"];
     if local.is_some() {
         applies.push("tone_skin");
     }
@@ -554,6 +565,7 @@ mod tests {
                 "normalize",
                 "demosaic",
                 "white_balance_ccm",
+                "highlights",
                 "tone_global",
                 "tone_local",
                 "encode",
@@ -584,6 +596,7 @@ mod tests {
                 "merge",
                 "demosaic",
                 "white_balance_ccm",
+                "highlights",
                 "tone_global",
                 "tone_local",
                 "encode",

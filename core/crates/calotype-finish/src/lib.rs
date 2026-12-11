@@ -275,6 +275,47 @@ pub fn luma(p: [f32; 3]) -> f32 {
     0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2]
 }
 
+/// Camera RGB (normalised, the sensor's white level is 1.0) from which a pixel counts as
+/// clipping, and at which it is fully clipped (#94). Where one channel reaches the white level the
+/// others are scaled past it by white balance, so a white window or lamp turns pink; such pixels
+/// are blended towards neutral at their own luminance instead (brightness kept, so no more
+/// pixels clip).
+pub const CLIP_START: f32 = 0.90;
+pub const CLIP_FULL: f32 = 0.98;
+
+/// How clipped a camera-RGB pixel is: 0 below [`CLIP_START`], 1 from [`CLIP_FULL`], smooth between.
+#[inline]
+pub fn clip_weight(p: &[f32; 3]) -> f32 {
+    let m = p[0].max(p[1]).max(p[2]);
+    let t = ((m - CLIP_START) / (CLIP_FULL - CLIP_START)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Share of every 7th pixel that is at least partly clipped (as [`tone_gain`] samples).
+pub fn clipped_share(img: &RgbF32Image) -> f32 {
+    let n = img.data.len().div_ceil(7).max(1);
+    let c = img
+        .data
+        .par_iter()
+        .step_by(7)
+        .filter(|p| clip_weight(p) > 0.0)
+        .count();
+    c as f32 / n as f32
+}
+
+/// [`Colour::apply`], with clipped pixels blended towards neutral at their luminance.
+#[inline]
+pub fn apply_clipped(colour: &Colour, p: &[f32; 3]) -> [f32; 3] {
+    let c = colour.apply(p);
+    let t = clip_weight(p);
+    if t > 0.0 {
+        let y = luma(c);
+        c.map(|v| v + (y - v) * t)
+    } else {
+        c
+    }
+}
+
 /// Where the highlight shoulder starts (linear, after the gain). 0.7 since #60: with 0.8 values
 /// above ~1.15 rendered as white; now they stay apart up to ~1.4 (fewer clipped highlights).
 pub const SHOULDER: f32 = 0.7;
@@ -330,7 +371,7 @@ pub fn finish_srgb16_local(
                 let mut g = boost_rows
                     .as_ref()
                     .map_or(gain, |(s, _, b)| gain * (1.0 + (b - 1.0) * s.at(&wr, x)));
-                let c = colour.apply(p);
+                let c = apply_clipped(colour, p);
                 if let Some((s, m)) = &ltm_rows {
                     g *= m.gain(s.at(&ar, x), s.at(&br, x), luma(c));
                 }
@@ -369,6 +410,25 @@ fn srgb_encode_fast(lut: &[f32; LUT_SIZE + 1], v: f32) -> f32 {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn clipped_pixels_turn_neutral_and_unclipped_keep_their_colour() {
+        // A camera whose white balance lifts red and blue above green.
+        let colour = Colour::new([0.6, 1.0, 0.5], &crate::mat_inv(&SRGB_TO_XYZ).unwrap());
+        let white = apply_clipped(&colour, &[1.0, 1.0, 1.0]);
+        assert!(
+            white[0] == white[1] && white[1] == white[2],
+            "clipped is neutral: {white:?}"
+        );
+        let raw_pink = colour.apply(&[1.0, 1.0, 1.0]);
+        assert!(
+            raw_pink[0] > raw_pink[1],
+            "without the fix it would be pink: {raw_pink:?}"
+        );
+        let mid = [0.3, 0.5, 0.2];
+        assert_eq!(apply_clipped(&colour, &mid), colour.apply(&mid));
+    }
+
     use super::*;
 
     #[test]
