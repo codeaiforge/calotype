@@ -10,7 +10,7 @@ import org.robolectric.RuntimeEnvironment
 
 /**
  * Privacy & legal says "Internet access: not requested" (docs/privacy/data-inventory.md).
- * Until an online feature is turned on (M9, behind consent), the merged manifest must not ask.
+ * v1 has no online feature (ADR-0022), so the merged manifest must not ask.
  */
 @RunWith(RobolectricTestRunner::class)
 class NoNetworkTest {

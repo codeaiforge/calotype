@@ -12,7 +12,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Face detection | On device, not stored, no identification | Never | Not biometric identification (no unique identification) |
 | Assist guidance and descriptions | On device (LiteRT face, landmark and expression models; measured light, colour and sharpness); not stored | Never | — ([ADR-0020](../adr/0020-assist-on-device.md)) |
 | Assist speech | Android text-to-speech, offline voices only; nothing stored | Never | — |
-| Online description (Assist) | — | Opt-in, per tap, one downscaled photo, no location | Explicit consent screen (canvas 17) |
+| Online description (Assist) | — | Not in v1: Assist describes on the phone only ([ADR-0022](../adr/0022-assist-on-device-only-v1.md)) | — |
 | Crash reports | — | Off by default; opt-in | Consent |
 | Location | EXIF only | Stripped on share by default | Pre-permission explanation (canvas 18) |
 
@@ -35,5 +35,5 @@ Neither exists yet, so the app requests no internet permission at all (checked b
 | Terms of Service (Google Play trader declaration) | https://calotype.codeaiforge.com/terms | to write |
 | Open-source licences screen | AboutLibraries Gradle plugin + `cargo about` for Rust ([ADR-0017](../adr/0017-licences-aboutlibraries-cargo-about.md)) | done (M7) |
 | "Delete all app data" action | `pages/legal` via `features/manage-storage`: app-private files, records and settings; gallery photos stay | done (M7) |
-| Online feature consent (canvas 17) | `pages/legal`, with `features/describe-scene` | M9 |
+| Online feature consent (canvas 17) | `pages/legal`, with `features/describe-scene` | later, with an online provider (#57, ADR-0022) |
 | Location explanation (canvas 18) | `pages/legal`, with location capture | not planned yet |

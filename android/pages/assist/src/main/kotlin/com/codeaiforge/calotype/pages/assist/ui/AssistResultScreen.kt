@@ -33,7 +33,7 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 
 /**
- * Figma screen 15, Assist — photo description. "Ask a question" needs the online path (#57) and
+ * Figma screen 15, Assist — photo description. "Ask a question" needs an online path (none in v1, ADR-0022) and
  * is not shown until it exists.
  */
 @Composable

@@ -6,7 +6,7 @@
 ## Context
 Assist (#38) speaks guidance toward a face, describes the live view and a saved photo, and can shoot
 on its own. Descriptions must be honest about doubt (SURE / NOT SURE) and must not leave the phone
-(ADR-0007); the online path (#57) stays a separate opt-in. BlazeFace (ADR-0018) gives boxes and six
+(ADR-0007); the online path (#57) stays a separate opt-in (not in v1, ADR-0022). BlazeFace (ADR-0018) gives boxes and six
 keypoints, enough to centre a face but not to tell a smile or closed eyes.
 
 ## Decision

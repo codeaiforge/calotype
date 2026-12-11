@@ -92,7 +92,7 @@ class AssistA11yTest {
         compose.onNodeWithText("Share").assertHeightIsAtLeast(64.dp)
         compose.onNodeWithText("Take another").assertHeightIsAtLeast(64.dp)
         compose.onNodeWithText("‹ Camera").assertHeightIsAtLeast(48.dp)
-        // Asking a question needs the online path (#57): not offered yet.
+        // Asking a question needs an online path: none in v1 (ADR-0022).
         compose.onNodeWithText("Ask a question").assertDoesNotExist()
         assertEquals(1, read)
     }

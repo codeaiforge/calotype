@@ -64,7 +64,7 @@ private val ledger =
 
 /**
  * Screen 16, Privacy & legal (Figma node 9:119). The privacy policy and terms links appear when
- * the hosted pages exist; "Online features" with the online description (M9).
+ * the hosted pages exist; "Online features" only with an online description (none in v1, ADR-0022).
  */
 @Composable
 fun LegalScreen(onBack: () -> Unit, onLicences: () -> Unit, onDeleteAll: () -> Unit, message: String? = null) {
