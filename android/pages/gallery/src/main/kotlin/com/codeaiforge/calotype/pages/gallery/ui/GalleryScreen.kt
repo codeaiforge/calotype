@@ -19,11 +19,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -34,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -41,6 +45,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.codeaiforge.calotype.shared.ui.R
 import com.codeaiforge.calotype.shared.ui.components.CalotypeDialog
 import com.codeaiforge.calotype.shared.ui.components.DialogTone
 import com.codeaiforge.calotype.shared.ui.components.PageTopBar
@@ -65,11 +70,12 @@ fun GalleryScreen(
     onRedevelop: () -> Unit = {},
     onFreeKept: () -> Unit = {},
     selection: GallerySelection? = null,
-    undo: UndoNotice? = null
+    undo: UndoNotice? = null,
+    trash: TrashEntry? = null
 ) {
     val selecting = selection?.active == true
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
-        if (selecting) SelectionTopBar(selection!!) else PageTopBar("Photos", onBack)
+        if (selecting) SelectionTopBar(selection!!) else PhotosTopBar(onBack, trash)
         if (kept != null && kept.redevelopable > 0) RedevelopBanner(kept, onRedevelop)
         if (tiles.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -98,6 +104,30 @@ fun GalleryScreen(
         } else {
             if (kept != null) StorageFooter(kept, onFreeKept)
             Spacer(Modifier.navigationBarsPadding())
+        }
+    }
+}
+
+/** Recently deleted: how many photos are in the trash, and opening it. */
+class TrashEntry(val count: Int, val onOpen: () -> Unit)
+
+/** "Photos" with, while the trash holds photos, a trash button to Recently deleted (screen 27). */
+@Composable
+private fun PhotosTopBar(onBack: () -> Unit, trash: TrashEntry?) {
+    Box(Modifier.fillMaxWidth()) {
+        PageTopBar("Photos", onBack)
+        if (trash != null && trash.count > 0) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier =
+                Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(end = 4.dp)
+                    .size(MinTouchTarget)
+                    .clickable(role = Role.Button, onClick = trash.onOpen)
+                    .semantics { contentDescription = "Recently deleted, ${trash.count} photos" }
+            ) { Icon(painterResource(R.drawable.ic_trash), contentDescription = null, tint = Color.Unspecified) }
         }
     }
 }

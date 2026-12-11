@@ -7,6 +7,7 @@ import android.text.format.DateUtils
 import com.codeaiforge.calotype.shared.storage.appFile
 import com.codeaiforge.calotype.shared.storage.appFiles
 import com.codeaiforge.calotype.shared.storage.deleteFromGallery
+import com.codeaiforge.calotype.shared.storage.deleteTrashedFromGallery
 import com.codeaiforge.calotype.shared.storage.galleryUri
 import com.codeaiforge.calotype.shared.storage.overwriteInGallery
 import com.codeaiforge.calotype.shared.storage.readFromGallery
@@ -14,6 +15,7 @@ import com.codeaiforge.calotype.shared.storage.saveAppBytes
 import com.codeaiforge.calotype.shared.storage.saveAppText
 import com.codeaiforge.calotype.shared.storage.saveJpegToGallery
 import com.codeaiforge.calotype.shared.storage.setTrashedInGallery
+import com.codeaiforge.calotype.shared.storage.trashedInGallery
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -48,6 +50,9 @@ data class Photo(val name: String) {
 
 /** A developed photo: its JPEG and ProcessingRecord. */
 class PhotoVersion(val jpeg: ByteArray, val recordJson: String)
+
+/** A photo in the system trash, and when the system deletes it for good (epoch ms). */
+class TrashedPhoto(val photo: Photo, val uri: Uri, val expiresAtMs: Long)
 
 /**
  * Where a photo's parts live: the JPEG in the phone's gallery (Pictures/Calotype), and in
@@ -84,11 +89,36 @@ class PhotoLibrary(private val context: Context) {
      * confirmation rule: recoverable actions get Undo, not a dialog). Returns its gallery entry
      * for [restore], or null if the gallery refused (the app no longer owns the file).
      *
-     * ponytail: the record and before image stay while the JPEG is in the trash, so Undo is
-     * instant; once the system empties the trash they are orphans of a few kB, not listed
-     * anywhere. Sweep them if storage use ever shows up.
+     * The record and before image stay while the JPEG is in the trash, so a restore is instant;
+     * [sweep] removes them once the system has deleted the JPEG.
      */
     fun trash(photo: Photo): Uri? = jpeg(photo)?.takeIf { setTrashedInGallery(context, it, trashed = true) }
+
+    /** Photos of this app in the system trash, newest deletion first (Recently deleted, #64). */
+    fun trashed(): List<TrashedPhoto> = trashedInGallery(context)
+        .filter { it.displayName.endsWith(JPEG_SUFFIX) }
+        .map { TrashedPhoto(Photo(it.displayName.removeSuffix(JPEG_SUFFIX)), it.uri, it.expiresAtMs) }
+        .sortedByDescending { it.expiresAtMs }
+
+    /** Deletes a trashed photo for good, with its record and before image. False if refused. */
+    fun deleteForGood(t: TrashedPhoto): Boolean {
+        if (!deleteTrashedFromGallery(context, t.uri)) return false
+        appFile(context, RECORDS, t.photo.recordName).delete()
+        before(t.photo).delete()
+        return true
+    }
+
+    /**
+     * Removes the record and before image of photos the system has deleted (expired from the
+     * trash, or deleted in another app); returns them so their kept bursts can go too.
+     */
+    fun sweep(): List<Photo> {
+        val inTrash = trashed().map { it.photo }.toSet()
+        return photos().filter { jpeg(it) == null && it !in inTrash }.onEach {
+            appFile(context, RECORDS, it.recordName).delete()
+            before(it).delete()
+        }
+    }
 
     /** Undoes [trash]. */
     fun restore(uri: Uri): Boolean = setTrashedInGallery(context, uri, trashed = false)
@@ -119,11 +149,12 @@ class PhotoLibrary(private val context: Context) {
         return true
     }
 
-    private val Photo.jpegName get() = "$name.jpg"
+    private val Photo.jpegName get() = "$name$JPEG_SUFFIX"
     private val Photo.recordName get() = "$name.json"
 
     private companion object {
         const val RECORDS = "records"
+        const val JPEG_SUFFIX = ".jpg"
         const val BEFORE = "before"
     }
 }

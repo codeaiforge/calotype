@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertWidthIsAtLeast
@@ -23,6 +24,7 @@ import com.codeaiforge.calotype.pages.gallery.ui.GallerySelection
 import com.codeaiforge.calotype.pages.gallery.ui.KeptSummary
 import com.codeaiforge.calotype.pages.gallery.ui.SelectionActions
 import com.codeaiforge.calotype.pages.gallery.ui.Tile
+import com.codeaiforge.calotype.pages.gallery.ui.TrashEntry
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -52,6 +54,18 @@ class GalleryA11yTest {
         compose.onNodeWithContentDescription("Photo, Today, 09:03").assertHeightIsAtLeast(MinTouchTarget).performClick()
         assertEquals("p3", opened)
         compose.onNodeWithContentDescription("Back").assertHeightIsAtLeast(MinTouchTarget)
+        compose.onAllNodesWithContentDescription("Recently deleted", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    fun trash_button_appears_while_the_trash_holds_photos() {
+        var opened = false
+        val tiles = (1..3).map { Tile("p$it", "Photo, Today, 09:0$it") { null } }
+        compose.setContent {
+            CalotypeTheme { GalleryScreen(tiles, onBack = {}, onOpen = {}, trash = TrashEntry(2) { opened = true }) }
+        }
+        compose.onNodeWithContentDescription("Recently deleted, 2 photos").assertWidthIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(opened)
     }
 
     @Test

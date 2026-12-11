@@ -26,6 +26,7 @@ import com.codeaiforge.calotype.pages.gallery.ui.GallerySelection
 import com.codeaiforge.calotype.pages.gallery.ui.KeptSummary
 import com.codeaiforge.calotype.pages.gallery.ui.SelectionActions
 import com.codeaiforge.calotype.pages.gallery.ui.Tile
+import com.codeaiforge.calotype.pages.gallery.ui.TrashEntry
 import com.codeaiforge.calotype.pages.gallery.ui.UndoNotice
 import com.codeaiforge.calotype.shared.gl.decodeImage
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
@@ -40,19 +41,21 @@ private const val TILE_SIDE = 504
 
 /** Screen 8: every photo Calotype took that is still in the gallery. */
 @Composable
-fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: () -> Unit = {}) {
+fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: () -> Unit = {}, onOpenTrash: () -> Unit = {}) {
     val context = LocalContext.current
     val library = remember { PhotoLibrary(context.applicationContext) }
     var photos by remember { mutableStateOf<List<Pair<Photo, Uri>>>(emptyList()) }
     var kept by remember { mutableStateOf<KeptSummary?>(null) }
     var refresh by remember { mutableIntStateOf(0) }
     var keptNames by remember { mutableStateOf(setOf<String>()) }
+    var trashCount by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(refresh) {
         // Photos deleted in another app have no gallery entry any more: leave them out.
         photos = withContext(Dispatchers.IO) { library.photos().mapNotNull { p -> library.jpeg(p)?.let { p to it } } }
         kept = withContext(Dispatchers.IO) { keptSummary(context) }
         keptNames = withContext(Dispatchers.IO) { KeptBursts.of(context.filesDir).all().map { it.photo }.toSet() }
+        trashCount = withContext(Dispatchers.IO) { library.trashed().size }
     }
     val tiles =
         photos.map { (photo, uri) ->
@@ -78,7 +81,8 @@ fun GalleryPage(onBack: () -> Unit, onOpenPhoto: (Photo) -> Unit, onRedevelop: (
             }
         },
         selection = sel.selection,
-        undo = sel.undo
+        undo = sel.undo,
+        trash = TrashEntry(trashCount, onOpenTrash)
     )
     sel.dialog()
 }

@@ -35,5 +35,6 @@ Neither exists yet, so the app requests no internet permission at all (checked b
 | Terms of Service (Google Play trader declaration) | https://calotype.codeaiforge.com/terms | to write |
 | Open-source licences screen | AboutLibraries Gradle plugin + `cargo about` for Rust ([ADR-0017](../adr/0017-licences-aboutlibraries-cargo-about.md)) | done (M7) |
 | "Delete all app data" action | `pages/legal` via `features/manage-storage`: app-private files, records and settings; gallery photos stay | done (M7) |
+| Recently deleted (canvas 27) | `pages/trash`: deleted photos sit in the system trash ~30 days, then Android deletes them; their records and kept raw frames go with them on the next visit. "Delete for good" and "Delete all" remove them at once | done (M10, #64) |
 | Online feature consent (canvas 17) | `pages/legal`, with `features/describe-scene` | later, with an online provider (#57, ADR-0022) |
 | Location explanation (canvas 18) | `pages/legal`, with location capture | not planned yet |

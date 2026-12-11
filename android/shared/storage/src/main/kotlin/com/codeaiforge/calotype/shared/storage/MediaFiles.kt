@@ -86,14 +86,3 @@ fun deleteAppFiles(context: Context) {
     context.filesDir.listFiles()?.forEach { it.deleteRecursively() }
     context.cacheDir.listFiles()?.forEach { it.deleteRecursively() }
 }
-
-/**
- * Moves a gallery entry this app created to the system trash, or back ([trashed] = false). The
- * system deletes trashed items for good after about 30 days. False if the system refuses.
- */
-fun setTrashedInGallery(context: Context, uri: Uri, trashed: Boolean): Boolean = try {
-    val values = ContentValues().apply { put(MediaStore.MediaColumns.IS_TRASHED, if (trashed) 1 else 0) }
-    context.contentResolver.update(uri, values, null, null) > 0
-} catch (_: SecurityException) {
-    false
-}

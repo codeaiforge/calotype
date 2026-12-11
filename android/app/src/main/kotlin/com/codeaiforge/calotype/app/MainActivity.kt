@@ -26,6 +26,7 @@ import com.codeaiforge.calotype.pages.onboarding.api.startScreen
 import com.codeaiforge.calotype.pages.redevelop.api.RedevelopPage
 import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
+import com.codeaiforge.calotype.pages.trash.api.TrashPage
 import com.codeaiforge.calotype.pages.viewer.api.ViewerPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -70,9 +71,11 @@ class MainActivity : ComponentActivity() {
                         GalleryPage(
                             onBack = { nav.popBackStack() },
                             onOpenPhoto = { nav.navigate("$VIEWER/${it.name}") },
-                            onRedevelop = { nav.navigate(REDEVELOP) }
+                            onRedevelop = { nav.navigate(REDEVELOP) },
+                            onOpenTrash = { nav.navigate(TRASH) }
                         )
                     }
+                    composable(TRASH) { TrashPage(onBack = { nav.popBackStack() }) }
                     composable(SETTINGS) {
                         SettingsPage(onBack = {
                             nav.popBackStack()
@@ -142,6 +145,7 @@ class MainActivity : ComponentActivity() {
         const val REVIEW = "review"
         const val VIEWER = "viewer"
         const val REDEVELOP = "redevelop"
+        const val TRASH = "trash"
         const val CALIBRATION = "calibration"
         const val ASSIST = "assist"
         const val ASSIST_RESULT = "assist-result"
