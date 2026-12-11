@@ -13,6 +13,8 @@ dependencies {
     implementation(project(":pages:calibration"))
     implementation(project(":pages:redevelop"))
     implementation(project(":pages:assist"))
+    implementation(project(":features:describe-scene"))
+    implementation(project(":shared:config"))
     implementation(project(":shared:ui"))
     implementation(project(":shared:camera"))
     implementation(libs.androidx.core.ktx)

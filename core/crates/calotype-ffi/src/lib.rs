@@ -446,6 +446,21 @@ pub fn fit_lens(views: Vec<BoardCorners>) -> Option<LensFit> {
     })
 }
 
+/// A JPEG decoded and shrunk so its longer side is at most `max_side` (Assist describes saved
+/// photos at the size it measures live views).
+#[uniffi::export]
+pub fn decode_jpeg(jpeg: Vec<u8>, max_side: u32) -> Result<PreviewImage, FfiError> {
+    let img = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+        .map_err(|e| invalid(e.to_string()))?
+        .thumbnail(max_side, max_side)
+        .into_rgb8();
+    Ok(PreviewImage {
+        width: img.width(),
+        height: img.height(),
+        rgb: img.into_raw(),
+    })
+}
+
 /// The key that signs Content Credentials (ADR-0010), implemented in Kotlin over an Android
 /// Keystore key: ECDSA P-256, SHA-256.
 #[uniffi::export(with_foreign)]
@@ -723,6 +738,21 @@ mod tests {
             ingest_hardware_buffers(vec![], vec![], "x".into()),
             Err(FfiError::InvalidInput { .. })
         ));
+    }
+
+    #[test]
+    fn decodes_a_jpeg_small() {
+        let img = image::RgbImage::from_pixel(400, 300, image::Rgb([200, 100, 50]));
+        let mut jpeg = Vec::new();
+        img.write_to(
+            &mut std::io::Cursor::new(&mut jpeg),
+            image::ImageFormat::Jpeg,
+        )
+        .unwrap();
+        let small = decode_jpeg(jpeg, 128).unwrap();
+        assert_eq!((small.width, small.height), (128, 96));
+        assert_eq!(small.rgb.len(), 128 * 96 * 3);
+        assert!(decode_jpeg(vec![1, 2, 3], 128).is_err());
     }
 
     #[test]

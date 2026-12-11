@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Assist — low-vision mode / icon/arrow-right (node 5:188), 34×34; rotated for other directions. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="34dp"
+    android:height="34dp"
+    android:viewportWidth="34"
+    android:viewportHeight="34">
+    <path android:pathData="M7.08333,17H26.9167" android:strokeWidth="3.68333" android:strokeColor="#000000" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M18.4167,8.5L26.9167,17L18.4167,25.5" android:strokeWidth="3.68333" android:strokeColor="#000000" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

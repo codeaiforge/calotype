@@ -9,6 +9,8 @@ import androidx.compose.ui.platform.LocalContext
 import com.codeaiforge.calotype.entities.burst.api.KEEP_DAYS
 import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.processingrecord.api.SHOW_RECORD_FLAG
+import com.codeaiforge.calotype.features.describescene.api.AssistSettings
+import com.codeaiforge.calotype.pages.settings.ui.Accessibility
 import com.codeaiforge.calotype.pages.settings.ui.LensRow
 import com.codeaiforge.calotype.pages.settings.ui.SettingsScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -18,6 +20,9 @@ import com.codeaiforge.calotype.shared.config.rememberFlag
 @Composable
 fun SettingsPage(onBack: () -> Unit, onPrivacy: () -> Unit, onCalibrate: () -> Unit = {}) {
     var showRecord by rememberFlag(SHOW_RECORD_FLAG, true)
+    var startInAssist by rememberFlag(AssistSettings.START_IN_ASSIST, false)
+    var spoken by rememberFlag(AssistSettings.SPOKEN_GUIDANCE, true)
+    var vibration by rememberFlag(AssistSettings.VIBRATION_CUES, true)
     val context = LocalContext.current
     val lens =
         remember {
@@ -32,6 +37,12 @@ fun SettingsPage(onBack: () -> Unit, onPrivacy: () -> Unit, onCalibrate: () -> U
         onPrivacy = onPrivacy,
         keepDays = KEEP_DAYS,
         lens = lens,
-        onCalibrate = onCalibrate
+        onCalibrate = onCalibrate,
+        accessibility = Accessibility(startInAssist, spoken, vibration),
+        onAccessibilityChange = {
+            startInAssist = it.startInAssist
+            spoken = it.spokenGuidance
+            vibration = it.vibrationCues
+        }
     )
 }

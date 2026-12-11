@@ -16,7 +16,7 @@ private const val PREVIEW_SIDE = 512u
 private const val HALF = 0.5f
 
 /**
- * The on-device models for a burst, shared by capture and re-develop: compiled once per process
+ * The on-device models, shared by capture, re-develop and Assist: compiled once per process
  * (seconds the first time) and run by one caller at a time.
  */
 object FrameModels {
@@ -24,6 +24,20 @@ object FrameModels {
     private var compiled: OnDeviceModels? = null
 
     private fun models(context: Context) = compiled ?: OnDeviceModels(context.applicationContext).also { compiled = it }
+
+    private var expressions: FaceExpressions? = null
+
+    /** Faces (and the skin mask) in one upright image, for Assist; same models and lock as photos. */
+    fun analyse(context: Context, image: RgbImage): Analysis = synchronized(lock) { models(context).analyse(image) }
+
+    /**
+     * Each face's expression (models/face-landmarks, models/face-expressions), compiled on first
+     * use; null for a face the landmark model does not confirm.
+     */
+    fun expressions(context: Context, image: RgbImage, faces: List<Face>): List<Expression?> = synchronized(lock) {
+        val model = expressions ?: FaceExpressions(context.applicationContext).also { expressions = it }
+        faces.map { model.of(image, it) }
+    }
 
     /** Compiles the models ahead of the first photo; failures are logged and retried later. */
     fun warmUp(context: Context) = synchronized(lock) {

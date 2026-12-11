@@ -81,6 +81,27 @@ object CalotypeType {
     /** Text/18 Semibold */
     val Text18Semibold = style(Inter, 18, FontWeight.SemiBold)
 
+    /** Assist (screens 5, 15): large, high-contrast text. Text/14 Bold: card labels ("SURE"). */
+    val Text14Bold = style(Inter, 14, FontWeight.Bold)
+
+    /** Text/17 Semibold: Assist buttons */
+    val Text17Semibold = style(Inter, 17, FontWeight.SemiBold)
+
+    /** Text/17 Bold: Assist's primary buttons */
+    val Text17Bold = style(Inter, 17, FontWeight.Bold)
+
+    /** Text/17 Regular, 22.95 line height: Assist's detail lines */
+    val Text17Body = style(Inter, 17, FontWeight.Normal).copy(lineHeight = 22.95.sp)
+
+    /** Text/20 Bold: Assist's title */
+    val Text20Bold = style(Inter, 20, FontWeight.Bold)
+
+    /** Text/20 Bold, 26 line height: Assist's sure description */
+    val Text20BoldBody = style(Inter, 20, FontWeight.Bold).copy(lineHeight = 26.sp)
+
+    /** Text/26 Bold, 31.2 line height: Assist's spoken guidance */
+    val Text26Bold = style(Inter, 26, FontWeight.Bold).copy(lineHeight = 31.2.sp)
+
     /** Space Grotesk 10 Regular: no Figma text style yet (Lens switcher focal lengths, node 2:84). */
     val Readout10Regular = style(SpaceGrotesk, 10, FontWeight.Normal)
 

@@ -75,6 +75,12 @@ object CalotypeColor {
     /** color/white */
     val White = Color(0xFFFFFFFF)
 
+    /** color/black: Assist's background */
+    val Black = Color(0xFF000000)
+
+    /** color/neutral/600: labels on Assist's white cards */
+    val Neutral600 = Color(0xFF4A4A4A)
+
     /** color/status/positive */
     val StatusPositive = Color(0xFF4ADE80)
 

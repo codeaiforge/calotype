@@ -31,8 +31,8 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 /**
  * Screen 9, Settings (Figma node 6:166). Only settings that already do something are shown. Under
  * Capture, "Keep raw frames for re-developing" shows the period (fixed at [keepDays] for now);
- * "Save RAW with every photo" and "Processing" arrive with their features, as do Lenses,
- * Accessibility, the Content Credentials switch, "Online features" and "Location in photos".
+ * "Save RAW with every photo" and "Processing" arrive with their features, as do the Content
+ * Credentials switch, "Online features" and "Location in photos".
  */
 @Composable
 fun SettingsScreen(
@@ -42,7 +42,9 @@ fun SettingsScreen(
     onPrivacy: () -> Unit = {},
     keepDays: Long = 7,
     lens: LensRow? = null,
-    onCalibrate: () -> Unit = {}
+    onCalibrate: () -> Unit = {},
+    accessibility: Accessibility? = null,
+    onAccessibilityChange: (Accessibility) -> Unit = {}
 ) {
     Column(
         Modifier
@@ -66,27 +68,37 @@ fun SettingsScreen(
             }
         }
         lens?.let { Section("Lenses") { LinkRow("Calibrate ultra-wide", it.detail, it.action, onCalibrate) } }
-        Section("Honesty") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp, end = 6.dp)
-            ) {
-                Text(
-                    "Show what was done to each photo",
-                    style = CalotypeType.Text14Regular,
-                    color = CalotypeColor.TextPrimary,
-                    modifier = Modifier.weight(1f)
-                )
-                CalotypeSwitch(showRecord, onShowRecordChange, label = "Show what was done to each photo")
+        Section("Honesty") { SwitchRow("Show what was done to each photo", showRecord, onShowRecordChange) }
+        accessibility?.let { a ->
+            Section("Accessibility") {
+                LinkRow("Assist mode", null, if (a.startInAssist) "On" else "Off") {
+                    onAccessibilityChange(a.copy(startInAssist = !a.startInAssist))
+                }
+                SwitchRow("Spoken guidance", a.spokenGuidance) { onAccessibilityChange(a.copy(spokenGuidance = it)) }
+                SwitchRow("Vibration cues", a.vibrationCues) { onAccessibilityChange(a.copy(vibrationCues = it)) }
             }
         }
         Section("Privacy") { LinkRow("Privacy & legal", "What leaves your phone: nothing by default", "Open", onPrivacy) }
     }
 }
 
-/** A row that opens something: title, detail under it, and the action in amber. */
+/** Settings › Accessibility (Figma node 6:166): Assist mode opens the app in Assist. */
+data class Accessibility(val startInAssist: Boolean, val spokenGuidance: Boolean, val vibrationCues: Boolean)
+
 @Composable
-private fun LinkRow(title: String, detail: String, action: String, onClick: () -> Unit) {
+private fun SwitchRow(title: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp, end = 6.dp)
+    ) {
+        Text(title, style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary, modifier = Modifier.weight(1f))
+        CalotypeSwitch(on, onChange, label = title)
+    }
+}
+
+/** A row that opens or changes something: title, detail under it, and the action in amber. */
+@Composable
+private fun LinkRow(title: String, detail: String?, action: String, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(
@@ -95,7 +107,7 @@ private fun LinkRow(title: String, detail: String, action: String, onClick: () -
     ) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(title, style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary)
-            Text(detail, style = CalotypeType.Text12Regular, color = CalotypeColor.TextSecondary)
+            detail?.let { Text(it, style = CalotypeType.Text12Regular, color = CalotypeColor.TextSecondary) }
         }
         Text(action, style = CalotypeType.Text14Regular, color = CalotypeColor.AccentDefault)
     }

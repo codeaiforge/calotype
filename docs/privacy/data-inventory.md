@@ -10,6 +10,8 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | C2PA signing key | Android Keystore (StrongBox when present); never exported. Its certificate is in app-private storage (`files/c2pa/`) | Never (only the certificate, inside shared photos) | — |
 | ML inference | On device (LiteRT) | Never | — |
 | Face detection | On device, not stored, no identification | Never | Not biometric identification (no unique identification) |
+| Assist guidance and descriptions | On device (LiteRT face, landmark and expression models; measured light, colour and sharpness); not stored | Never | — ([ADR-0020](../adr/0020-assist-on-device.md)) |
+| Assist speech | Android text-to-speech, offline voices only; nothing stored | Never | — |
 | Online description (Assist) | — | Opt-in, per tap, one downscaled photo, no location | Explicit consent screen (canvas 17) |
 | Crash reports | — | Off by default; opt-in | Consent |
 | Location | EXIF only | Stripped on share by default | Pre-permission explanation (canvas 18) |

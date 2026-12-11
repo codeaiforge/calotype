@@ -9,9 +9,11 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 
 | Page | Holds |
 |---|---|
-| Screens | Screens 1–18, one frame each, named `<page slice> — <number> · <title>` |
+| Screens | Screens 1–18 and 25–44 (41–44 marked “later”), one frame each, named `<page slice> — <number> · <title>` |
 | Components | Shared components, mapped to widgets and `shared/ui`; also holds screens 19–23 (confirmations and undo) and the confirmation rule |
 | Read me | Designer notes (empty at 2026-12-09) |
+
+The Screens page also holds the designer's [Decisions — library, interactions, system](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-726) note for screens 25–44.
 
 ## Screens
 
@@ -41,6 +43,26 @@ Read frames with the Figma MCP tools (`get_design_context` on the node id, `get_
 | 22 | [Stop calibration](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-278) | calibration (confirm cancel) |
 | 23 | [Use new versions → Undo](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=17-367) | redevelop (applied, undo) |
 | 24 | [Front camera (selfie)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=21-154) | viewfinder (front camera) |
+| 25 | [Photo viewer (100% detail)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=37-107) | viewer |
+| 26 | [Select photos](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=37-159) | gallery (select) |
+| 27 | [Recently deleted](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=37-267) | trash |
+| 28 | [Storage (kept raw frames)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=37-303) | storage |
+| 29 | [Share options](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=37-353) | viewer (share) |
+| 30 | [Tap to focus, AE/AF lock](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=38-128) | viewfinder (focus lock) |
+| 31 | [Zoom (honest past 2×)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=38-235) | viewfinder (zoom) |
+| 32 | [Self-timer countdown](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=38-360) | viewfinder (timer) |
+| 33 | [Photo options (aspect, timer, resolution)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=38-461) | viewfinder (options) |
+| 34 | [Portrait (labelled blur)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=38-575) | viewfinder (portrait) |
+| 35 | [Opened from the lock screen](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-391) | viewfinder (locked) |
+| 36 | [Camera in use by another app](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-491) | onboarding (camera busy) |
+| 37 | [Frames could not be combined](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-504) | review (merge failed) |
+| 38 | [This phone does not give apps RAW](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-565) | onboarding (no RAW) |
+| 39 | [Edit in another app](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-582) | review (edit) |
+| 40 | [Calotype Pro (one-time unlock)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-686) | pro |
+| 41 | [Video recording (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-454) | viewfinder (video) |
+| 42 | [Quick Settings tile + home widget (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-559) | system |
+| 43 | [How Calotype works (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-598) | help |
+| 44 | [Assist voice & haptics (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-619) | assist (voice settings) |
 
 ## Components
 

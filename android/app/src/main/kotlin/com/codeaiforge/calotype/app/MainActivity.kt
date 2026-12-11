@@ -3,12 +3,18 @@ package com.codeaiforge.calotype.app
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.navigation.NavGraphBuilder
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.codeaiforge.calotype.entities.photo.api.Photo
+import com.codeaiforge.calotype.features.describescene.api.AssistSettings
+import com.codeaiforge.calotype.pages.assist.api.AssistPage
+import com.codeaiforge.calotype.pages.assist.api.AssistResultPage
 import com.codeaiforge.calotype.pages.calibration.api.CalibrationPage
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
@@ -22,6 +28,7 @@ import com.codeaiforge.calotype.pages.review.api.ReviewPage
 import com.codeaiforge.calotype.pages.settings.api.SettingsPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
 import com.codeaiforge.calotype.shared.camera.CameraController
+import com.codeaiforge.calotype.shared.config.readFlag
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 
 /** App layer: hosts navigation between pages. */
@@ -33,12 +40,7 @@ class MainActivity : ComponentActivity() {
         // viewfinder asks for access.
         CameraController.get(this).start()
         enableEdgeToEdge()
-        val start =
-            when (startScreen(this)) {
-                StartScreen.Viewfinder -> VIEWFINDER
-                StartScreen.FirstLaunch -> FIRST_LAUNCH
-                StartScreen.CameraOff -> CAMERA_OFF
-            }
+        val start = startRoute()
         setContent {
             CalotypeTheme {
                 val nav = rememberNavController()
@@ -56,8 +58,13 @@ class MainActivity : ComponentActivity() {
                         CameraOffPage(onGranted = { replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
                     }
                     composable(VIEWFINDER) {
-                        ViewfinderPage(onOpenPhotos = { nav.navigate(PHOTOS) }, onOpenSettings = { nav.navigate(SETTINGS) })
+                        ViewfinderPage(
+                            onOpenPhotos = { nav.navigate(PHOTOS) },
+                            onOpenSettings = { nav.navigate(SETTINGS) },
+                            onOpenAssist = { nav.navigate(ASSIST) }
+                        )
                     }
+                    assist(nav)
                     composable(PHOTOS) {
                         GalleryPage(
                             onBack = { nav.popBackStack() },
@@ -90,6 +97,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Onboarding until the camera question is answered; then the viewfinder, or Assist in "Assist mode". */
+    private fun startRoute() = when (startScreen(this)) {
+        StartScreen.Viewfinder -> if (readFlag(this, AssistSettings.START_IN_ASSIST, false)) ASSIST else VIEWFINDER
+        StartScreen.FirstLaunch -> FIRST_LAUNCH
+        StartScreen.CameraOff -> CAMERA_OFF
+    }
+
+    /** Assist (screens 5, 15). Opened at start ("Assist mode"), Back leads to the viewfinder, not out. */
+    private fun NavGraphBuilder.assist(nav: NavHostController) {
+        composable(ASSIST) {
+            BackHandler(enabled = nav.previousBackStackEntry == null) { nav.navigate(VIEWFINDER) { popUpTo(0) } }
+            AssistPage(onSaved = { nav.navigate("$ASSIST_RESULT/${it.name}") })
+        }
+        composable("$ASSIST_RESULT/{$NAME}") { entry ->
+            val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
+            AssistResultPage(photo, onBack = { nav.popBackStack() }, onTakeAnother = { nav.popBackStack() })
+        }
+    }
+
     private companion object {
         const val VIEWFINDER = "viewfinder"
         const val FIRST_LAUNCH = "first-launch"
@@ -101,6 +127,8 @@ class MainActivity : ComponentActivity() {
         const val REVIEW = "review"
         const val REDEVELOP = "redevelop"
         const val CALIBRATION = "calibration"
+        const val ASSIST = "assist"
+        const val ASSIST_RESULT = "assist-result"
         const val NAME = "name"
     }
 }

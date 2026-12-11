@@ -86,6 +86,8 @@ internal fun ViewfinderScreen(
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) { bottom() }
+        Box(Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) { bottom() }
+        }
     }
 }

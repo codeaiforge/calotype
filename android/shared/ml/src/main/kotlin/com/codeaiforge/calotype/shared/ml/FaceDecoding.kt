@@ -5,8 +5,19 @@ import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 
-/** A face box in 0..=1 coordinates of the whole image, with the detector's score. */
-data class Face(val x0: Float, val y0: Float, val x1: Float, val y1: Float, val score: Float)
+/**
+ * A face box in 0..=1 coordinates of the whole image, with the detector's score, and the eyes
+ * (BlazeFace keypoints 0 and 1: the person's right eye, then left) in the same coordinates.
+ */
+data class Face(
+    val x0: Float,
+    val y0: Float,
+    val x1: Float,
+    val y1: Float,
+    val score: Float,
+    val rightEye: Pair<Float, Float>? = null,
+    val leftEye: Pair<Float, Float>? = null
+)
 
 /** BlazeFace short range (models/face-detector): 128×128 input, 896 anchors, 16 values each. */
 internal object BlazeFaceShortRange {
@@ -41,6 +52,9 @@ private const val SCORE_CLIP = 100f
 private const val MIN_SCORE = 0.5f
 private const val MAX_OVERLAP = 0.3f
 
+/** Where the keypoints start among a face's 16 values (after the box). */
+private const val KEYPOINTS = 4
+
 /**
  * Decodes BlazeFace's raw outputs into faces in 0..=1 coordinates of the original image, undoing
  * the letterbox [placement]; overlapping boxes are merged by non-maximum suppression.
@@ -62,7 +76,10 @@ internal fun decodeFaces(regressors: FloatArray, scores: FloatArray, placement: 
             // Input-tensor 0..1 coordinates back to the image's own 0..1 coordinates.
             fun ux(v: Float) = ((v * n - placement.offsetX) / (n - 2 * placement.offsetX)).coerceIn(0f, 1f)
             fun uy(v: Float) = ((v * n - placement.offsetY) / (n - 2 * placement.offsetY)).coerceIn(0f, 1f)
-            Face(ux(cx - w / 2), uy(cy - h / 2), ux(cx + w / 2), uy(cy + h / 2), score)
+
+            // Keypoints follow the box: x, y per point, offset from the anchor like the centre.
+            fun keypoint(k: Int) = ux(regressors[r + KEYPOINTS + 2 * k] / n + ax) to uy(regressors[r + KEYPOINTS + 2 * k + 1] / n + ay)
+            Face(ux(cx - w / 2), uy(cy - h / 2), ux(cx + w / 2), uy(cy + h / 2), score, keypoint(0), keypoint(1))
         }
     val kept = mutableListOf<Face>()
     for (f in candidates.sortedByDescending { it.score }) if (kept.none { iou(it, f) > MAX_OVERLAP }) kept += f

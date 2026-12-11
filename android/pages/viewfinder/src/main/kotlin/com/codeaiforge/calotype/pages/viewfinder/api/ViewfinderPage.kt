@@ -50,6 +50,7 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.widgets.lensswitcher.api.LensOption
 import com.codeaiforge.calotype.widgets.lensswitcher.api.LensSwitcher
+import com.codeaiforge.calotype.widgets.modestrip.api.ModeStrip
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,7 +61,7 @@ import kotlinx.coroutines.withContext
  * which is the cold-start budget's end point (docs/performance-budgets.md).
  */
 @Composable
-fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {}) {
+fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {}, onOpenAssist: () -> Unit = {}) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val access = rememberCameraAccess()
@@ -91,6 +92,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         message = message,
         action = action,
         bottom = {
+            ModeStrip(listOf(PHOTO, ASSIST), active = PHOTO, onSelect = { if (it == ASSIST) onOpenAssist() })
             ShutterBar(
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
                 status = statusText(captureStatus) ?: FRONT_CAPTION.takeIf { facing == Facing.Front },
@@ -193,6 +195,8 @@ private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, Image
 
 /** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
 private const val MIN_FRAMES = 4
+private const val PHOTO = "Photo"
+private const val ASSIST = "Assist"
 private const val MS_PER_S = 1000.0
 
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */
