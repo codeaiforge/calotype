@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.gallery.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -34,12 +36,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.shared.ui.components.CalotypeDialog
 import com.codeaiforge.calotype.shared.ui.components.DialogTone
 import com.codeaiforge.calotype.shared.ui.components.PageTopBar
+import com.codeaiforge.calotype.shared.ui.components.UndoSnackbar
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
@@ -48,7 +53,8 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 /**
  * Screen 8, Photos (Figma node 6:104): a 3-column grid of 126 dp tiles with 3 dp gaps, newest
  * first, under the re-develop banner (6:119) when kept photos can be re-developed, and over the
- * kept-frames footer (6:163). The filters (Night, RAW, Assist) arrive with their features.
+ * kept-frames footer (6:163). The filters (Night, RAW, Assist) arrive with their features (#68).
+ * Long-press starts [selection] (screen 26); [undo] offers Undo after photos were deleted.
  */
 @Composable
 fun GalleryScreen(
@@ -57,10 +63,13 @@ fun GalleryScreen(
     onOpen: (String) -> Unit,
     kept: KeptSummary? = null,
     onRedevelop: () -> Unit = {},
-    onFreeKept: () -> Unit = {}
+    onFreeKept: () -> Unit = {},
+    selection: GallerySelection? = null,
+    undo: UndoNotice? = null
 ) {
+    val selecting = selection?.active == true
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
-        PageTopBar("Photos", onBack)
+        if (selecting) SelectionTopBar(selection!!) else PageTopBar("Photos", onBack)
         if (kept != null && kept.redevelopable > 0) RedevelopBanner(kept, onRedevelop)
         if (tiles.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -81,22 +90,46 @@ fun GalleryScreen(
             contentPadding = PaddingValues(start = 3.dp, end = 3.dp, top = 8.dp, bottom = 3.dp),
             modifier = Modifier.weight(1f).fillMaxWidth()
         ) {
-            items(tiles, key = { it.key }) { tile ->
-                Box(
-                    Modifier
-                        .aspectRatio(1f)
-                        .background(CalotypeColor.BorderDefault)
-                        .clickable(role = Role.Button) { onOpen(tile.key) }
-                        .semantics { contentDescription = tile.label }
-                ) {
-                    tile.thumbnail()?.let {
-                        Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                    }
+            items(tiles, key = { it.key }) { tile -> PhotoTile(tile, selection, onOpen) }
+        }
+        undo?.let { UndoSnackbar(it.message, onUndo = it.onUndo, onTimeout = it.onTimeout, modifier = Modifier.padding(16.dp)) }
+        if (selecting) {
+            SelectionBar(selection!!)
+        } else {
+            if (kept != null) StorageFooter(kept, onFreeKept)
+            Spacer(Modifier.navigationBarsPadding())
+        }
+    }
+}
+
+/** "N photos moved to trash" with Undo, after a deletion. */
+class UndoNotice(val message: String, val onUndo: () -> Unit, val onTimeout: () -> Unit)
+
+/** One tile: opens the photo, or toggles it while selecting; long-press starts selecting. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PhotoTile(tile: Tile, selection: GallerySelection?, onOpen: (String) -> Unit) {
+    val selecting = selection?.active == true
+    val selected = selection?.keys?.contains(tile.key) == true
+    Box(
+        Modifier
+            .aspectRatio(1f)
+            .background(CalotypeColor.BorderDefault)
+            .combinedClickable(
+                role = Role.Button,
+                onLongClickLabel = "Select",
+                onLongClick = selection?.let { s -> { s.onToggle(tile.key) } },
+                onClick = { if (selecting) selection!!.onToggle(tile.key) else onOpen(tile.key) }
+            ).semantics {
+                contentDescription = tile.label
+                if (selecting) {
+                    this.selected = selected
+                    stateDescription = if (selected) "Selected" else "Not selected"
                 }
             }
-        }
-        if (kept != null) StorageFooter(kept, onFreeKept)
-        Spacer(Modifier.navigationBarsPadding())
+    ) {
+        tile.thumbnail()?.let { Image(it, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()) }
+        if (selecting) SelectionMarks(selected)
     }
 }
 

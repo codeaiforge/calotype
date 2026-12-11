@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: icon/check (node 37:224), 16×16. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="16dp"
+    android:height="16dp"
+    android:viewportWidth="16"
+    android:viewportHeight="16">
+    <path android:pathData="M3.33333 8L6.66667 11.3333L12.6667 4.66667" android:strokeWidth="2.6" android:strokeColor="#0B0B0C" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

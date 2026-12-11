@@ -1,20 +1,33 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.gallery
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import com.codeaiforge.calotype.pages.gallery.ui.GalleryScreen
+import com.codeaiforge.calotype.pages.gallery.ui.GallerySelection
 import com.codeaiforge.calotype.pages.gallery.ui.KeptSummary
+import com.codeaiforge.calotype.pages.gallery.ui.SelectionActions
 import com.codeaiforge.calotype.pages.gallery.ui.Tile
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,6 +52,46 @@ class GalleryA11yTest {
         compose.onNodeWithContentDescription("Photo, Today, 09:03").assertHeightIsAtLeast(MinTouchTarget).performClick()
         assertEquals("p3", opened)
         compose.onNodeWithContentDescription("Back").assertHeightIsAtLeast(MinTouchTarget)
+    }
+
+    @Test
+    fun selection_state_is_announced_and_actions_are_large() {
+        val tiles = (1..6).map { Tile("p$it", "Photo, Today, 09:0$it") { null } }
+        var selected by mutableStateOf(setOf<String>())
+        compose.setContent {
+            CalotypeTheme {
+                GalleryScreen(
+                    tiles,
+                    onBack = {},
+                    onOpen = {},
+                    selection =
+                    GallerySelection(
+                        keys = selected,
+                        keptSelected = 0,
+                        onToggle = { k -> selected = if (k in selected) selected - k else selected + k },
+                        onAll = { selected = tiles.map { it.key }.toSet() },
+                        onClose = { selected = emptySet() },
+                        actions = SelectionActions(onShare = {}, onFreeKept = {}, onDelete = {})
+                    )
+                )
+            }
+        }
+        compose.onAllNodesWithContentDescription(tiles[0].label)[0].performTouchInput { longClick() }
+        compose.onNodeWithText("1 selected").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription(tiles[0].label)[0]
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        compose.onAllNodesWithContentDescription(tiles[1].label)[0].performClick()
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Selected"))
+        compose.onNodeWithText("2 selected").assertIsDisplayed()
+        for (label in listOf("Share", "Free raw frames", "Delete", "Select all")) {
+            compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)
+        }
+        compose.onNodeWithContentDescription("Stop selecting").assertWidthIsAtLeast(MinTouchTarget)
+        compose.onRoot().captureRoboImage("src/test/screenshots/gallery-select-26.png")
+        compose.onNodeWithText("Select all").performClick()
+        assertEquals(tiles.size, selected.size)
+        compose.onNodeWithContentDescription("Stop selecting").performClick()
+        assertTrue(selected.isEmpty())
     }
 
     @Test

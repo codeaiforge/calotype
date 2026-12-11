@@ -9,4 +9,5 @@ dependencies {
     implementation(project(":entities:photo"))
     implementation(project(":shared:native"))
     implementation(project(":shared:gl"))
+    implementation(libs.androidx.activity.compose)
 }
