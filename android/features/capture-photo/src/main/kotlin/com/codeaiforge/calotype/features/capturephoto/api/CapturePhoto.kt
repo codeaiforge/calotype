@@ -125,7 +125,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             // The app is portrait-only: the sensor orientation turns the image upright.
             val rotation = camera.sensorOrientation.toUShort()
             copied.use { frames ->
-                val ml = FrameModels.analyse(appContext, frames, rotation)
+                val ml = FrameModels.analyseLater(appContext, frames, rotation)
                 val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()

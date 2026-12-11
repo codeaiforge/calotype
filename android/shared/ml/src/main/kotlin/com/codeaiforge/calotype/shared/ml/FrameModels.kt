@@ -4,9 +4,11 @@ package com.codeaiforge.calotype.shared.ml
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import java.util.concurrent.CompletableFuture
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.FaceRect
 import uniffi.calotype_ffi.MlInputs
+import uniffi.calotype_ffi.MlSource
 import uniffi.calotype_ffi.ModelInfo
 
 private const val TAG = "CalotypeModels"
@@ -43,6 +45,17 @@ object FrameModels {
     fun warmUp(context: Context) = synchronized(lock) {
         runCatching { models(context) }.onFailure { Log.w(TAG, "model warm-up failed", it) }
         Unit
+    }
+
+    /**
+     * [analyse] started now on a background thread; develop asks for the result after merge, so
+     * the models (GPU) run while the frames are aligned (CPU) instead of before (#93).
+     */
+    fun analyseLater(context: Context, frames: CopiedFrames, rotation: UShort): MlSource {
+        val found = CompletableFuture.supplyAsync { analyse(context, frames, rotation) }
+        return object : MlSource {
+            override fun get(): MlInputs? = found.join()
+        }
     }
 
     /**

@@ -27,13 +27,14 @@ calotype-finish = { workspace = true }
 calotype-image = { workspace = true }
 calotype-pipeline = { workspace = true }
 image = { workspace = true }
+rayon = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 uniffi = { workspace = true }
 zstd = { workspace = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-ndk-sys = { workspace = true }
+ndk-sys = { workspace = true, features = ["bitmap"] }
 jni-sys = { workspace = true }
 
 # This crate reaches HardwareBuffer memory and the JVM, so unsafe is allowed here, and every

@@ -84,7 +84,7 @@ class Redevelop private constructor(context: Context) {
                 CalotypeCore.loadKept(burst.dir.path, burst.device).use { frames ->
                     frames.develop(
                         rotation,
-                        FrameModels.analyse(appContext, frames, rotation),
+                        FrameModels.analyseLater(appContext, frames, rotation),
                         lenses.get(burst.cameraId)?.let {
                             LensCorrection(it.k1, it.k2)
                         }

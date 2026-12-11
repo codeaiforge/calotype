@@ -698,6 +698,7 @@ dependencies = [
  "image",
  "jni-sys 0.3.1",
  "ndk-sys",
+ "rayon",
  "serde_json",
  "thiserror 2.0.21",
  "uniffi",

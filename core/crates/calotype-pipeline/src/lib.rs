@@ -250,6 +250,16 @@ pub fn develop(
     aux: &AuxInputs,
     settings: &Settings,
 ) -> Result<Developed, DevelopError> {
+    develop_late(burst, || aux.clone(), settings)
+}
+
+/// [`develop`], asking for the models' findings only after merge, when they are first needed:
+/// the app runs the models on the GPU while align runs on the CPU (#93).
+pub fn develop_late(
+    burst: &[RawFrame],
+    aux: impl FnOnce() -> AuxInputs,
+    settings: &Settings,
+) -> Result<Developed, DevelopError> {
     let first = burst.first().ok_or(DevelopError::EmptyBurst)?;
     if burst.iter().any(|f| {
         f.data.width != first.data.width || f.data.height != first.data.height || f.cfa != first.cfa
@@ -264,7 +274,7 @@ pub fn develop(
         exposure_ns: first.exposure_ns,
         iso: first.iso,
         steps: Vec::new(),
-        ml_models: aux.models.clone(),
+        ml_models: Vec::new(),
         generative: false,
         device: first.device.clone(),
     };
@@ -339,6 +349,8 @@ pub fn develop(
             json!({ "method": "malvar-he-cutler", "cfa": reference.cfa }),
         )
     });
+    let aux = aux();
+    rec.ml_models = aux.models.clone();
     // Masks in the sensor's orientation, for white balance, tone and sharpening.
     let guides = aux
         .skin

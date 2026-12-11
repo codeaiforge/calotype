@@ -254,3 +254,21 @@ Same method as above ([ADR-0021](adr/0021-local-tone-mapping.md)); the first sho
 
 Local tone mapping costs about 250 ms on the phone (about 70 ms on the desktop). Develop is still
 over the 4.5 s budget, as before this change (#93). Peak native heap 563–564 MB.
+
+### Redmi Note 14 5G, 2026-12-11 (#93, JPEG encoder and models during align)
+Build `:app:assembleBenchmark`, back camera, 12 × 12 MP, six shots 13 s apart, first left out.
+
+| | jpeg step | Develop total (settled) |
+|---|---|---|
+| Rust `image` encoder (one core) | 450–1,140 ms | 4.70–5.16 s |
+| Android `AndroidBitmap_compress` (libjpeg-turbo, NEON) | 295–600 ms | — |
+| + models run during align (`MlSource`, asked for after merge) | — | 4.36–5.17 s over four runs |
+
+The models now take 350–490 ms instead of ~300 ms, because they share the CPU with align, but they
+no longer add to develop. Turning the photo upright while converting it for the JPEG was tried
+and dropped: the rotated reads cost what the separate orient step does (~150 ms).
+
+**Run-to-run spread is ±0.4 s** for the same code (align alone 1.22–1.56 s with the thermal status
+at 0), larger than these savings. The 4.5 s budget is met on some runs and not on others. Closing
+the gap is tracked in #96 (fewer frames when the light allows) and #95 (a photo on screen within
+0.5 s while develop finishes).

@@ -224,12 +224,36 @@ fn develop_frames(
     rotation_degrees: u16,
     max_side: Option<u32>,
 ) -> Result<DevelopResult, FfiError> {
+    develop_frames_late(burst, || Ok(aux.clone()), rotation_degrees, max_side)
+}
+
+/// [`develop_frames`] with the models' findings asked for after merge.
+fn develop_frames_late(
+    burst: &[RawFrame],
+    aux: impl FnOnce() -> Result<AuxInputs, FfiError>,
+    rotation_degrees: u16,
+    max_side: Option<u32>,
+) -> Result<DevelopResult, FfiError> {
     let settings = Settings {
         rotation_degrees,
         ..Settings::default()
     };
-    let mut dev = calotype_pipeline::develop(burst, aux, &settings)
-        .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    // A malformed mask from the app is an error; it is reported after the develop.
+    let mut late_error = None;
+    let mut dev = calotype_pipeline::develop_late(
+        burst,
+        || {
+            aux().unwrap_or_else(|e| {
+                late_error = Some(e);
+                AuxInputs::default()
+            })
+        },
+        &settings,
+    )
+    .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    if let Some(e) = late_error {
+        return Err(e);
+    }
     // Downscaling and JPEG encoding are a step too: the record's times add up to the develop.
     let started = std::time::Instant::now();
     let longer = dev.image.width.max(dev.image.height);
@@ -239,21 +263,10 @@ fn develop_frames(
     } else {
         dev.image
     };
-    let (w, h) = (image.width as u32, image.height as u32);
-    let rgb8: Vec<u8> = image
-        .data
-        .iter()
-        .flat_map(|p| p.map(|v| (v >> 8) as u8))
-        .collect();
-    let buf = image::RgbImage::from_raw(w, h, rgb8).ok_or_else(|| FfiError::Develop {
-        msg: "image buffer".into(),
-    })?;
-    let mut jpeg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
-        .encode_image(&buf)
-        .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    let (jpeg, encoder, w, h) = encode_jpeg(&image, JPEG_QUALITY)?;
     let mut params = serde_json::Map::new();
-    params.insert("quality".into(), 95.into());
+    params.insert("quality".into(), JPEG_QUALITY.into());
+    params.insert("encoder".into(), encoder.into());
     params.insert("downscale_factor".into(), factor.into());
     dev.record.steps.push(calotype_pipeline::Step {
         name: "jpeg".into(),
@@ -268,6 +281,105 @@ fn develop_frames(
         jpeg,
         record_json,
     })
+}
+
+const JPEG_QUALITY: u8 = 95;
+
+/// 8-bit pixels of `img`, `alpha` adding an opaque fourth channel.
+fn to_8bit(img: &calotype_image::Rgb16Image, alpha: bool) -> Vec<u8> {
+    use rayon::prelude::*;
+    let n = if alpha { 4 } else { 3 };
+    let mut out = vec![0u8; img.data.len() * n];
+    out.par_chunks_mut(n * 4096)
+        .zip(img.data.par_chunks(4096))
+        .for_each(|(o, p)| {
+            for (px, p) in o.chunks_exact_mut(n).zip(p) {
+                px[0] = (p[0] >> 8) as u8;
+                px[1] = (p[1] >> 8) as u8;
+                px[2] = (p[2] >> 8) as u8;
+                if alpha {
+                    px[3] = 255;
+                }
+            }
+        });
+    out
+}
+
+/// The photo as a JPEG, which encoder made it, and its size. On Android: the platform's encoder
+/// (`AndroidBitmap_compress`, libjpeg-turbo with NEON, #93); elsewhere, or if that fails: the
+/// `image` crate's.
+fn encode_jpeg(
+    img: &calotype_image::Rgb16Image,
+    quality: u8,
+) -> Result<(Vec<u8>, &'static str, u32, u32), FfiError> {
+    let (w, h) = (img.width, img.height);
+    #[cfg(target_os = "android")]
+    if let Some(j) = android_jpeg::encode(&to_8bit(img, true), w, h, quality) {
+        return Ok((
+            j,
+            "android platform (AndroidBitmap_compress)",
+            w as u32,
+            h as u32,
+        ));
+    }
+    let buf =
+        image::RgbImage::from_raw(w as u32, h as u32, to_8bit(img, false)).ok_or_else(|| {
+            FfiError::Develop {
+                msg: "image buffer".into(),
+            }
+        })?;
+    let mut jpeg = Vec::new();
+    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, quality)
+        .encode_image(&buf)
+        .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    Ok((jpeg, "image crate", w as u32, h as u32))
+}
+
+#[cfg(target_os = "android")]
+mod android_jpeg {
+    use ndk_sys::{
+        ADataSpace, ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE, AndroidBitmap_compress,
+        AndroidBitmapCompressFormat, AndroidBitmapFormat, AndroidBitmapInfo,
+    };
+    use std::os::raw::c_void;
+
+    unsafe extern "C" fn write(ctx: *mut c_void, data: *const c_void, size: usize) -> bool {
+        // SAFETY: `ctx` is the `&mut Vec<u8>` passed to AndroidBitmap_compress below, alive and
+        // not otherwise borrowed for the whole call.
+        let out = unsafe { &mut *(ctx as *mut Vec<u8>) };
+        // SAFETY: `data` points to `size` readable bytes for the duration of this callback
+        // (bitmap.h, AndroidBitmap_CompressWriteFunc).
+        let bytes = unsafe { std::slice::from_raw_parts(data as *const u8, size) };
+        out.extend_from_slice(bytes);
+        true
+    }
+
+    /// `None` if the platform encoder fails; the caller falls back to the Rust encoder.
+    pub fn encode(rgba: &[u8], width: usize, height: usize, quality: u8) -> Option<Vec<u8>> {
+        let info = AndroidBitmapInfo {
+            width: width as u32,
+            height: height as u32,
+            stride: width as u32 * 4,
+            format: AndroidBitmapFormat::ANDROID_BITMAP_FORMAT_RGBA_8888.0 as i32,
+            flags: ANDROID_BITMAP_FLAGS_ALPHA_OPAQUE,
+        };
+        let mut out: Vec<u8> = Vec::with_capacity(width * height / 2);
+        // SAFETY: `info` describes `rgba` exactly (width × height RGBA_8888, stride width × 4,
+        // `rgba.len()` = stride × height); `rgba` and `out` outlive the call; `write` only
+        // appends to `out` through the context pointer.
+        let r = unsafe {
+            AndroidBitmap_compress(
+                &info,
+                ADataSpace::ADATASPACE_SRGB.0,
+                rgba.as_ptr() as *const c_void,
+                AndroidBitmapCompressFormat::ANDROID_BITMAP_COMPRESS_FORMAT_JPEG.0 as i32,
+                i32::from(quality),
+                &mut out as *mut Vec<u8> as *mut c_void,
+                Some(write),
+            )
+        };
+        (r == 0 && !out.is_empty()).then_some(out)
+    }
 }
 
 /// Averages `k`×`k` blocks (edge pixels that do not fill a block are dropped).
@@ -309,17 +421,26 @@ impl CopiedFrames {
 
     /// Aligns, merges and finishes the frames into a JPEG plus its processing record, rotated
     /// clockwise by `rotation_degrees` to be upright.
-    /// `ml` carries what the on-device models found in [`Self::preview`]; None develops without it.
+    /// `ml` gives what the on-device models found in [`Self::preview`], or None to develop
+    /// without it; it is called after merge, so the models can run while the frames are aligned.
     /// `lens` straightens the photo with the camera's calibration (#36); None leaves it as drawn.
     pub fn develop(
         &self,
         rotation_degrees: u16,
-        ml: Option<MlInputs>,
+        ml: Arc<dyn MlSource>,
         lens: Option<LensCorrection>,
     ) -> Result<DevelopResult, FfiError> {
-        let mut aux = ml.map(aux_from).transpose()?.unwrap_or_default();
-        aux.lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
-        develop_frames(&self.frames, &aux, rotation_degrees, None)
+        let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
+        develop_frames_late(
+            &self.frames,
+            || {
+                let mut aux = ml.get().map(aux_from).transpose()?.unwrap_or_default();
+                aux.lens = lens;
+                Ok(aux)
+            },
+            rotation_degrees,
+            None,
+        )
     }
 
     /// The calibration checkerboard (9 × 6 inner corners) in the newest frame, or None. Found in
@@ -459,6 +580,13 @@ pub fn decode_jpeg(jpeg: Vec<u8>, max_side: u32) -> Result<PreviewImage, FfiErro
         height: img.height(),
         rgb: img.into_raw(),
     })
+}
+
+/// What the on-device models found, delivered when develop needs it (after merge): Kotlin starts
+/// the models before calling [`CopiedFrames::develop`] and waits for them here.
+#[uniffi::export(with_foreign)]
+pub trait MlSource: Send + Sync {
+    fn get(&self) -> Option<MlInputs>;
 }
 
 /// The key that signs Content Credentials (ADR-0010), implemented in Kotlin over an Android
@@ -695,6 +823,19 @@ mod tests {
         }
     }
 
+    /// The models' findings, ready at once.
+    struct Ready(Option<MlInputs>);
+
+    impl MlSource for Ready {
+        fn get(&self) -> Option<MlInputs> {
+            self.0.clone()
+        }
+    }
+
+    fn ready(ml: Option<MlInputs>) -> Arc<dyn MlSource> {
+        Arc::new(Ready(ml))
+    }
+
     #[test]
     fn metadata_and_samples_rebuild_the_frame() {
         let spec = BurstSpec {
@@ -809,7 +950,7 @@ mod tests {
         };
         let rec: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, Some(ml.clone()), None)
+                .develop(90, ready(Some(ml.clone())), None)
                 .unwrap()
                 .record_json,
         )
@@ -828,7 +969,7 @@ mod tests {
         let lens = Some(LensCorrection { k1: -0.1, k2: 0.0 });
         let straight: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, Some(ml.clone()), lens)
+                .develop(90, ready(Some(ml.clone())), lens)
                 .unwrap()
                 .record_json,
         )
@@ -845,7 +986,7 @@ mod tests {
             skin: vec![0.0; 3],
             ..ml
         };
-        assert!(copied.develop(90, Some(bad), None).is_err());
+        assert!(copied.develop(90, ready(Some(bad)), None).is_err());
         let b = copied.develop_single(1, 90, 40).unwrap();
         assert_eq!((b.width, b.height), (21, 32), "96 px / 3, rotated");
         let rec: serde_json::Value = serde_json::from_str(&b.record_json).unwrap();
