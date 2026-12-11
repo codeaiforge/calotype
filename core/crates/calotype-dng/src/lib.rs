@@ -373,6 +373,8 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         as_shot_neutral: std::array::from_fn(|i| neutral.get(i).copied().unwrap_or(1.0) as f32),
         device: format!("{make} {model}").trim().to_string(),
         noise,
+        // Not written to kept DNGs: a re-develop records the focus as unknown.
+        focus_position: None,
     })
 }
 
@@ -538,6 +540,7 @@ mod tests {
             as_shot_neutral: [0.566, 1.0, 0.704],
             device: "Xiaomi Redmi Note 14 5G/24094RAD4G".into(),
             noise: Some([2.5e-4, 1.2e-6]),
+            focus_position: None,
         }
     }
 

@@ -164,6 +164,10 @@ pub struct RawFrame {
     /// Noise model on normalised samples: variance = `s * x + o` (DNG `NoiseProfile`).
     /// `None` when the file has none; the merge then estimates it.
     pub noise: Option<[f32; 2]>,
+    /// Where the lens was focused, as a share of its range: 0 = infinity, 1 = its closest focus
+    /// (`LENS_FOCUS_DISTANCE` / `LENS_INFO_MINIMUM_FOCUS_DISTANCE`, so it holds on cameras whose
+    /// focus distance is uncalibrated); `None` when unknown (e.g. a kept DNG).
+    pub focus_position: Option<f32>,
 }
 
 impl RawFrame {
@@ -245,6 +249,7 @@ mod tests {
             as_shot_neutral: [1.0; 3],
             device: String::new(),
             noise: None,
+            focus_position: None,
         };
         let (a, b) = (f.luma_half(), bayer::luma_half(&f.normalized()));
         let worst = a
@@ -304,6 +309,7 @@ mod tests {
             as_shot_neutral: [1.0; 3],
             device: String::new(),
             noise: None,
+            focus_position: None,
         };
         assert_eq!(f.normalized().data, vec![0.0, 1.0]);
     }

@@ -65,6 +65,16 @@ internal fun frameMeta(width: Int, height: Int, timestampNs: Long, result: Total
         timestampNs = timestampNs.toULong(),
         colorMatrix = d65Transform(camera) ?: listOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f),
         asShotNeutral = neutral,
-        noise = noise?.let { n -> meanNoise(n.map { it.first to it.second }) }
+        noise = noise?.let { n -> meanNoise(n.map { it.first to it.second }) },
+        focusPosition = focusPosition(camera, result)
     )
+}
+
+/**
+ * Where the lens was focused as a share of its range: 0 = infinity, 1 = closest focus. Both values
+ * are in the same units whether or not the camera calibrates them; null for a fixed-focus lens.
+ */
+private fun focusPosition(camera: CameraCharacteristics, result: CaptureResult?): Float? {
+    val closest = camera.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE)?.takeIf { it > 0f } ?: return null
+    return result?.get(CaptureResult.LENS_FOCUS_DISTANCE)?.let { (it / closest).coerceIn(0f, 1f) }
 }

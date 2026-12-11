@@ -82,6 +82,8 @@ pub struct FrameMeta {
     pub as_shot_neutral: Vec<f32>,
     /// SENSOR_NOISE_PROFILE averaged over the planes as (scale, offset), if known.
     pub noise: Option<Vec<f32>>,
+    /// LENS_FOCUS_DISTANCE / LENS_INFO_MINIMUM_FOCUS_DISTANCE: 0 = infinity, 1 = closest focus.
+    pub focus_position: Option<f32>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -213,6 +215,7 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
         as_shot_neutral: std::array::from_fn(|i| neutral[i]),
         device: device.to_string(),
         noise: noise.map(|n| [n[0], n[1]]),
+        focus_position: meta.focus_position,
     })
 }
 
@@ -820,6 +823,7 @@ mod tests {
             color_matrix: f.color_matrix.to_vec(),
             as_shot_neutral: f.as_shot_neutral.to_vec(),
             noise: f.noise.map(|n| n.to_vec()),
+            focus_position: f.focus_position,
         }
     }
 

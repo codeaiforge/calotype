@@ -49,6 +49,10 @@ pub struct ProcessingRecord {
     pub frames_merged: u8,
     pub exposure_ns: u64,
     pub iso: u32,
+    /// Where the lens was focused for the reference frame: 0 = infinity, 1 = its closest focus;
+    /// `None` when unknown. Tells a photo out of focus from one softened in processing.
+    #[serde(default)]
+    pub focus_position: Option<f32>,
     pub steps: Vec<Step>,
     pub ml_models: Vec<ModelUse>,
     /// MUST be false: the pipeline never generates image content (ADR-0008).
@@ -313,6 +317,7 @@ pub fn develop_late(
         frames_merged: 1,
         exposure_ns: first.exposure_ns,
         iso: first.iso,
+        focus_position: first.focus_position,
         steps: Vec::new(),
         ml_models: Vec::new(),
         generative: false,
@@ -393,6 +398,7 @@ pub fn develop_late(
             rec.frames_merged = burst.len().min(u8::MAX as usize) as u8;
             rec.exposure_ns = burst[r].exposure_ns;
             rec.iso = burst[r].iso;
+            rec.focus_position = burst[r].focus_position;
             (merged.data, &burst[r])
         }
     };
@@ -602,6 +608,7 @@ mod tests {
             as_shot_neutral: [1.0; 3],
             device: "Test Cam".into(),
             noise: None,
+            focus_position: None,
         }
     }
 
@@ -620,6 +627,19 @@ mod tests {
                 assert_eq!(json["generative"], Value::Bool(false));
             }
         }
+    }
+
+    #[test]
+    fn record_keeps_where_the_lens_was_focused() {
+        let mut f = frame(500);
+        f.focus_position = Some(0.8);
+        let d = develop(&[f], &AuxInputs::default(), &Settings::default()).unwrap();
+        assert_eq!(d.record.focus_position, Some(0.8));
+        let old: ProcessingRecord = serde_json::from_str(
+            r#"{"pipeline_version":"0.8.0","frames_captured":1,"frames_merged":1,"exposure_ns":0,"iso":100,"steps":[],"ml_models":[],"generative":false,"device":""}"#,
+        )
+        .unwrap();
+        assert_eq!(old.focus_position, None, "records from before still load");
     }
 
     #[test]
