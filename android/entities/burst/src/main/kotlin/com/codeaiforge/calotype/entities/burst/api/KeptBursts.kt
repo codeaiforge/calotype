@@ -25,7 +25,9 @@ data class KeptBurst(
     /** The record's device line, naming the camera. */
     val device: String,
     /** The pipeline that developed the photo now in the gallery. */
-    val pipelineVersion: String
+    val pipelineVersion: String,
+    /** The camera that took it, for its lens calibration; null in bursts kept before 0.9. */
+    val cameraId: String? = null
 )
 
 /** Kept bursts in app-private storage, `files/kept/<photo>/`. Not in the gallery, not backed up. */
@@ -47,6 +49,7 @@ class KeptBursts(private val root: File) {
                 .put("rotation", burst.rotation)
                 .put("device", burst.device)
                 .put("pipeline_version", burst.pipelineVersion)
+                .put("camera_id", burst.cameraId)
                 .toString()
         )
     }
@@ -83,7 +86,8 @@ class KeptBursts(private val root: File) {
             keptAt = j.getLong("kept_at"),
             rotation = j.getInt("rotation"),
             device = j.getString("device"),
-            pipelineVersion = j.getString("pipeline_version")
+            pipelineVersion = j.getString("pipeline_version"),
+            cameraId = j.optString("camera_id").ifEmpty { null }
         )
     }.getOrNull()
 

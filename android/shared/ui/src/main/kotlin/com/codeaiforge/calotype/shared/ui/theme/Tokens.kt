@@ -78,6 +78,9 @@ object CalotypeColor {
     /** color/status/positive */
     val StatusPositive = Color(0xFF4ADE80)
 
+    /** color/status/positive-16: areas already covered (calibration). */
+    val StatusPositive16 = Color(0x294ADE80)
+
     /** color/scrim/60 */
     val Scrim60 = Color(0x990B0B0C)
 
@@ -89,6 +92,9 @@ object CalotypeColor {
 
     /** color/white/20 */
     val White20 = Color(0x33FFFFFF)
+
+    /** color/white/25 */
+    val White25 = Color(0x40FFFFFF)
 }
 
 /** Figma `radius/…` variables. */

@@ -36,6 +36,10 @@ class FrameRing<T : AutoCloseable>(val capacity: Int) {
         return taken
     }
 
+    /** Hands over only the newest frame (the caller closes it); the rest stay for capture. */
+    @Synchronized
+    fun takeNewest(): T? = items.removeLastOrNull().also { size.value = items.size }
+
     @Synchronized
     fun clear() {
         items.forEach { it.close() }

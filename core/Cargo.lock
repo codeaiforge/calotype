@@ -303,6 +303,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "calotype-calib"
+version = "0.8.0"
+dependencies = [
+ "calotype-finish",
+ "calotype-image",
+ "rayon",
+]
+
+[[package]]
 name = "calotype-cli"
 version = "0.8.0"
 dependencies = [
@@ -330,7 +339,9 @@ dependencies = [
 name = "calotype-ffi"
 version = "0.8.0"
 dependencies = [
+ "calotype-calib",
  "calotype-dng",
+ "calotype-finish",
  "calotype-image",
  "calotype-pipeline",
  "image",

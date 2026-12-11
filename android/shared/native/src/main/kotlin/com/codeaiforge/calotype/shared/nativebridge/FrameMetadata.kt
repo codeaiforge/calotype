@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
-package com.codeaiforge.calotype.features.capturephoto.data
+package com.codeaiforge.calotype.shared.nativebridge
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata

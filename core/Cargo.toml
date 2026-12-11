@@ -22,6 +22,7 @@ calotype-merge = { path = "crates/calotype-merge" }
 calotype-finish = { path = "crates/calotype-finish" }
 calotype-gpu = { path = "crates/calotype-gpu" }
 calotype-pipeline = { path = "crates/calotype-pipeline" }
+calotype-calib = { path = "crates/calotype-calib" }
 
 # Third party: the ONLY place versions live (see docs/VERSIONS.md)
 anyhow = "1.0.105"

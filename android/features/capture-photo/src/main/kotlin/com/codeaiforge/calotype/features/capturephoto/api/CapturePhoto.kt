@@ -13,10 +13,10 @@ import androidx.compose.ui.platform.LocalContext
 import com.codeaiforge.calotype.entities.burst.api.KEEP_DAYS
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
-import com.codeaiforge.calotype.features.capturephoto.data.frameMeta
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
@@ -34,6 +34,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.calotype_ffi.CopiedFrames
+import uniffi.calotype_ffi.LensCorrection
 
 private const val TAG = "CalotypeCapture"
 private const val NS_PER_MS = 1e6
@@ -80,6 +81,10 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private val library = PhotoLibrary(context)
     private val appContext = context.applicationContext
     private val kept = KeptBursts.of(context.filesDir)
+    private val lenses = LensCalibrations.of(context.filesDir)
+
+    /** The camera's calibration (#36), if it has one: straightens the photo in develop. */
+    private fun lensCorrection(cameraId: String?) = lenses.get(cameraId)?.let { LensCorrection(it.k1, it.k2) }
     private val mutableStatus = MutableStateFlow<CaptureStatus>(CaptureStatus.Idle)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
 
@@ -119,7 +124,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             val rotation = camera.sensorOrientation.toUShort()
             copied.use { frames ->
                 val ml = FrameModels.analyse(appContext, frames, rotation)
-                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml) }
+                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
                 val uri = library.add(photo, result.jpeg, result.recordJson)
@@ -170,6 +175,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                     keptAt = System.currentTimeMillis(),
                     rotation = rotation.toInt(),
                     device = record.getString("device"),
+                    cameraId = camera.selected.value,
                     pipelineVersion = record.getString("pipeline_version")
                 )
             )
@@ -195,19 +201,10 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     }
 
     private fun ingest(taken: TakenFrames): CopiedFrames {
-        val metadata = taken.timestampsNs.mapIndexed { i, ts ->
-            frameMeta(taken.width, taken.height, ts, taken.results[i], taken.characteristics)
-        }
-        val buffers = taken.hardwareBuffers()
-        try {
-            // The record's device names the camera too: "Xiaomi … · back camera, 0.6× (16 mm)".
-            val choice = camera.backChoices.find { it.id == camera.selected.value }?.takeIf { camera.facing.value == Facing.Back }
-            val lens = choice?.let { ", %.2f× (%d mm)".format(Locale.ROOT, it.zoom, it.equivalentMm) }.orEmpty()
-            val device = "${Build.MANUFACTURER} ${Build.MODEL} · ${camera.facing.value.name.lowercase()} camera$lens"
-            return CalotypeCore.ingest(buffers, metadata, device)
-        } finally {
-            buffers.forEach { it.close() }
-        }
+        // The record's device names the camera too: "Xiaomi … · back camera, 0.6× (16 mm)".
+        val choice = camera.backChoices.find { it.id == camera.selected.value }?.takeIf { camera.facing.value == Facing.Back }
+        val lens = choice?.let { ", %.2f× (%d mm)".format(Locale.ROOT, it.zoom, it.equivalentMm) }.orEmpty()
+        return CalotypeCore.ingest(taken, "${Build.MANUFACTURER} ${Build.MODEL} · ${camera.facing.value.name.lowercase()} camera$lens")
     }
 
     /** Runs [block], sampling the native heap meanwhile; returns its result and the peak in bytes. */

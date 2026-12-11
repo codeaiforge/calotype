@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
-package com.codeaiforge.calotype.features.capturephoto
+package com.codeaiforge.calotype.shared.nativebridge
 
-import com.codeaiforge.calotype.features.capturephoto.data.cfaName
-import com.codeaiforge.calotype.features.capturephoto.data.meanNoise
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test

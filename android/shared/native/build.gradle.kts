@@ -16,6 +16,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":shared:camera"))
     // UniFFI's Kotlin bindings call the native library through JNA (AAR: includes its .so).
     implementation("${libs.jna.get()}@aar")
 }

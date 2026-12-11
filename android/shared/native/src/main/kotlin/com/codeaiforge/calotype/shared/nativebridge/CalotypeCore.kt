@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.shared.nativebridge
 
 import android.hardware.HardwareBuffer
+import com.codeaiforge.calotype.shared.camera.TakenFrames
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,6 +28,23 @@ object CalotypeCore {
      */
     fun ingest(frames: List<HardwareBuffer>, metadata: List<FrameMeta>, device: String): CopiedFrames =
         HardwareBuffers.use(frames) { handles -> ingestHardwareBuffers(handles, metadata, device) }
+
+    /**
+     * Copies frames taken from the camera (`CameraController.takeFrames` or `takeNewest`)
+     * with their per-frame metadata. [device] names the phone and camera in the record. The caller
+     * still closes [taken].
+     */
+    fun ingest(taken: TakenFrames, device: String): CopiedFrames {
+        val metadata = taken.timestampsNs.mapIndexed { i, ts ->
+            frameMeta(taken.width, taken.height, ts, taken.results[i], taken.characteristics)
+        }
+        val buffers = taken.hardwareBuffers()
+        try {
+            return ingest(buffers, metadata, device)
+        } finally {
+            buffers.forEach { it.close() }
+        }
+    }
 
     /** Frames kept by [CopiedFrames.keepBurst], read back from [dir] for re-developing. */
     fun loadKept(dir: String, device: String): CopiedFrames = loadKeptBurst(dir, device)

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Ultra-wide calibration / Show on a screen / icon/monitor (node 25:109), 18×18; tinted per use. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="18"
+    android:viewportHeight="18">
+    <path android:pathData="M3.75,3H14.25C15.0784,3 15.75,3.67157 15.75,4.5V10.5C15.75,11.3284 15.0784,12 14.25,12H3.75C2.92157,12 2.25,11.3284 2.25,10.5V4.5C2.25,3.67157 2.92157,3 3.75,3Z" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M6,15H12" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9,12V15" android:strokeWidth="1.5" android:strokeColor="#F2F2F2" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

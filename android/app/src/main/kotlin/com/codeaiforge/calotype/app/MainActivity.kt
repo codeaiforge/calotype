@@ -9,6 +9,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.codeaiforge.calotype.entities.photo.api.Photo
+import com.codeaiforge.calotype.pages.calibration.api.CalibrationPage
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
 import com.codeaiforge.calotype.pages.legal.api.LicencesPage
@@ -64,7 +65,12 @@ class MainActivity : ComponentActivity() {
                             onRedevelop = { nav.navigate(REDEVELOP) }
                         )
                     }
-                    composable(SETTINGS) { SettingsPage(onBack = { nav.popBackStack() }, onPrivacy = { nav.navigate(LEGAL) }) }
+                    composable(SETTINGS) {
+                        SettingsPage(onBack = {
+                            nav.popBackStack()
+                        }, onPrivacy = { nav.navigate(LEGAL) }, onCalibrate = { nav.navigate(CALIBRATION) })
+                    }
+                    composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }) }
                     composable(LEGAL) {
                         LegalPage(
                             onBack = { nav.popBackStack() },
@@ -94,6 +100,7 @@ class MainActivity : ComponentActivity() {
         const val LICENCES = "licences"
         const val REVIEW = "review"
         const val REDEVELOP = "redevelop"
+        const val CALIBRATION = "calibration"
         const val NAME = "name"
     }
 }

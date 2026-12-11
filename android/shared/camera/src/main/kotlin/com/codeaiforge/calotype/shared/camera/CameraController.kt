@@ -334,6 +334,16 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         return TakenFrames(images, metadata, characteristics)
     }
 
+    /**
+     * The newest RAW frame alone, without pausing the stream (calibration samples the live view
+     * this way); null if the ring is empty. Close it when done.
+     */
+    fun takeNewest(): TakenFrames? {
+        val image = frames.takeNewest() ?: return null
+        val result = synchronized(recentResults) { recentResults[image.timestamp] }
+        return TakenFrames(listOf(image), listOf(result), characteristics)
+    }
+
     /** Restarts the RAW stream after [takeFrames]; the ring refills. */
     fun resumeRaw() {
         handler.post {

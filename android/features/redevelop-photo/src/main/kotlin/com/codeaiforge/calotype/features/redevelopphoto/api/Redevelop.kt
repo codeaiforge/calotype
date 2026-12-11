@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.photo.api.PhotoVersion
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import uniffi.calotype_ffi.LensCorrection
 
 private const val TAG = "CalotypeRedevelop"
 
@@ -55,6 +57,7 @@ class Redevelop private constructor(context: Context) {
     private val appContext = context.applicationContext
     private val kept = KeptBursts.of(appContext.filesDir)
     private val library = PhotoLibrary(appContext)
+    private val lenses = LensCalibrations.of(appContext.filesDir)
     private val pending = File(appContext.filesDir, "redeveloped")
     private val mutableJobs = MutableStateFlow<List<RedevelopJob>>(emptyList())
     val jobs: StateFlow<List<RedevelopJob>> = mutableJobs.asStateFlow()
@@ -77,7 +80,13 @@ class Redevelop private constructor(context: Context) {
             val rotation = burst.rotation.toUShort()
             val result =
                 CalotypeCore.loadKept(burst.dir.path, burst.device).use { frames ->
-                    frames.develop(rotation, FrameModels.analyse(appContext, frames, rotation))
+                    frames.develop(
+                        rotation,
+                        FrameModels.analyse(appContext, frames, rotation),
+                        lenses.get(burst.cameraId)?.let {
+                            LensCorrection(it.k1, it.k2)
+                        }
+                    )
                 }
             pending.mkdirs()
             val name = burst.photo

@@ -7,6 +7,7 @@
 
 uniffi::setup_scaffolding!();
 
+use calotype_finish::lens::LensProfile;
 use calotype_image::{Cfa, Plane, RawFrame};
 use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, Settings};
 
@@ -163,6 +164,7 @@ fn aux_from(ml: MlInputs) -> Result<AuxInputs, FfiError> {
                 purpose: m.purpose,
             })
             .collect(),
+        lens: None,
     })
 }
 
@@ -305,13 +307,39 @@ impl CopiedFrames {
     /// Aligns, merges and finishes the frames into a JPEG plus its processing record, rotated
     /// clockwise by `rotation_degrees` to be upright.
     /// `ml` carries what the on-device models found in [`Self::preview`]; None develops without it.
+    /// `lens` straightens the photo with the camera's calibration (#36); None leaves it as drawn.
     pub fn develop(
         &self,
         rotation_degrees: u16,
         ml: Option<MlInputs>,
+        lens: Option<LensCorrection>,
     ) -> Result<DevelopResult, FfiError> {
-        let aux = ml.map(aux_from).transpose()?.unwrap_or_default();
+        let mut aux = ml.map(aux_from).transpose()?.unwrap_or_default();
+        aux.lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames(&self.frames, &aux, rotation_degrees, None)
+    }
+
+    /// The calibration checkerboard (9 × 6 inner corners) in the newest frame, or None. Found in
+    /// the half-resolution luma, in sensor orientation.
+    pub fn find_board(&self) -> Option<BoardCorners> {
+        let frame = self.frames.last()?;
+        let mut luma = frame.luma_half();
+        // Linear RAW is dark; stretch so the board's white is near 1 (the detector's scale).
+        let mut sample: Vec<f32> = luma.data.iter().step_by(13).copied().collect();
+        let k = (sample.len() * 99 / 100).min(sample.len().saturating_sub(1));
+        let p99 = *sample.select_nth_unstable_by(k, f32::total_cmp).1;
+        let gain = 1.0 / p99.max(1e-4);
+        luma.data.iter_mut().for_each(|v| *v = (*v * gain).min(1.0));
+        let grid = calotype_calib::detect(
+            &luma,
+            calotype_calib::BOARD_COLS,
+            calotype_calib::BOARD_ROWS,
+        )?;
+        Some(BoardCorners {
+            width: luma.width as u32,
+            height: luma.height as u32,
+            points: grid.points.iter().flatten().copied().collect(),
+        })
     }
 
     /// The first frame as a small upright sRGB image, for the on-device models. The masks they
@@ -362,6 +390,57 @@ impl CopiedFrames {
             Some(max_side),
         )
     }
+}
+
+/// A lens profile from the in-app calibration: radial, `d = u (1 + k1 r² + k2 r⁴)` (calotype-finish).
+#[derive(uniffi::Record, Clone, Copy, Debug)]
+pub struct LensCorrection {
+    pub k1: f32,
+    pub k2: f32,
+}
+
+/// The calibration board's inner corners in one frame: x, y pairs, row by row, in a
+/// `width` × `height` image (half-resolution, sensor orientation).
+#[derive(uniffi::Record, Clone, Debug)]
+pub struct BoardCorners {
+    pub width: u32,
+    pub height: u32,
+    pub points: Vec<f32>,
+}
+
+/// The fitted profile and how bent the board's lines were before and after (RMS share of line
+/// half-length).
+#[derive(uniffi::Record, Clone, Copy, Debug)]
+pub struct LensFit {
+    pub k1: f32,
+    pub k2: f32,
+    pub bend_before: f32,
+    pub bend_after: f32,
+}
+
+/// Fits the lens profile from the boards found during calibration; None with fewer than three,
+/// or boards of different frame sizes.
+#[uniffi::export]
+pub fn fit_lens(views: Vec<BoardCorners>) -> Option<LensFit> {
+    let first = views.first()?;
+    let (w, h) = (first.width, first.height);
+    let n = calotype_calib::BOARD_COLS * calotype_calib::BOARD_ROWS;
+    let grids: Vec<calotype_calib::Grid> = views
+        .iter()
+        .filter(|v| (v.width, v.height) == (w, h) && v.points.len() == 2 * n)
+        .map(|v| calotype_calib::Grid {
+            cols: calotype_calib::BOARD_COLS,
+            rows: calotype_calib::BOARD_ROWS,
+            points: v.points.as_chunks::<2>().0.to_vec(),
+        })
+        .collect();
+    let f = calotype_calib::fit(&grids, w as usize, h as usize)?;
+    Some(LensFit {
+        k1: f.profile.k1,
+        k2: f.profile.k2,
+        bend_before: f.bend_before,
+        bend_after: f.bend_after,
+    })
 }
 
 /// zstd level for kept bursts: level 1 is within 6 % of level 3's size at a third of the time.
@@ -651,16 +730,45 @@ mod tests {
                 purpose: "faces".into(),
             }],
         };
-        let rec: serde_json::Value =
-            serde_json::from_str(&copied.develop(90, Some(ml.clone())).unwrap().record_json)
-                .unwrap();
+        let rec: serde_json::Value = serde_json::from_str(
+            &copied
+                .develop(90, Some(ml.clone()), None)
+                .unwrap()
+                .record_json,
+        )
+        .unwrap();
         assert_eq!(rec["ml_models"][0]["version"], "v1");
+        let names = |r: &serde_json::Value| -> Vec<String> {
+            r["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|s| s["name"].as_str().unwrap().to_string())
+                .collect()
+        };
+        assert!(!names(&rec).contains(&"lens_correct".to_string()));
+        // A calibrated lens adds the correction, with its profile in the record.
+        let lens = Some(LensCorrection { k1: -0.1, k2: 0.0 });
+        let straight: serde_json::Value = serde_json::from_str(
+            &copied
+                .develop(90, Some(ml.clone()), lens)
+                .unwrap()
+                .record_json,
+        )
+        .unwrap();
+        let step = straight["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "lens_correct")
+            .unwrap();
+        assert!((step["params"]["k1"].as_f64().unwrap() + 0.1).abs() < 1e-6);
         assert_eq!(rec["generative"], false);
         let bad = MlInputs {
             skin: vec![0.0; 3],
             ..ml
         };
-        assert!(copied.develop(90, Some(bad)).is_err());
+        assert!(copied.develop(90, Some(bad), None).is_err());
         let b = copied.develop_single(1, 90, 40).unwrap();
         assert_eq!((b.width, b.height), (21, 32), "96 px / 3, rotated");
         let rec: serde_json::Value = serde_json::from_str(&b.record_json).unwrap();

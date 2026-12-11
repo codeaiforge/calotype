@@ -15,6 +15,7 @@ Measured with CamProbe (`tools/camprobe`), 2026-12-08.
 ## Consequences for Calotype
 - RAW bursts at 12 MP from camera 0 are the primary input. 108 MP is out of reach for apps.
 - The ultra-wide needs an in-app distortion calibration (`pages/calibration`, `features/calibrate-lens`).
+  First try (2026-12-11) on a curved monitor: bend 0.22 % → 0.18 %, k1 > 0; the curve, not the lens, bent the lines, so such fits are now refused. A flat-board fit is still to be done.
 - Macro is replaced by a main-camera crop with multi-frame super-resolution.
 - Indoor faces: shorter per-frame exposure plus merge instead of one long exposure and heavy NR.
 - Software: Android 16 (API 36), HyperOS.

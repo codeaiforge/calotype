@@ -87,6 +87,9 @@ pub struct AuxInputs {
     pub skin: Option<Plane<f32>>,
     pub faces: Vec<FaceBox>,
     pub models: Vec<ModelUse>,
+    /// The camera's distortion from the in-app calibration (#36); None leaves the photo as the
+    /// lens drew it.
+    pub lens: Option<calotype_finish::lens::LensProfile>,
 }
 
 /// A detected face: a box in 0..=1 coordinates of the upright frame, and the detector's score.
@@ -422,6 +425,23 @@ pub fn develop(
             }),
         )
     });
+
+    let image = match aux.lens {
+        Some(profile) => rec.step("lens_correct", move || {
+            let (straight, zoom) = calotype_finish::lens::lens_correct(&image, &profile);
+            (
+                straight,
+                json!({
+                    "source": "in-app calibration",
+                    "model": "radial, d = u (1 + k1 r² + k2 r⁴)",
+                    "k1": profile.k1,
+                    "k2": profile.k2,
+                    "zoom": zoom,
+                }),
+            )
+        }),
+        None => image,
+    };
 
     let image = if settings.rotation_degrees.is_multiple_of(360) {
         image

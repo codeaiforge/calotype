@@ -5,6 +5,8 @@ plugins {
 
 dependencies {
     implementation(project(":entities:burst"))
+    implementation(project(":entities:lens"))
+    implementation(project(":shared:camera"))
     implementation(project(":entities:processing-record"))
     implementation(project(":shared:config"))
 }

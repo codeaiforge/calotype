@@ -96,6 +96,9 @@ object CalotypeType {
     /** Readout/13 Regular */
     val Readout13Regular = style(SpaceGrotesk, 13, FontWeight.Normal)
 
+    /** Readout/14 Bold */
+    val Readout14Bold = style(SpaceGrotesk, 14, FontWeight.Bold)
+
     /** Readout/16 Regular */
     val Readout16Regular = style(SpaceGrotesk, 16, FontWeight.Normal)
 

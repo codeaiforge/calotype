@@ -6,6 +6,7 @@ plugins {
 dependencies {
     // RedevelopJob carries the KeptBurst.
     api(project(":entities:burst"))
+    implementation(project(":entities:lens"))
     implementation(project(":entities:photo"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))

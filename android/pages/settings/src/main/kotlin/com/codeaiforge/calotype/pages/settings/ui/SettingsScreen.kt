@@ -40,7 +40,9 @@ fun SettingsScreen(
     onShowRecordChange: (Boolean) -> Unit,
     onBack: () -> Unit,
     onPrivacy: () -> Unit = {},
-    keepDays: Long = 7
+    keepDays: Long = 7,
+    lens: LensRow? = null,
+    onCalibrate: () -> Unit = {}
 ) {
     Column(
         Modifier
@@ -63,6 +65,7 @@ fun SettingsScreen(
                 Text("$keepDays days", style = CalotypeType.Text14Regular, color = CalotypeColor.TextSecondary)
             }
         }
+        lens?.let { Section("Lenses") { LinkRow("Calibrate ultra-wide", it.detail, it.action, onCalibrate) } }
         Section("Honesty") {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -77,27 +80,24 @@ fun SettingsScreen(
                 CalotypeSwitch(showRecord, onShowRecordChange, label = "Show what was done to each photo")
             }
         }
-        Section("Privacy") {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clickable(role = Role.Button, onClick = onPrivacy)
-                    .padding(horizontal = 14.dp)
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Privacy & legal", style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary)
-                    Text(
-                        "What leaves your phone: nothing by default",
-                        style = CalotypeType.Text12Regular,
-                        color = CalotypeColor.TextSecondary
-                    )
-                }
-                Text("Open", style = CalotypeType.Text14Regular, color = CalotypeColor.AccentDefault)
-            }
+        Section("Privacy") { LinkRow("Privacy & legal", "What leaves your phone: nothing by default", "Open", onPrivacy) }
+    }
+}
+
+/** A row that opens something: title, detail under it, and the action in amber. */
+@Composable
+private fun LinkRow(title: String, detail: String, action: String, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(
+            min = 56.dp
+        ).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 14.dp)
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(title, style = CalotypeType.Text14Regular, color = CalotypeColor.TextPrimary)
+            Text(detail, style = CalotypeType.Text12Regular, color = CalotypeColor.TextSecondary)
         }
+        Text(action, style = CalotypeType.Text14Regular, color = CalotypeColor.AccentDefault)
     }
 }
 
