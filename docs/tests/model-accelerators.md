@@ -27,6 +27,18 @@ for each model and each accelerator (NPU, GPU, CPU):
   the face detector, mean 2-D landmark distance in pixels of the 256 px crop for Face Mesh, and the
   largest score difference for the blendshapes (fed the GPU's landmarks, so only that model differs).
 
+Reading the LiteRT lines (ADR-0027, "How the NPU registers"):
+- `NPU accelerator could not be loaded and registered: kLiteRtStatusErrorNotFound` comes from every
+  environment made without a dispatch folder; the plain GPU/CPU environment always logs it. It says
+  nothing about the NPU environment.
+- When the bench first tries the NPU, `CalotypeModels` logs `NPU environment on <SoC>: accelerators
+  [...]`, and LiteRT logs `NPU accelerator registered.` The list must hold NPU.
+- Then, per model: `NPU JIT compilation caching enabled`, `Loading shared library: …/libLiteRtDispatch_MediaTek.so`,
+  `Loading MediaTek NeuronAdapter .so from: …` and `Neuron api version: …`. A failure after the
+  registration (NeuronAdapter not loadable, compile rejected) is the phone's NeuroPilot, not the app.
+- No `NPU environment` line but `no NPU dispatch library in the app's native library folder`: the
+  APK was built without extracted native libraries.
+
 "unavailable" with LiteRT's error means the accelerator could not compile or run that model. LiteRT
 does not report how many ops the NPU took; its log lines (`Replacing N out of M node(s)`) show it.
 The warm runs start a few seconds after the photo, while develop may still use the GPU: keep the

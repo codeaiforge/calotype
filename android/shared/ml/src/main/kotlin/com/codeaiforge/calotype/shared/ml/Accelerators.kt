@@ -2,13 +2,14 @@
 package com.codeaiforge.calotype.shared.ml
 
 import android.content.Context
+import android.os.Build
 import android.os.SystemClock
 import android.util.Log
 import com.google.ai.edge.litert.Accelerator
-import com.google.ai.edge.litert.BuiltinNpuAcceleratorProvider
 import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
 import com.google.ai.edge.litert.TensorBuffer
+import java.io.File
 
 private const val TAG = "CalotypeModels"
 
@@ -35,6 +36,21 @@ internal fun fallbackChain(preferred: ModelAccelerator): List<ModelAccelerator> 
  */
 internal fun recordedPurpose(purpose: String, accelerator: ModelAccelerator) = "$purpose on ${accelerator.label}"
 
+/**
+ * The environment options that let LiteRT register its NPU accelerator, or null when [libraryDir]
+ * holds no vendor dispatch library (then there is no NPU to try). LiteRT registers the NPU only
+ * when `DispatchLibraryDir` is set and loads the first `libLiteRtDispatch*.so` it finds there; the
+ * compiler plugin for on-device (JIT) compilation sits in the same folder (ADR-0027).
+ */
+internal fun npuEnvironmentOptions(libraryDir: File): Map<Environment.Option, String>? {
+    val hasDispatch = libraryDir.listFiles().orEmpty().any { it.name.startsWith("libLiteRtDispatch") && it.name.endsWith(".so") }
+    if (!hasDispatch) return null
+    return mapOf(
+        Environment.Option.DispatchLibraryDir to libraryDir.path,
+        Environment.Option.CompilerPluginLibraryDir to libraryDir.path
+    )
+}
+
 /** A compiled model, its buffers, and the accelerator it compiled and ran a first time on. */
 internal class LoadedModel(
     private val model: CompiledModel,
@@ -60,7 +76,9 @@ internal class LoadedModel(
 /**
  * Compiles models on the accelerators of [fallbackChain]. The NPU needs MediaTek's dispatch and
  * compiler plugin (litert-npu-runtime-mediatek, in the app's native library folder) and the
- * phone's NeuroPilot libraries; its environment is created only when the NPU is tried.
+ * phone's NeuroPilot libraries; its environment is created only when the NPU is tried. The GPU and
+ * CPU use a plain environment, for which LiteRT logs "NPU accelerator could not be loaded and
+ * registered: kLiteRtStatusErrorNotFound": expected, and not about the NPU environment.
  */
 internal class ModelRuntime(private val context: Context) : AutoCloseable {
     private val plain = Environment.create()
@@ -70,12 +88,31 @@ internal class ModelRuntime(private val context: Context) : AutoCloseable {
     private fun environment(accelerator: ModelAccelerator): Environment? {
         if (accelerator != ModelAccelerator.NPU) return plain
         if (npu == null && !npuFailed) {
-            npu = runCatching { Environment.create(BuiltinNpuAcceleratorProvider(context)) }
-                .onFailure { Log.w(TAG, "no NPU environment", it) }
-                .getOrNull()
+            npu = createNpuEnvironment()
             npuFailed = npu == null
         }
         return npu
+    }
+
+    /**
+     * An environment with the NPU registered, or null. The options are set here rather than through
+     * LiteRT's BuiltinNpuAcceleratorProvider, which silently leaves them out when
+     * Build.SOC_MANUFACTURER is not exactly "Mediatek" or "MTK". NPU compilations are cached in the
+     * app's cache folder, so the on-device compile is paid once per model and LiteRT version.
+     */
+    private fun createNpuEnvironment(): Environment? {
+        val soc = "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}"
+        val options = npuEnvironmentOptions(File(context.applicationInfo.nativeLibraryDir))
+        if (options == null) Log.i(TAG, "no NPU dispatch library in the app's native library folder ($soc)")
+        val env = options?.let { o ->
+            runCatching { Environment.create(context, o) }
+                .onFailure { Log.w(TAG, "no NPU environment ($soc)", it) }
+                .getOrNull()
+        }
+        val available = env?.let { runCatching { it.getAvailableAccelerators() }.getOrNull() }
+        if (env != null) Log.i(TAG, "NPU environment on $soc: accelerators $available")
+        if (available != null && Accelerator.NPU !in available) env?.close()
+        return env.takeUnless { available != null && Accelerator.NPU !in available }
     }
 
     /**

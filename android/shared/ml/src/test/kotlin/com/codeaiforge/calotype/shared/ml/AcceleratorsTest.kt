@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.shared.ml
 
+import com.google.ai.edge.litert.Environment
+import java.io.File
+import kotlin.io.path.createTempDirectory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 
 class AcceleratorsTest {
@@ -22,6 +26,22 @@ class AcceleratorsTest {
     fun record_names_where_each_model_ran() {
         assertEquals("faces on npu", recordedPurpose("faces", ModelAccelerator.NPU))
         assertEquals("segmentation on gpu", recordedPurpose("segmentation", ModelAccelerator.GPU))
+    }
+
+    @Test
+    fun npu_options_point_litert_at_the_folder_with_the_dispatch_library() {
+        val dir = createTempDirectory("native").toFile()
+        try {
+            File(dir, "libLiteRt.so").writeText("")
+            assertNull(npuEnvironmentOptions(dir))
+            File(dir, "libLiteRtDispatch_MediaTek.so").writeText("")
+            val options = checkNotNull(npuEnvironmentOptions(dir))
+            assertEquals(dir.path, options[Environment.Option.DispatchLibraryDir])
+            assertEquals(dir.path, options[Environment.Option.CompilerPluginLibraryDir])
+        } finally {
+            dir.deleteRecursively()
+        }
+        assertNull(npuEnvironmentOptions(File("does-not-exist")))
     }
 
     @Test
