@@ -15,6 +15,8 @@ dependencies {
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(project(":entities:lens"))
     implementation(project(":shared:camera"))
+    // The gyroscope check for predicted blur (#100).
+    implementation(project(":shared:hardware"))
     implementation(project(":shared:c2pa"))
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))

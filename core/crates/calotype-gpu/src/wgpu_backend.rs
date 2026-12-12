@@ -267,9 +267,21 @@ impl WgpuBackend {
     /// the GPU matches; Err((error if measured, reason)) otherwise.
     pub fn self_test(&self) -> Result<f32, (Option<f32>, String)> {
         let b = self_test_burst();
-        let cpu = CpuBackend.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params);
+        let cpu = CpuBackend.merge(
+            &b.frames.iter().collect::<Vec<_>>(),
+            0,
+            &b.offsets,
+            &b.sharp,
+            &b.params,
+        );
         let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params)
+            self.merge(
+                &b.frames.iter().collect::<Vec<_>>(),
+                0,
+                &b.offsets,
+                &b.sharp,
+                &b.params,
+            )
         }))
         .map_err(|_| (None, "GPU merge panicked".to_string()))?;
         let err = max_rel_error(&gpu.data.data, &cpu.data.data);
@@ -532,7 +544,7 @@ impl Backend for WgpuBackend {
 
     fn merge(
         &self,
-        frames: &[RawFrame],
+        frames: &[&RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
         sharp: &[Vec<f32>],
@@ -667,7 +679,7 @@ impl Backend for WgpuBackend {
 
         // The prepare and normalise passes use only params, ref, acc, wsum and ref_l; the
         // other slots get stand-ins.
-        let ubuf = params_buf(&offsets[reference], &frames[reference]);
+        let ubuf = params_buf(&offsets[reference], frames[reference]);
         let ob = self.storage(
             "offsets",
             bytemuck::cast_slice(&tiles(reference)),
@@ -680,8 +692,8 @@ impl Backend for WgpuBackend {
             if i == reference {
                 continue;
             }
-            let ubuf = params_buf(o, &frames[i]);
-            let raw = upload(&frames[i]);
+            let ubuf = params_buf(o, frames[i]);
+            let raw = upload(frames[i]);
             let ob = self.storage(
                 "offsets",
                 bytemuck::cast_slice(&tiles(i)),

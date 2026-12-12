@@ -202,7 +202,13 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
         let t = Instant::now();
         let sharp = calotype_merge::sharpness_weights(&lumas, 0, &offsets, &params);
         let sharp_ms = t.elapsed().as_secs_f64() * 1e3;
-        let m = b.merge(&burst, 0, &offsets, &sharp, &params);
+        let m = b.merge(
+            &burst.iter().collect::<Vec<_>>(),
+            0,
+            &offsets,
+            &sharp,
+            &params,
+        );
         let merge_ms = t.elapsed().as_secs_f64() * 1e3;
         println!(
             "{:<48} align {align_ms:>8.0} ms   merge {merge_ms:>8.0} ms (sharpness weights {sharp_ms:.0} ms)   total {:>8.0} ms   effective frames {:.2}",

@@ -193,6 +193,10 @@ pub struct RawFrame {
     /// Where the photographer asked the camera to focus and meter (tap to focus), as (x, y)
     /// shares of the frame from its top-left in sensor orientation; `None` = the camera chose.
     pub metering_point: Option<[f32; 2]>,
+    /// Motion blur the gyroscope predicts for this frame, in full-resolution sensor pixels: the
+    /// path the image travelled during the exposure (rolling shutter included). `None` when
+    /// unknown (no gyroscope, a kept DNG, desktop files); OIS may have removed part of it.
+    pub predicted_blur_px: Option<f32>,
 }
 
 impl RawFrame {
@@ -278,6 +282,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            predicted_blur_px: None,
         };
         let (a, b) = (f.luma_half(), bayer::luma_half(&f.normalized()));
         let worst = a
@@ -352,6 +357,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            predicted_blur_px: None,
         };
         assert_eq!(f.normalized().data, vec![0.0, 1.0]);
     }

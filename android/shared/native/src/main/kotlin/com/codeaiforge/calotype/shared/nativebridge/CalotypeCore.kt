@@ -38,7 +38,7 @@ object CalotypeCore {
      */
     fun ingest(taken: TakenFrames, device: String): CopiedFrames {
         val metadata = taken.timestampsNs.mapIndexed { i, ts ->
-            frameMeta(taken.width, taken.height, ts, taken.results[i], taken.characteristics)
+            frameMeta(taken.width, taken.height, ts, taken.results[i], taken.characteristics, taken.predictedBlurPx[i])
         }
         val buffers = taken.hardwareBuffers()
         try {

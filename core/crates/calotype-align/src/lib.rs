@@ -336,14 +336,29 @@ fn align_pyramids(rp: &[Plane<f32>], fp: &[Plane<f32>], params: &AlignParams) ->
     prev.expect("at least one level")
 }
 
-/// Gradient energy (mean squared central difference). Higher is sharper.
-pub fn sharpness(p: &Plane<f32>) -> f32 {
+/// A gradient counts towards [`sharpness`] only above this many times the energy noise alone
+/// gives it on average. With luma noise variance `v` (the mosaic's model ÷ 4, the luma averaging
+/// four samples), each central difference has variance `2v`, so for noise alone
+/// `(gx² + gy²) / 2v` follows χ² with 2 degrees of freedom: 99 % of it stays below 9.21, i.e.
+/// below 4.6 × the mean noise energy `4v` (#100).
+pub const WEAK_GRADIENT: f32 = 4.6;
+
+/// Gradient energy of a half-size luma plane: the mean squared central difference, counting only
+/// gradients stronger than noise ([`WEAK_GRADIENT`] × what the noise model `noise` = (S, O) on
+/// normalised samples, variance S·x + O, predicts at the pixel's level). Without the floor a
+/// noisier frame scores as sharper, and in dim light noise outweighs the detail. Higher is
+/// sharper.
+pub fn sharpness(p: &Plane<f32>, noise: [f32; 2]) -> f32 {
     let mut s = 0.0f64;
     for y in 1..p.height.saturating_sub(1) {
         for x in 1..p.width.saturating_sub(1) {
             let gx = p.get(x + 1, y) - p.get(x - 1, y);
             let gy = p.get(x, y + 1) - p.get(x, y - 1);
-            s += (gx * gx + gy * gy) as f64;
+            let g = gx * gx + gy * gy;
+            let floor = WEAK_GRADIENT * (noise[0] * p.get(x, y).max(0.0) + noise[1]).max(0.0);
+            if g > floor {
+                s += g as f64;
+            }
         }
     }
     (s / (p.width * p.height).max(1) as f64) as f32
@@ -442,7 +457,53 @@ mod tests {
                 blurred.set(x as usize, y as usize, s / 25.0);
             }
         }
-        assert!(sharpness(&sharp) > sharpness(&blurred));
-        assert_eq!(sharpness(&Plane::new(8, 8, 0.3)), 0.0);
+        assert!(sharpness(&sharp, [0.0; 2]) > sharpness(&blurred, [0.0; 2]));
+        assert_eq!(sharpness(&Plane::new(8, 8, 0.3), [0.0; 2]), 0.0);
+    }
+
+    /// Noise alone barely scores once weak gradients are ignored, and more noise no longer makes
+    /// a blurred frame look sharper than a clean sharp one.
+    #[test]
+    fn noise_does_not_count_as_detail() {
+        let (w, h) = (128, 128);
+        // A deterministic hash in place of a RNG: uniform in [-0.5, 0.5), SD 1/√12.
+        let hash = |x: usize, y: usize, k: u32| {
+            let mut v =
+                (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77) ^ k;
+            v ^= v >> 15;
+            v = v.wrapping_mul(0x2C1B_3C6D);
+            v ^= v >> 12;
+            (v as f32 / u32::MAX as f32) - 0.5
+        };
+        let sigma = 0.02f32;
+        // Luma = mean of four samples: its SD is half the samples'.
+        let noisy = |p: &Plane<f32>, k: u32| {
+            let mut q = p.clone();
+            for y in 0..h {
+                for x in 0..w {
+                    let n = hash(x, y, k) * 12f32.sqrt() * sigma / 2.0;
+                    q.set(x, y, p.get(x, y) + n);
+                }
+            }
+            q
+        };
+        let model = [0.0, sigma * sigma];
+        let flat = noisy(&Plane::new(w, h, 0.3), 1);
+        let edges = render(&Waves::new(1), w, h, [0.0, 0.0]);
+        // Gaussian noise would keep (1 + 4.6)·e^-4.6 ≈ 6 % of its energy; this bounded noise less.
+        assert!(sharpness(&flat, model) < 0.06 * sharpness(&flat, [0.0; 2]));
+        assert!(sharpness(&flat, model) < 0.01 * sharpness(&edges, model));
+        let mut blurred = edges.clone();
+        for y in 0..h as isize {
+            for x in 0..w as isize {
+                let s: f32 = (-2..=2)
+                    .flat_map(|j| (-2..=2).map(move |i| (i, j)))
+                    .map(|(i, j)| edges.get_clamped(x + i, y + j))
+                    .sum();
+                blurred.set(x as usize, y as usize, s / 25.0);
+            }
+        }
+        let (sharp_n, blurred_n) = (noisy(&edges, 2), noisy(&blurred, 3));
+        assert!(sharpness(&sharp_n, model) > sharpness(&blurred_n, model));
     }
 }

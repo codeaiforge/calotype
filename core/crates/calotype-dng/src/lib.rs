@@ -378,6 +378,7 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         ois_on: None,
         exposure_compensation_ev: None,
         metering_point: None,
+        predicted_blur_px: None,
     })
 }
 
@@ -547,6 +548,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            predicted_blur_px: None,
         }
     }
 

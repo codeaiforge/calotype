@@ -222,6 +222,7 @@ fn frame(data: Plane<u16>, spec: &BurstSpec, i: usize) -> RawFrame {
         ois_on: None,
         exposure_compensation_ev: None,
         metering_point: None,
+        predicted_blur_px: None,
     }
 }
 

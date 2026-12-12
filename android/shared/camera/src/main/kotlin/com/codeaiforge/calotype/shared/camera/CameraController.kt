@@ -502,7 +502,73 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                 Log.w(TAG, "could not pause RAW: ${e.message}")
             }
         }
-        return TakenFrames(images, metadata, characteristics)
+        val c = characteristics
+        val offset = c?.let { gyroOffsetNs(it, images.maxOfOrNull { image -> image.timestamp }) }
+        val takenAt = offset?.let { android.os.SystemClock.elapsedRealtimeNanos() + it }
+        val blur =
+            if (c == null || offset == null) {
+                null
+            } else {
+                blurOf(images.map { it.timestamp }, metadata, c, images.first().width, images.first().height, offset)
+            }
+        return if (blur == null) TakenFrames(images, metadata, c, takenAt) else TakenFrames(images, metadata, c, takenAt, blur)
+    }
+
+    /** The gyroscope's offset to the camera's clock ([gyroToCameraOffsetNs]); null without a running gyroscope. */
+    private fun gyroOffsetNs(c: CameraCharacteristics, newestNs: Long?): Long? {
+        if (gyroPeriodUs == null || newestNs == null) return null
+        return gyroToCameraOffsetNs(
+            c.get(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE),
+            newestNs,
+            android.os.SystemClock.elapsedRealtimeNanos(),
+            System.nanoTime()
+        ).also { if (it == null) Log.w(TAG, "gyroscope: camera clock not matched; no blur prediction") }
+    }
+
+    /** Each frame's predicted blur ([predictedBlurPx]), computed when asked from the gyro samples then held. */
+    @Suppress("LongParameterList")
+    private fun blurOf(
+        timestamps: List<Long>,
+        results: List<TotalCaptureResult?>,
+        c: CameraCharacteristics,
+        width: Int,
+        height: Int,
+        offsetNs: Long
+    ): () -> List<Float?> {
+        val ring = gyroscope.ring
+        return {
+            val samples = ring.between(timestamps.min() - offsetNs, Long.MAX_VALUE)
+            timestamps.mapIndexed { i, ts ->
+                val r = results[i]
+                val focal = r?.let { focalPx(c, it) }
+                if (r == null || focal == null) {
+                    null
+                } else {
+                    val exposure =
+                        FrameExposure(
+                            startNs = ts,
+                            exposureNs = r.get(CaptureResult.SENSOR_EXPOSURE_TIME) ?: 0L,
+                            skewNs = r.get(CaptureResult.SENSOR_ROLLING_SHUTTER_SKEW) ?: 0L
+                        )
+                    predictedBlurPx(samples, exposure, FrameOptics(focal, width, height), offsetNs)
+                }
+            }
+        }
+    }
+
+    /** Set by [useGyroscope]; null = no gyroscope wanted. */
+    @Volatile private var gyroPeriodUs: Int? = null
+
+    private val gyroscope by lazy { Gyroscope(appContext) }
+
+    /**
+     * Samples the gyroscope while the camera streams, for each frame's predicted blur (#100,
+     * ADR-0030). Call when the Hardware snapshot reports a gyroscope, with its fastest rate.
+     */
+    fun useGyroscope(maxHz: Int) {
+        val period = Gyroscope.periodUs(maxHz)
+        gyroPeriodUs = period
+        handler.post { if (session != null && preview != null) gyroscope.start(period) }
     }
 
     /**
@@ -596,6 +662,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
             previewRequest = streamingRequest(camera, surface, withRaw = true)
             rawPaused = false
             s.setRepeatingRequest(previewRequest!!, results, handler)
+            gyroPeriodUs?.let(gyroscope::start)
             mutableState.value = CameraState.Previewing(previewSize, rawReader?.let { Size(it.width, it.height) })
         } catch (e: IllegalArgumentException) {
             // Surface abandoned between the check and here: the next attachPreview brings a new one.
@@ -638,6 +705,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         rawPaused = false
         lastCrop = null
         synchronized(recentResults) { recentResults.clear() }
+        if (gyroPeriodUs != null) gyroscope.stop()
         frames.clear()
         rawReader?.close()
         rawReader = null

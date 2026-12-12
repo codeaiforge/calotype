@@ -30,10 +30,11 @@ pub trait Backend: Send + Sync {
         reference: usize,
         params: &AlignParams,
     ) -> Vec<TileOffsets>;
-    /// See [`calotype_merge::merge`], on [`RawFrame::normalized`] frames.
+    /// See [`calotype_merge::merge`], on [`RawFrame::normalized`] frames. By reference, so a
+    /// caller can merge a subset of a burst without copying it.
     fn merge(
         &self,
-        frames: &[RawFrame],
+        frames: &[&RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
         sharp: &[Vec<f32>],
@@ -58,7 +59,7 @@ impl Backend for CpuBackend {
     }
     fn merge(
         &self,
-        frames: &[RawFrame],
+        frames: &[&RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
         sharp: &[Vec<f32>],
@@ -244,8 +245,20 @@ mod tests {
             b.sharp[2].iter().any(|&w| w < 0.9),
             "the blurred frame should lose weight somewhere"
         );
-        let cpu = CpuBackend.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params);
-        let g = gpu.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params);
+        let cpu = CpuBackend.merge(
+            &b.frames.iter().collect::<Vec<_>>(),
+            0,
+            &b.offsets,
+            &b.sharp,
+            &b.params,
+        );
+        let g = gpu.merge(
+            &b.frames.iter().collect::<Vec<_>>(),
+            0,
+            &b.offsets,
+            &b.sharp,
+            &b.params,
+        );
         let err = max_rel_error(&g.data.data, &cpu.data.data);
         eprintln!("{}: max rel. error {err:.2e}", gpu.name());
         assert!(err < MAX_REL_ERROR, "GPU differs from CPU: {err:.2e}");

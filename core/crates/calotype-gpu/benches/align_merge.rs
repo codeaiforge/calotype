@@ -10,6 +10,7 @@ use criterion::{Criterion, criterion_group, criterion_main};
 
 fn bench(c: &mut Criterion) {
     let frames = calotype_image::synth::fast_burst(1632, 1224, 12, 1);
+    let refs: Vec<_> = frames.iter().collect();
     let lumas: Vec<_> = frames.iter().map(RawFrame::luma_half).collect();
     let params = MergeParams::with_noise([0.002, 0.0004]);
 
@@ -29,7 +30,7 @@ fn bench(c: &mut Criterion) {
             bn.iter(|| b.align_burst(&lumas, 0, &AlignParams::default()))
         });
         group.bench_function(format!("merge/{}", b.name()), |bn| {
-            bn.iter(|| b.merge(&frames, 0, &offsets, &sharp, &params))
+            bn.iter(|| b.merge(&refs, 0, &offsets, &sharp, &params))
         });
     }
     group.finish();

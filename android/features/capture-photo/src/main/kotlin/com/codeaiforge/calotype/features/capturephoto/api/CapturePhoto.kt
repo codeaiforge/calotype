@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.features.capturephoto.api
 
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.net.Uri
 import android.os.Build
 import android.os.Debug
@@ -24,12 +25,14 @@ import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.capturephoto.lib.NextShotGate
 import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
+import com.codeaiforge.calotype.features.capturephoto.lib.blurLine
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.gl.rgbImage
+import com.codeaiforge.calotype.shared.hardware.HardwareProbe
 import com.codeaiforge.calotype.shared.lib.GeoFix
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
@@ -54,6 +57,9 @@ import uniffi.calotype_ffi.MlSource
 import uniffi.calotype_ffi.PhotoAspect as CoreAspect
 
 private const val TAG = "CalotypeCapture"
+
+/** Debug builds log each burst's predicted blur against measured sharpness under this tag (#100). */
+private const val BLUR_TAG = "CalotypeBlur"
 private const val NS_PER_MS = 1e6
 private const val HEAP_SAMPLE_MS = 20L
 private const val BYTES_PER_MB = 1L shl 20
@@ -154,7 +160,14 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             FrameModels.warmUp(appContext)
             CalotypeCore.capabilities()
         }
+        // Each frame's blur from the gyroscope (#100), when the Hardware snapshot has one (ADR-0029).
+        sampling.launch {
+            val sensors = HardwareProbe.get(appContext).sensors
+            if (sensors.gyroscope) camera.useGyroscope(sensors.gyroscopeMaxHz)
+        }
     }
+
+    private val debug = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     /**
      * Takes the frames; false if the ring was empty or the shot has to wait for memory (ADR-0031).
@@ -199,6 +212,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private fun process(taken: TakenFrames, shutterAt: Long, place: GeoFix?, framing: Framing) {
         try {
             val t0 = SystemClock.elapsedRealtime()
+            // Before the images close: how long before the shutter each frame started (#100's log).
+            val beforeShutterMs = taken.takenAtNs?.let { at -> taken.timestampsNs.map { (at - it) / NS_PER_MS } }
             val copied = taken.use(::ingest)
             camera.resumeRaw()
             val copiedAt = SystemClock.elapsedRealtime()
@@ -231,6 +246,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val uri = library.add(photo, jpeg, recordJson)
                 val saveMs = SystemClock.elapsedRealtime() - t2
                 report(result.recordJson, copiedAt - t0, t2 - t1, result.coreMs, saveMs, result.width, result.height, peakHeap)
+                if (debug) Log.i(BLUR_TAG, blurLine(photo.name, JSONObject(result.recordJson), beforeShutterMs))
                 pending.decrementAndGet()
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
                 saveBefore(frames, photo, result.recordJson, rotation, framing)

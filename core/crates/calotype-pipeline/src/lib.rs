@@ -262,15 +262,70 @@ pub fn frames_needed(one_frame: f32) -> usize {
     (n as usize).clamp(MIN_FRAMES, MAX_FRAMES)
 }
 
-/// How many of `frames` had optical stabilisation on; `None` if no frame says.
-fn ois_frames(frames: &[RawFrame]) -> Option<u8> {
-    frames.iter().any(|f| f.ois_on.is_some()).then(|| {
-        frames
+/// A frame is dropped as clearly blurred when the gyroscope predicts more than this much motion
+/// blur, in full-resolution pixels (#100). Provisional and deliberately high: about 4 px of the
+/// half-size luma that alignment sees. It is to be replaced by a threshold measured on handheld
+/// bursts (predicted blur against frame sharpness, the `CalotypeBlur` debug log; docs/tests/
+/// gyro-blur.md).
+pub const BLUR_DROP_PX: f32 = 8.0;
+/// ... and more than this many times the burst's median predicted blur, so a burst that shook
+/// throughout (or whose OIS removed most of the shake the gyroscope sees) keeps its frames.
+pub const BLUR_DROP_RATIO: f32 = 3.0;
+/// Frames whose predicted blur is within this factor (plus [`BLUR_TIE_PX`]) of the least blurred
+/// one are all reference candidates; gradient energy picks among them. The gyroscope cannot
+/// tell 0.3 px from 0.5 px apart, nor say what OIS removed.
+pub const BLUR_TIE_RATIO: f32 = 1.25;
+pub const BLUR_TIE_PX: f32 = 0.5;
+
+/// The reference and the frames left out as clearly blurred, from each frame's gradient energy
+/// (`scores`) and gyro-predicted blur (`blur`, `None` = not known for that frame).
+///
+/// - Dropped: predicted blur above both [`BLUR_DROP_PX`] and [`BLUR_DROP_RATIO`] × the median of
+///   the known ones; never so many that fewer than [`MIN_FRAMES`] stay (the least blurred of the
+///   dropped come back). Frames without a prediction are never dropped.
+/// - Reference: among the kept frames with a prediction, those within [`BLUR_TIE_RATIO`] ×
+///   least + [`BLUR_TIE_PX`] of the least blurred; among them (or among every kept frame when
+///   none has a prediction) the highest gradient energy.
+///
+/// Returns (reference, dropped indices in ascending order).
+pub fn select_reference(scores: &[f32], blur: &[Option<f32>]) -> (usize, Vec<usize>) {
+    assert_eq!(scores.len(), blur.len(), "one blur value per frame");
+    let n = scores.len();
+    let mut known: Vec<f32> = blur.iter().flatten().copied().collect();
+    let mut dropped: Vec<usize> = Vec::new();
+    if !known.is_empty() {
+        known.sort_by(f32::total_cmp);
+        let median = known[known.len() / 2];
+        let limit = BLUR_DROP_PX.max(BLUR_DROP_RATIO * median);
+        dropped = (0..n)
+            .filter(|&i| blur[i].is_some_and(|b| b > limit))
+            .collect();
+        // Most blurred first: the least blurred of them are given back first.
+        dropped.sort_by(|&a, &b| blur[b].unwrap().total_cmp(&blur[a].unwrap()));
+        dropped.truncate(n.saturating_sub(MIN_FRAMES.min(n)));
+        dropped.sort_unstable();
+    }
+    let kept: Vec<usize> = (0..n).filter(|i| !dropped.contains(i)).collect();
+    let least = kept.iter().filter_map(|&i| blur[i]).min_by(f32::total_cmp);
+    let candidates: Vec<usize> = match least {
+        Some(m) => kept
             .iter()
-            .filter(|f| f.ois_on == Some(true))
-            .count()
-            .min(u8::MAX as usize) as u8
-    })
+            .copied()
+            .filter(|&i| blur[i].is_some_and(|b| b <= m * BLUR_TIE_RATIO + BLUR_TIE_PX))
+            .collect(),
+        None => kept,
+    };
+    let r = candidates
+        .into_iter()
+        .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
+        .expect("at least one frame is kept");
+    (r, dropped)
+}
+
+/// How many of `frames` had optical stabilisation on; `None` if no frame says.
+fn ois_frames<'a>(frames: impl IntoIterator<Item = &'a RawFrame>) -> Option<u8> {
+    let modes: Vec<_> = frames.into_iter().filter_map(|f| f.ois_on).collect();
+    (!modes.is_empty()).then(|| modes.iter().filter(|&&on| on).count().min(u8::MAX as usize) as u8)
 }
 
 /// (seconds, ISO) of a frame, when it has them.
@@ -388,7 +443,7 @@ pub fn develop_late(
         exposure_ns: first.exposure_ns,
         iso: first.iso,
         focus_position: first.focus_position,
-        ois_frames: ois_frames(std::slice::from_ref(first)),
+        ois_frames: ois_frames([first]),
         exposure_compensation_ev: first.exposure_compensation_ev,
         metering_point: first.metering_point,
         thermal: None,
@@ -419,35 +474,67 @@ pub fn develop_late(
     })?;
     let (mosaic, reference) = match normalized {
         Ok(single) => (single, first),
-        Err(mut lumas) => {
-            let (r, start, noise) = rec.step("reference_selection", || {
-                let scores: Vec<f32> = lumas.iter().map(calotype_align::sharpness).collect();
-                let r = (0..scores.len())
-                    .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
-                    .expect("non-empty");
+        Err(lumas) => {
+            let (r, used, noise) = rec.step("reference_selection", || {
+                // One noise model for the whole burst's floor: its frames share the sensor's
+                // settings. Files without a noise profile estimate it from the first frame.
+                let floor = first
+                    .noise
+                    .unwrap_or_else(|| calotype_merge::estimate_noise(&first.normalized()));
+                let scores: Vec<f32> = lumas
+                    .iter()
+                    .map(|l| calotype_align::sharpness(l, floor))
+                    .collect();
+                let blur: Vec<Option<f32>> = burst.iter().map(|f| f.predicted_blur_px).collect();
+                let (r, dropped) = select_reference(&scores, &blur);
                 let noise = burst[r]
                     .noise
                     .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
                 let predicted = shadow_noise(&lumas[r], &burst[r], noise);
-                let n = frames_needed(predicted).min(burst.len());
-                // A run of n frames around the reference: close in time, so little moves.
-                let start = r.saturating_sub(n / 2).min(burst.len() - n);
+                // A run of n kept frames around the reference: close in time, so little moves.
+                let kept: Vec<usize> = (0..burst.len()).filter(|i| !dropped.contains(i)).collect();
+                let n = frames_needed(predicted).min(kept.len());
+                let at = kept.iter().position(|&i| i == r).expect("reference is kept");
+                let start = at.saturating_sub(n / 2).min(kept.len() - n);
+                let used = kept[start..start + n].to_vec();
+                let gyro = blur.iter().any(Option::is_some);
+                let round = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+                let best = scores.iter().copied().fold(f32::MIN_POSITIVE, f32::max);
                 (
-                    (r, start..start + n, noise),
+                    (r, used.clone(), noise),
                     json!({
-                        "method": "gradient energy",
+                        "method": if gyro {
+                            "least gyro-predicted blur, then gradient energy above the noise floor"
+                        } else {
+                            "gradient energy above the noise floor"
+                        },
                         "reference_index": r,
+                        // Relative to the sharpest frame, so bursts compare (the CalotypeBlur log).
+                        "sharpness": scores.iter().map(|&v| round(v / best)).collect::<Vec<_>>(),
+                        "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
+                        "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
+                        "dropped_frames": dropped,
+                        "blur_drop_rule": format!("predicted blur above {BLUR_DROP_PX} px and above {BLUR_DROP_RATIO} × the burst's median (provisional, not yet measured)"),
                         "predicted_shadow_noise_one_frame": predicted,
                         "frames_used": n,
-                        "first_frame": start,
+                        "merged_frames": used,
                         "rule": "fewest frames (3 to 12) whose predicted shadow noise is at most 1.2 levels (8-bit), from the reference frame's noise model, levels and gains",
                     }),
                 )
             });
             // Only the chosen frames are aligned and merged.
-            let burst = &burst[start.clone()];
-            let lumas: Vec<_> = lumas.drain(start.clone()).collect();
-            let r = r - start.start;
+            let frames: Vec<&RawFrame> = used.iter().map(|&i| &burst[i]).collect();
+            let burst = frames.as_slice();
+            let lumas: Vec<_> = lumas
+                .into_iter()
+                .enumerate()
+                .filter(|(i, _)| used.contains(i))
+                .map(|(_, l)| l)
+                .collect();
+            let r = used
+                .iter()
+                .position(|&i| i == r)
+                .expect("reference is used");
             let params = AlignParams::default();
             // ponytail: align stays on the CPU; the GPU kernels are ~4× slower on the PowerVR
             // BXM-8-256 (load-bound). Route through `be` once a GPU kernel beats the CPU.
@@ -488,10 +575,10 @@ pub fn develop_late(
             rec.exposure_ns = burst[r].exposure_ns;
             rec.iso = burst[r].iso;
             rec.focus_position = burst[r].focus_position;
-            rec.ois_frames = ois_frames(burst);
+            rec.ois_frames = ois_frames(burst.iter().copied());
             rec.exposure_compensation_ev = burst[r].exposure_compensation_ev;
             rec.metering_point = burst[r].metering_point;
-            (merged.data, &burst[r])
+            (merged.data, burst[r])
         }
     };
 
@@ -770,6 +857,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            predicted_blur_px: None,
         }
     }
 
@@ -926,6 +1014,76 @@ mod tests {
         let weights = merge["sharpness_weights"].as_array().expect("weights");
         assert_eq!(weights.len(), 3);
         assert!(weights.iter().any(|w| w.as_f64() == Some(1.0)));
+    }
+
+    #[test]
+    fn without_gyro_the_sharpest_frame_is_the_reference() {
+        assert_eq!(select_reference(&[1.0, 3.0, 2.0], &[None; 3]), (1, vec![]));
+    }
+
+    /// #100: the least blurred frames are the candidates, gradient energy picks among them, and
+    /// clearly blurred frames are dropped even when noise or a lucky texture scores them high.
+    #[test]
+    fn gyro_prefers_the_least_blurred_frame_and_drops_clearly_blurred_ones() {
+        let scores = [1.0, 9.0, 2.0, 1.5, 8.0];
+        let blur = [Some(1.0), Some(20.0), Some(1.2), Some(0.9), Some(30.0)];
+        // Least 0.9 → candidates up to 0.9 × 1.25 + 0.5 = 1.625: frames 0, 2, 3; frame 2 scores
+        // highest. Median 1.2 → limit max(8, 3.6) = 8 px: frames 1 and 4 go.
+        assert_eq!(select_reference(&scores, &blur), (2, vec![1, 4]));
+    }
+
+    #[test]
+    fn a_burst_that_shook_throughout_keeps_its_frames() {
+        let blur = [Some(20.0), Some(50.0), Some(60.0), Some(70.0)];
+        let (r, dropped) = select_reference(&[1.0; 4], &blur);
+        assert_eq!((r, dropped), (0, vec![]));
+    }
+
+    #[test]
+    fn never_fewer_than_the_minimum_frames_stay() {
+        // Median 1 → limit 8 px: frame 2 is clearly blurred, but dropping it would leave 2.
+        let three = [Some(0.5), Some(1.0), Some(30.0)];
+        assert_eq!(select_reference(&[2.0, 1.0, 1.0], &three), (0, vec![]));
+        // With a fourth frame it can go.
+        let four = [Some(0.5), Some(1.0), Some(30.0), Some(0.8)];
+        assert_eq!(select_reference(&[1.0; 4], &four).1, vec![2]);
+    }
+
+    #[test]
+    fn frames_without_a_prediction_are_kept_but_not_preferred() {
+        let scores = [9.0, 1.0, 1.0, 2.0];
+        let blur = [None, Some(1.0), Some(40.0), Some(1.1)];
+        assert_eq!(select_reference(&scores, &blur), (3, vec![2]));
+    }
+
+    /// The record lists each frame's predicted blur and sharpness, the dropped frames, and which
+    /// frames were merged; the dropped one is not among them.
+    #[test]
+    fn record_lists_predicted_blur_and_dropped_frames() {
+        let mut burst: Vec<_> = (0..5).map(|i| frame(500 + i)).collect();
+        for (f, b) in burst.iter_mut().zip([1.0, 1.0, 40.0, 1.0, 1.0]) {
+            f.predicted_blur_px = Some(b);
+        }
+        let d = develop(&burst, &AuxInputs::default(), &Settings::default()).unwrap();
+        let sel = &d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "reference_selection")
+            .expect("selection")
+            .params;
+        assert_eq!(sel["dropped_frames"], json!([2]));
+        assert_eq!(sel["predicted_blur_px"], json!([1.0, 1.0, 40.0, 1.0, 1.0]));
+        assert_eq!(sel["sharpness"].as_array().map(Vec::len), Some(5));
+        let merged: Vec<u64> = sel["merged_frames"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap())
+            .collect();
+        assert!(!merged.contains(&2));
+        assert_eq!(d.record.frames_merged as usize, merged.len());
+        assert_eq!(d.record.frames_captured, 5);
     }
 
     /// ADR-0008: a zoomed photo is the centre of the frame at its own pixel count, recorded.

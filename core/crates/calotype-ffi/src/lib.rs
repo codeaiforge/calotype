@@ -90,6 +90,9 @@ pub struct FrameMeta {
     pub exposure_compensation_ev: Option<f32>,
     /// Centre of the tapped AF / AE region as (x, y) shares of the active array, top-left origin.
     pub metering_point: Option<Vec<f32>>,
+    /// Motion blur the gyroscope predicts for the frame, in sensor pixels (#100); None when
+    /// unknown. Finite and not negative.
+    pub predicted_blur_px: Option<f32>,
 }
 
 /// The phone's thermal state just before a develop, for the record (#109).
@@ -264,6 +267,9 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
             }
             None => None,
         },
+        predicted_blur_px: meta
+            .predicted_blur_px
+            .filter(|b| b.is_finite() && *b >= 0.0),
     })
 }
 
@@ -1013,6 +1019,7 @@ mod tests {
             ois_on: f.ois_on,
             exposure_compensation_ev: f.exposure_compensation_ev,
             metering_point: f.metering_point.map(|p| p.to_vec()),
+            predicted_blur_px: f.predicted_blur_px,
         }
     }
 

@@ -93,3 +93,16 @@ internal fun equivalentMm(c: CameraCharacteristics): Float? {
     val size = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
     return if (focal == null || size == null) null else focal * FULL_FRAME_DIAGONAL_MM / hypot(size.width, size.height)
 }
+
+/**
+ * The frame's focal length in RAW pixels: the result's LENS_FOCAL_LENGTH (the camera's first one
+ * when the result has none) over the sensor's width in mm, times its width in pixels.
+ */
+internal fun focalPx(c: CameraCharacteristics, result: android.hardware.camera2.CaptureResult): Float? {
+    val focal =
+        result.get(android.hardware.camera2.CaptureResult.LENS_FOCAL_LENGTH)
+            ?: c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+    val widthMm = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)?.width?.takeIf { it > 0f }
+    val widthPx = c.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE)?.width
+    return if (focal == null || widthMm == null || widthPx == null) null else focal / widthMm * widthPx
+}

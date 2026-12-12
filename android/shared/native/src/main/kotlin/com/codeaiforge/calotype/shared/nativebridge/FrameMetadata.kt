@@ -40,8 +40,18 @@ private fun d65Transform(c: CameraCharacteristics): List<Float>? {
     }
 }
 
-/** Builds the core's metadata for one RAW frame from its capture result and the camera. */
-internal fun frameMeta(width: Int, height: Int, timestampNs: Long, result: TotalCaptureResult?, camera: CameraCharacteristics?): FrameMeta {
+/**
+ * Builds the core's metadata for one RAW frame from its capture result and the camera, with the
+ * gyroscope's [predictedBlurPx] for it (#100; null when unknown).
+ */
+internal fun frameMeta(
+    width: Int,
+    height: Int,
+    timestampNs: Long,
+    result: TotalCaptureResult?,
+    camera: CameraCharacteristics?,
+    predictedBlurPx: Float? = null
+): FrameMeta {
     checkNotNull(camera) { "camera characteristics missing" }
     val pattern = camera.get(CameraCharacteristics.SENSOR_BLACK_LEVEL_PATTERN)
     val black =
@@ -70,7 +80,8 @@ internal fun frameMeta(width: Int, height: Int, timestampNs: Long, result: Total
         focusPosition = focusPosition(camera, result),
         oisOn = result?.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON },
         exposureCompensationEv = exposureCompensationEv(camera, result),
-        meteringPoint = meteringPoint(camera, result)
+        meteringPoint = meteringPoint(camera, result),
+        predictedBlurPx = predictedBlurPx
     )
 }
 
