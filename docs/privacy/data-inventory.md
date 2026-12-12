@@ -22,6 +22,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 ## Retention
 - DNG bursts: kept in app-private storage, zstd-compressed, for the period chosen on Storage (screen 28): 1 day, 7 days (default), 30 days or until the user deletes them; then deleted (after a capture, or when Photos or Storage opens). Storage frees one photo's or all of them; finished photos stay. "Delete all app data" deletes them too and resets the period ([ADR-0011](../adr/0011-keep-raw-bursts.md)).
 - Keep period choice: in the app's preferences until changed or until "Delete all app data".
+- Self-timer choice (Off, 3 s, 10 s): in the app's preferences until changed or until "Delete all app data".
 - Processing records: kept with their photo; deleted with it.
 - Lens calibration: k1, k2 and how bent the board's lines were, per camera, in app-private storage (`files/lens/`); no images are kept. Calibration progress (board corner positions only) is kept until the calibration is finished or discarded ([ADR-0019](../adr/0019-in-app-lens-calibration.md)).
 - Consent choices: kept until changed or until "Delete all app data".

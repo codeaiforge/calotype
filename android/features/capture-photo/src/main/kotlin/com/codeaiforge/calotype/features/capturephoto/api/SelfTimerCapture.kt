@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.features.capturephoto.api
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import com.codeaiforge.calotype.features.capturephoto.lib.awaitFreshFrames
+import com.codeaiforge.calotype.shared.camera.CameraController
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+
+private const val SECOND_MS = 1_000L
+
+/** The ring refills in ~0.4 s at 30 fps; a night exposure or a capture still copying takes longer. */
+private const val FRESH_FRAMES_WAIT_MS = 2_000L
+
+/**
+ * The self-timer (Figma screen 32): counts down, then takes the photo from frames that arrived
+ * after the countdown ended. The zero-shutter-lag ring is emptied when the count reaches zero and
+ * refilled before [CapturePhoto.capture], so no frame from the countdown is merged.
+ */
+class SelfTimerCapture internal constructor(
+    private val capture: CapturePhoto,
+    private val camera: CameraController,
+    private val scope: CoroutineScope
+) {
+    private val mutableRemaining = MutableStateFlow<Int?>(null)
+    private val mutableRunning = MutableStateFlow(false)
+    private var job: Job? = null
+
+    /** Seconds left while counting down; null otherwise. */
+    val remaining: StateFlow<Int?> = mutableRemaining.asStateFlow()
+
+    /** From the start of the countdown until the frames are taken (or it is cancelled). */
+    val running: StateFlow<Boolean> = mutableRunning.asStateFlow()
+
+    /** Counts [seconds] down, then takes the photo; [onTaken] gets whether it was taken. */
+    fun start(seconds: Int, onTaken: (Boolean) -> Unit = {}) {
+        cancel()
+        mutableRunning.value = true
+        job =
+            scope.launch {
+                try {
+                    for (left in seconds downTo 1) {
+                        mutableRemaining.value = left
+                        delay(SECOND_MS)
+                    }
+                    mutableRemaining.value = null
+                    awaitFreshFrames(camera.frames, FRESH_FRAMES_WAIT_MS)
+                    onTaken(capture.capture())
+                } finally {
+                    // A cancelled countdown was already reset by cancel(), maybe followed by a new one.
+                    if (job === coroutineContext.job) {
+                        job = null
+                        mutableRemaining.value = null
+                        mutableRunning.value = false
+                    }
+                }
+            }
+    }
+
+    /**
+     * The shutter with the self-timer set to [seconds]: cancels a running countdown, else takes the
+     * photo now (Off, 0 s) or starts counting down. [onTaken] gets whether a photo was taken.
+     */
+    fun shutter(seconds: Int, onTaken: (Boolean) -> Unit) {
+        when {
+            running.value -> cancel()
+            seconds <= 0 -> onTaken(capture.capture())
+            else -> start(seconds, onTaken)
+        }
+    }
+
+    /** Stops the countdown (the shutter tapped again, the screen left); nothing is taken. */
+    fun cancel() {
+        job?.cancel()
+        job = null
+        mutableRemaining.value = null
+        mutableRunning.value = false
+    }
+}
+
+/** The self-timer for [capture]; the countdown stops when the screen pauses or leaves the composition. */
+@Composable
+fun rememberSelfTimer(capture: CapturePhoto, camera: CameraController): SelfTimerCapture {
+    val scope = rememberCoroutineScope()
+    val timer = remember(capture, camera) { SelfTimerCapture(capture, camera, scope) }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { timer.cancel() }
+    return timer
+}

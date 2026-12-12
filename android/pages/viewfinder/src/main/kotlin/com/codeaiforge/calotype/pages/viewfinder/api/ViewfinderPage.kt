@@ -8,6 +8,7 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeaiforge.calotype.entities.camerasession.api.SelfTimer
+import com.codeaiforge.calotype.entities.camerasession.api.selfTimer
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.loadOverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.saveOverlaySettings
@@ -37,12 +40,16 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
+import com.codeaiforge.calotype.features.capturephoto.api.rememberSelfTimer
 import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
 import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.features.switchlens.api.Zoomer
 import com.codeaiforge.calotype.features.switchlens.api.pinchToZoom
+import com.codeaiforge.calotype.pages.viewfinder.ui.CANCEL_CAPTION
+import com.codeaiforge.calotype.pages.viewfinder.ui.SelfTimerOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
+import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZoomControls
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderZoom
@@ -76,6 +83,12 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     // Shared with MainActivity, which may already have started it (cold-start budget).
     val camera = remember { CameraController.get(context) }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (access.granted) camera.start() }
+    val capture = rememberCapturePhoto(camera)
+    // Self-timer (Figma screen 32): pausing the screen cancels the countdown.
+    val timer = rememberSelfTimer(capture, camera)
+    val timerChoice = remember { selfTimer(context) }
+    val countdown by timer.remaining.collectAsStateWithLifecycle()
+    val counting by timer.running.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
 
     val state by camera.state.collectAsStateWithLifecycle()
@@ -83,7 +96,6 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     val selected by camera.selected.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
 
-    val capture = rememberCapturePhoto(camera)
     val captureStatus by capture.status.collectAsStateWithLifecycle()
     val framesReady by camera.frames.count.collectAsStateWithLifecycle()
     val view = LocalView.current
@@ -107,8 +119,8 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
             ModeStrip(listOf(PHOTO, ASSIST), active = PHOTO, onSelect = { if (it == ASSIST) onOpenAssist() })
             ShutterBar(
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
-                status = statusText(captureStatus) ?: FRONT_CAPTION.takeIf { facing == Facing.Front } ?: ZOOM_HINT.takeIf { zoom.zooming },
-                onShutter = { if (capture.capture()) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) },
+                status = shutterStatus(counting, captureStatus, facing) ?: ZOOM_HINT.takeIf { zoom.zooming },
+                onShutter = { timer.shutter(timerChoice.seconds) { if (it) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) } },
                 thumbnail = working?.quick ?: latest?.second,
                 onOpenPhotos = onOpenPhotos.takeIf { latest != null || working != null },
                 processing = progress,
@@ -119,17 +131,35 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         }
     ) {
         if (access.granted) {
-            // Pinch outside the per-camera surface, so one pinch carries on across a lens change.
-            Box(Modifier.matchParentSize().pinchToZoom(zoomer)) {
-                LiveCamera(camera, selected, settings, onFirstFrame = { activity?.reportFullyDrawn() }, zoom = zoom.crop)
-            }
-            when (facing) {
-                Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
-                // Figma screens 1 and 31: lens switcher or zoom ruler, 12 dp from the preview's bottom.
-                Facing.Back ->
-                    ZoomControls(zoom, camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) }, selected, zoomer::zoomTo)
+            CameraArea(camera, selected, settings, facing, zoom, zoomer, onFirstFrame = { activity?.reportFullyDrawn() }) {
+                if (timerChoice != SelfTimer.Off) SelfTimerOverlay(timerChoice.label, countdown)
             }
         }
+    }
+}
+
+/** The live camera with what sits over it: [overlay], then the front-camera chip or the zoom controls. */
+@Composable
+private fun BoxScope.CameraArea(
+    camera: CameraController,
+    selected: String?,
+    settings: OverlaySettings,
+    facing: Facing,
+    zoom: ViewfinderZoom,
+    zoomer: Zoomer,
+    onFirstFrame: () -> Unit,
+    overlay: @Composable BoxScope.() -> Unit
+) {
+    // Pinch outside the per-camera surface, so one pinch carries on across a lens change.
+    Box(Modifier.matchParentSize().pinchToZoom(zoomer)) {
+        LiveCamera(camera, selected, settings, onFirstFrame, zoom = zoom.crop)
+    }
+    overlay()
+    when (facing) {
+        Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
+        // Figma screens 1 and 31: lens switcher or zoom ruler, 12 dp from the preview's bottom.
+        Facing.Back ->
+            ZoomControls(zoom, camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) }, selected, zoomer::zoomTo)
     }
 }
 
@@ -238,6 +268,10 @@ private const val MS_PER_S = 1000.0
 
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */
 private const val THUMBNAIL_SIDE = 208
+
+/** Under the shutter: the self-timer's cancel hint, else the capture's state, else the front-camera note. */
+private fun shutterStatus(counting: Boolean, status: CaptureStatus, facing: Facing): String? =
+    CANCEL_CAPTION.takeIf { counting } ?: statusText(status) ?: FRONT_CAPTION.takeIf { facing == Facing.Front }
 
 private fun statusText(status: CaptureStatus): String? = when (status) {
     CaptureStatus.Idle -> null
