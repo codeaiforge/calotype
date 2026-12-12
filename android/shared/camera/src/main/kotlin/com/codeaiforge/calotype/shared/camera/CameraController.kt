@@ -117,6 +117,23 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** The camera in use (changes with [switchFacing] and [select]). */
     val selected: StateFlow<String?> = mutableSelected.asStateFlow()
 
+    init {
+        // Figma screen 36: the camera another app held is free again, so the page can reopen it.
+        manager.registerAvailabilityCallback(
+            executor,
+            object : CameraManager.AvailabilityCallback() {
+                override fun onCameraAvailable(id: String) {
+                    if (id == cameraId) retry()
+                }
+            }
+        )
+    }
+
+    /** Leaves [CameraState.InUse] so the camera can be opened again (Try again on screen 36). */
+    fun retry() {
+        mutableState.compareAndSet(CameraState.InUse, CameraState.Closed)
+    }
+
     private val mutableCropZoom = MutableStateFlow(1f)
 
     /**
@@ -409,19 +426,21 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
                         override fun onDisconnected(camera: CameraDevice) {
                             closeOnCameraThread()
-                            mutableState.value = CameraState.Failed("Another app took the camera.")
+                            // Another app (or policy: screen locked, app in the background) took it.
+                            mutableState.value = CameraState.InUse
                         }
 
                         override fun onError(camera: CameraDevice, error: Int) {
                             closeOnCameraThread()
-                            mutableState.value = CameraState.Failed("The camera stopped (error $error).")
+                            mutableState.value =
+                                if (isBusyError(error)) CameraState.InUse else CameraState.Failed("The camera stopped (error $error).")
                         }
                     },
                     handler
                 )
             } catch (e: CameraAccessException) {
                 opening = false
-                fail("The camera is not available: ${e.reason}.")
+                if (isBusyReason(e.reason)) mutableState.value = CameraState.InUse else fail("The camera is not available: ${e.reason}.")
             }
         }
     }
@@ -716,7 +735,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         frames.clear()
         rawReader?.close()
         rawReader = null
-        mutableState.value = CameraState.Closed
+        // Closing does not free a camera another app holds: InUse stays until it is available.
+        if (mutableState.value != CameraState.InUse) mutableState.value = CameraState.Closed
     }
 
     private fun fail(reason: String) {

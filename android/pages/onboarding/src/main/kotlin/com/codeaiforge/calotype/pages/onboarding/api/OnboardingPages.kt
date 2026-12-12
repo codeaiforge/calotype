@@ -3,14 +3,21 @@ package com.codeaiforge.calotype.pages.onboarding.api
 
 import android.content.Context
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeaiforge.calotype.features.grantpermissions.api.hasCameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.openAppSettings
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
+import com.codeaiforge.calotype.pages.onboarding.ui.CameraBusyScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.CameraOffScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.FirstLaunchScreen
+import com.codeaiforge.calotype.shared.camera.CameraController
+import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.config.readFlag
 import com.codeaiforge.calotype.shared.config.writeFlag
 
@@ -43,4 +50,17 @@ fun CameraOffPage(onGranted: () -> Unit, onViewPhotos: () -> Unit) {
     val context = LocalContext.current
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { if (hasCameraAccess(context)) onGranted() }
     CameraOffScreen(onOpenSettings = { openAppSettings(context) }, onViewPhotos = onViewPhotos)
+}
+
+/**
+ * Screen 36: another app holds the camera. Once the camera leaves InUse (it became free, or Try
+ * again) [onRetry] goes back to the viewfinder, which reopens it; still busy brings it back here.
+ */
+@Composable
+fun CameraBusyPage(onRetry: () -> Unit, onViewPhotos: () -> Unit) {
+    val context = LocalContext.current
+    val camera = remember { CameraController.get(context) }
+    val state by camera.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state) { if (state != CameraState.InUse) onRetry() }
+    CameraBusyScreen(onTryAgain = camera::retry, onViewPhotos = onViewPhotos)
 }

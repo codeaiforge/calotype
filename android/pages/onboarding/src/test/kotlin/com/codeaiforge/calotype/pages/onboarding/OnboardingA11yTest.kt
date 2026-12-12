@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.onboarding
 
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import com.codeaiforge.calotype.pages.onboarding.ui.CameraBusyScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.CameraOffScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.FirstLaunchScreen
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
@@ -49,5 +53,17 @@ class OnboardingA11yTest {
         compose.onNodeWithText("Open phone settings").assertHeightIsAtLeast(MinTouchTarget).performClick()
         compose.onNodeWithText("View my photos").assertHeightIsAtLeast(MinTouchTarget).performClick()
         assertTrue(settings && photos)
+    }
+
+    @Test
+    fun camera_busy_offers_try_again_and_photos() {
+        var retried = false
+        var photos = false
+        compose.setContent { CalotypeTheme { CameraBusyScreen(onTryAgain = { retried = true }, onViewPhotos = { photos = true }) } }
+        compose.onNode(isHeading() and hasText("The camera is busy")).assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/camera-busy.png")
+        compose.onNodeWithText("Try again").assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget).performClick()
+        compose.onNodeWithText("View my photos").assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(retried && photos)
     }
 }

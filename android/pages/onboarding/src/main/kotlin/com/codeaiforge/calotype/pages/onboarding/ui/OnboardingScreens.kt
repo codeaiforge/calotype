@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeaiforge.calotype.shared.ui.R
@@ -182,6 +183,69 @@ fun CameraOffScreen(onOpenSettings: () -> Unit, onViewPhotos: () -> Unit) {
             color = CalotypeColor.TextSecondary,
             textAlign = TextAlign.Center,
             modifier = Modifier.padding(top = 16.dp)
+        )
+    }
+}
+
+/**
+ * Screen 36, Camera in use by another app (Figma node 39:491). The page goes back to the
+ * viewfinder by itself once the camera is free; Try again goes back at once.
+ */
+@Composable
+fun CameraBusyScreen(onTryAgain: () -> Unit, onViewPhotos: () -> Unit) {
+    SystemStateScreen(
+        icon = R.drawable.ic_camera_off,
+        title = "The camera is busy",
+        body = "Another app is using the camera. Close it and Calotype reconnects by itself.",
+        note = "Calls and video apps can hold the camera until they end."
+    ) {
+        BigButton("Try again", filled = true, onClick = onTryAgain)
+        Spacer(Modifier.heightIn(min = 12.dp))
+        BigButton("View my photos", filled = false, onClick = onViewPhotos)
+    }
+}
+
+/** The centred system-state layout of screens 36 and 38: icon, heading, body, buttons, note. */
+@Composable
+private fun SystemStateScreen(icon: Int, title: String, body: String, note: String, noteGap: Dp = 16.dp, buttons: @Composable () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier =
+        Modifier
+            .fillMaxSize()
+            .background(CalotypeColor.BgCanvas)
+            .verticalScroll(rememberScrollState())
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .padding(horizontal = 32.dp, vertical = 24.dp)
+    ) {
+        Box(Modifier.size(88.dp).background(CalotypeColor.Surface2, CircleShape), contentAlignment = Alignment.Center) {
+            Icon(painterResource(icon), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(40.dp))
+        }
+        Spacer(Modifier.heightIn(min = 26.dp))
+        Text(
+            title,
+            style = CalotypeType.Readout26Semibold,
+            color = CalotypeColor.TextPrimary,
+            modifier = Modifier.semantics {
+                heading()
+            }
+        )
+        Text(
+            body,
+            style = CalotypeType.Text15Body,
+            color = CalotypeColor.TextBody,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = 14.dp, bottom = 30.dp)
+        )
+        buttons()
+        Text(
+            note,
+            style = CalotypeType.Text12Regular,
+            color = CalotypeColor.TextSecondary,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.padding(top = noteGap)
         )
     }
 }

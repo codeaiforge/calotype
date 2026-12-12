@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.viewfinder.api
 
-import android.view.HapticFeedbackConstants
+import android.view.HapticFeedbackConstants.CONFIRM
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -83,7 +83,7 @@ import kotlinx.coroutines.withContext
  * which is the cold-start budget's end point (docs/performance-budgets.md).
  */
 @Composable
-fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {}, onOpenAssist: () -> Unit = {}) {
+fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenAssist: () -> Unit, onCameraBusy: () -> Unit) {
     val context = LocalContext.current
     val activity = LocalActivity.current
     val access = rememberCameraAccess()
@@ -95,12 +95,12 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     val timer = rememberSelfTimer(capture, camera)
     // Photo options (Figma screen 33): aspect and self-timer, opened by the top bar's settings button.
     val choices = rememberPhotoChoices()
-    val timerChoice = choices.timer
     val countdown by timer.remaining.collectAsStateWithLifecycle()
     val counting by timer.running.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
 
     val state by camera.state.collectAsStateWithLifecycle()
+    LaunchedEffect(state) { if (state == CameraState.InUse) onCameraBusy() } // Figma screen 36
     val facing by camera.facing.collectAsStateWithLifecycle()
     val selected by camera.selected.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
@@ -130,7 +130,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
             ShutterBar(
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES && !waits,
                 status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
-                onShutter = { timer.shutter(timerChoice.seconds) { if (it) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) } },
+                onShutter = { timer.shutter(choices.timer.seconds) { if (it) view.performHapticFeedback(CONFIRM) } },
                 thumbnail = progress?.quick ?: latest?.second,
                 onOpenPhotos = onOpenPhotos.takeIf { latest != null || progress != null },
                 processing = progress?.fraction,
@@ -143,7 +143,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     ) {
         if (access.granted) {
             CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress, onFirstFrame = { activity?.reportFullyDrawn() }) {
-                if (timerChoice != SelfTimer.Off) SelfTimerOverlay(timerChoice.label, countdown)
+                if (choices.timer != SelfTimer.Off) SelfTimerOverlay(choices.timer.label, countdown)
             }
         }
     }

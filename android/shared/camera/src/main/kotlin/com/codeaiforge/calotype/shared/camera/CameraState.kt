@@ -12,5 +12,12 @@ sealed interface CameraState {
     /** Live. [rawSize] is null when the device could not stream RAW alongside the preview. */
     data class Previewing(val previewSize: Size, val rawSize: Size?) : CameraState
 
+    /**
+     * Another app holds the camera, too many cameras are open, or policy disabled it (screen locked,
+     * app in the background). [CameraController] leaves this for [Closed] once the camera is free
+     * again, so the page can reopen it (Figma screen 36).
+     */
+    data object InUse : CameraState
+
     data class Failed(val reason: String) : CameraState
 }

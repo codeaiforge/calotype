@@ -24,6 +24,7 @@ import com.codeaiforge.calotype.pages.help.api.HelpPage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
 import com.codeaiforge.calotype.pages.legal.api.LicencesPage
 import com.codeaiforge.calotype.pages.legal.api.LocationPage
+import com.codeaiforge.calotype.pages.onboarding.api.CameraBusyPage
 import com.codeaiforge.calotype.pages.onboarding.api.CameraOffPage
 import com.codeaiforge.calotype.pages.onboarding.api.FirstLaunchPage
 import com.codeaiforge.calotype.pages.onboarding.api.StartScreen
@@ -59,24 +60,14 @@ class MainActivity : ComponentActivity() {
         setContent {
             CalotypeTheme {
                 val nav = rememberNavController()
-                // Onboarding screens leave the back stack once the camera question is answered.
-                val replaceWith = { route: String -> nav.navigate(route) { popUpTo(0) } }
                 NavHost(nav, startDestination = start) {
-                    composable(FIRST_LAUNCH) {
-                        FirstLaunchPage(
-                            onGranted = { replaceWith(VIEWFINDER) },
-                            onDenied = { replaceWith(CAMERA_OFF) },
-                            onPrivacy = { nav.navigate(LEGAL) }
-                        )
-                    }
-                    composable(CAMERA_OFF) {
-                        CameraOffPage(onGranted = { replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
-                    }
+                    onboarding(nav)
                     composable(VIEWFINDER) {
                         ViewfinderPage(
                             onOpenPhotos = { nav.navigate(PHOTOS) },
                             onOpenSettings = { nav.navigate(SETTINGS) },
-                            onOpenAssist = { nav.navigate(ASSIST) }
+                            onOpenAssist = { nav.navigate(ASSIST) },
+                            onCameraBusy = { nav.replaceWith(CAMERA_BUSY) }
                         )
                     }
                     assist(nav)
@@ -122,6 +113,26 @@ class MainActivity : ComponentActivity() {
         if (debug) composable(HARDWARE) { HardwarePage(onBack = { nav.popBackStack() }) }
         composable(HELP) { HelpPage(onBack = { nav.popBackStack() }) }
         composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
+    }
+
+    /** Onboarding screens leave the back stack: they are answered, not returned to. */
+    private fun NavHostController.replaceWith(route: String) = navigate(route) { popUpTo(0) }
+
+    /** First launch (screen 6), camera access off (11) and camera in use by another app (36). */
+    private fun NavGraphBuilder.onboarding(nav: NavHostController) {
+        composable(FIRST_LAUNCH) {
+            FirstLaunchPage(
+                onGranted = { nav.replaceWith(VIEWFINDER) },
+                onDenied = { nav.replaceWith(CAMERA_OFF) },
+                onPrivacy = { nav.navigate(LEGAL) }
+            )
+        }
+        composable(CAMERA_OFF) {
+            CameraOffPage(onGranted = { nav.replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
+        }
+        composable(CAMERA_BUSY) {
+            CameraBusyPage(onRetry = { nav.replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
+        }
     }
 
     /** The library: Photos (screen 8), Recently deleted (27) and Storage (28). */
@@ -172,6 +183,7 @@ class MainActivity : ComponentActivity() {
         const val VIEWFINDER = "viewfinder"
         const val FIRST_LAUNCH = "first-launch"
         const val CAMERA_OFF = "camera-off"
+        const val CAMERA_BUSY = "camera-busy"
         const val PHOTOS = "photos"
         const val SETTINGS = "settings"
         const val LEGAL = "legal"
