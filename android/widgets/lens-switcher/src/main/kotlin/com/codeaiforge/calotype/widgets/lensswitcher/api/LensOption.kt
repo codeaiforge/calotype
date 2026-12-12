@@ -8,8 +8,8 @@ import kotlin.math.roundToInt
 private const val TENTHS = 10
 
 /**
- * One lens in the switcher: "0.6×" over "16mm". The selected lens shows the viewfinder's zoom
- * (#71): zoomed to 2.6× on the main camera it reads "2.6×" over "62mm", as the zoom ruler does.
+ * One lens in the switcher: "0.6×" over "16mm". Labels stay fixed while zoomed, so "1×" is always
+ * there to go back; the zoom ruler above shows the current value (#71).
  */
 data class LensOption(val key: String, val zoom: Float, val equivalentMm: Int) {
     /**

@@ -29,7 +29,6 @@ import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.widgets.lensswitcher.api.LensOption
 import com.codeaiforge.calotype.widgets.lensswitcher.api.LensSwitcher
-import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 
 /** How long the ruler stays after the last pinch or drag. */
@@ -96,16 +95,18 @@ internal fun BoxScope.ZoomControls(
         )
     }
     val showSwitcher = lenses.size > 1
-    val showRuler = zoom.zooming || zoom.talkBack || (!showSwitcher && zoom.value > 1f)
+    // The ruler shows while pinching, under TalkBack, and while the photo is cropped (its value is
+    // the zoom); it sits above the lens buttons, never over them, so 0.6× and 1× are always there.
+    val showRuler = zoom.zooming || zoom.talkBack || zoom.crop > 1f
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(bottom = 12.dp)
     ) {
         if (showRuler) ZoomRuler(zoom.value, zoom.framePixels, onValueChange = { onZoom(it, true) })
-        if (showSwitcher && (!showRuler || zoom.talkBack)) {
+        if (showSwitcher) {
             LensSwitcher(
-                options = lenses.map { it.zoomed(it.key == selected, zoom.crop) },
+                options = lenses,
                 selected = selected,
                 // A lens goes to its own zoom: tapping 1× while at 2.6× goes back to 1×.
                 onSelect = { o -> lenses.find { it.key == o.key }?.let { onZoom(it.zoom, false) } }
@@ -113,10 +114,6 @@ internal fun BoxScope.ZoomControls(
         }
     }
 }
-
-/** The selected lens at the current crop: "2.6×" over its cropped focal length. */
-private fun LensOption.zoomed(selected: Boolean, crop: Float): LensOption =
-    if (selected && crop > 1f) copy(zoom = zoom * crop, equivalentMm = (equivalentMm * crop).roundToInt()) else this
 
 /** Whether TalkBack (touch exploration) is on, following changes. */
 @Composable

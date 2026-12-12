@@ -88,9 +88,9 @@ class ViewfinderZoomA11yTest {
         ruler.assert(
             SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "2.5×, 1.9 megapixel crop, past 2×: less real detail")
         )
-        // The switcher's selected lens reads the same value, with its cropped focal length.
-        compose.onNodeWithText("2.5×").assertIsDisplayed()
-        compose.onNodeWithText("60mm").assertIsDisplayed()
+        // The lens buttons keep their labels while zoomed, so 1× is always there to go back.
+        compose.onNodeWithText("1×").assertIsDisplayed()
+        compose.onNodeWithText("24mm").assertIsDisplayed()
         compose.onNodeWithText("2.5× · past 2×: a 1.9 MP crop, less real detail").assertIsDisplayed()
 
         // Lens to zoom: the ultra-wide is 0.6×, and the note goes.
@@ -105,15 +105,25 @@ class ViewfinderZoomA11yTest {
         compose.onNodeWithContentDescription("Main, 24 millimetre").assertIsSelected()
     }
 
-    /** Figma screen 31: the ruler in the switcher's place while pinching at 2.6×, the note on top. */
+    /** Figma screen 31: at 2.6× the ruler sits above the lens buttons, the note on top. */
     @Test
     fun zoomed_past_2x_matches_figma_screen_31() {
         zoomTo(2.6f)
         compose.setContent { CalotypeTheme { Preview(zooming = true, talkBack = false) } }
         compose.onNodeWithContentDescription("Zoom").assertIsDisplayed()
         compose.onNodeWithText("2.6× · past 2×: a 1.8 MP crop, less real detail").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Main, 62 millimetre").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Main, 24 millimetre").assertIsDisplayed()
         compose.onRoot().captureRoboImage("src/test/screenshots/viewfinder-zoom.png")
+    }
+
+    /** After the pinch ends the photo is still cropped: the ruler stays, and 1× takes it back. */
+    @Test
+    fun one_tap_on_1x_leaves_the_zoom() {
+        zoomTo(2.5f)
+        compose.setContent { CalotypeTheme { Preview(zooming = false, talkBack = false) } }
+        compose.onNodeWithContentDescription("Zoom").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Main, 24 millimetre").performClick()
+        assertEquals("0" to 1f, selected to crop)
     }
 
     private companion object {
