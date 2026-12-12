@@ -187,6 +187,12 @@ pub struct RawFrame {
     pub focus_position: Option<f32>,
     /// Optical stabilisation was on for this frame (the capture result's mode); `None` unknown.
     pub ois_on: Option<bool>,
+    /// Exposure compensation the camera applied, in EV (`CONTROL_AE_EXPOSURE_COMPENSATION` ×
+    /// its step); `None` when unknown.
+    pub exposure_compensation_ev: Option<f32>,
+    /// Where the photographer asked the camera to focus and meter (tap to focus), as (x, y)
+    /// shares of the frame from its top-left in sensor orientation; `None` = the camera chose.
+    pub metering_point: Option<[f32; 2]>,
 }
 
 impl RawFrame {
@@ -270,6 +276,8 @@ mod tests {
             noise: None,
             focus_position: None,
             ois_on: None,
+            exposure_compensation_ev: None,
+            metering_point: None,
         };
         let (a, b) = (f.luma_half(), bayer::luma_half(&f.normalized()));
         let worst = a
@@ -342,6 +350,8 @@ mod tests {
             noise: None,
             focus_position: None,
             ois_on: None,
+            exposure_compensation_ev: None,
+            metering_point: None,
         };
         assert_eq!(f.normalized().data, vec![0.0, 1.0]);
     }

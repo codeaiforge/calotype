@@ -59,6 +59,14 @@ pub struct ProcessingRecord {
     /// How many of the merged frames had optical stabilisation on; `None` when unknown (#99).
     #[serde(default)]
     pub ois_frames: Option<u8>,
+    /// Exposure compensation set by the photographer for the reference frame, in EV (0 = none);
+    /// `None` when unknown.
+    #[serde(default)]
+    pub exposure_compensation_ev: Option<f32>,
+    /// Where the photographer tapped to focus and meter, as (x, y) shares of the frame from its
+    /// top-left in sensor orientation; `None` when the camera chose (whole-frame metering).
+    #[serde(default)]
+    pub metering_point: Option<[f32; 2]>,
     pub steps: Vec<Step>,
     pub ml_models: Vec<ModelUse>,
     /// MUST be false: the pipeline never generates image content (ADR-0008).
@@ -358,6 +366,8 @@ pub fn develop_late(
         iso: first.iso,
         focus_position: first.focus_position,
         ois_frames: ois_frames(std::slice::from_ref(first)),
+        exposure_compensation_ev: first.exposure_compensation_ev,
+        metering_point: first.metering_point,
         steps: Vec::new(),
         ml_models: Vec::new(),
         generative: false,
@@ -440,6 +450,8 @@ pub fn develop_late(
             rec.iso = burst[r].iso;
             rec.focus_position = burst[r].focus_position;
             rec.ois_frames = ois_frames(burst);
+            rec.exposure_compensation_ev = burst[r].exposure_compensation_ev;
+            rec.metering_point = burst[r].metering_point;
             (merged.data, &burst[r])
         }
     };
@@ -677,6 +689,8 @@ mod tests {
             noise: None,
             focus_position: None,
             ois_on: None,
+            exposure_compensation_ev: None,
+            metering_point: None,
         }
     }
 
@@ -720,6 +734,25 @@ mod tests {
         )
         .unwrap();
         assert_eq!(old.focus_position, None, "records from before still load");
+    }
+
+    #[test]
+    fn record_keeps_exposure_compensation_and_the_tapped_point() {
+        let mut f = frame(500);
+        f.exposure_compensation_ev = Some(0.7);
+        f.metering_point = Some([0.25, 0.6]);
+        let d = develop(&[f], &AuxInputs::default(), &Settings::default()).unwrap();
+        assert_eq!(d.record.exposure_compensation_ev, Some(0.7));
+        assert_eq!(d.record.metering_point, Some([0.25, 0.6]));
+        let old: ProcessingRecord = serde_json::from_str(
+            r#"{"pipeline_version":"0.9.0","frames_captured":1,"frames_merged":1,"exposure_ns":0,"iso":100,"steps":[],"ml_models":[],"generative":false,"device":""}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (old.exposure_compensation_ev, old.metering_point),
+            (None, None),
+            "records from before still load"
+        );
     }
 
     #[test]

@@ -220,6 +220,8 @@ fn frame(data: Plane<u16>, spec: &BurstSpec, i: usize) -> RawFrame {
         noise: Some(spec.noise),
         focus_position: None,
         ois_on: None,
+        exposure_compensation_ev: None,
+        metering_point: None,
     }
 }
 

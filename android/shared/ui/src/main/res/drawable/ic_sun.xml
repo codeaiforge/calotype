@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: Viewfinder focus lock / icon/sun (node 38:224), 18×18. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="18dp"
+    android:height="18dp"
+    android:viewportWidth="18"
+    android:viewportHeight="18">
+    <path android:pathData="M12,9C12,10.6569 10.6569,12 9,12C7.34315,12 6,10.6569 6,9C6,7.34315 7.34315,6 9,6C10.6569,6 12,7.34315 12,9Z" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9,1.5V3" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M9,15V16.5" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M1.5,9H3" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M15,9H16.5" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M3.75,3.75L4.875,4.875" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M13.125,13.125L14.25,14.25" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M3.75,14.25L4.875,13.125" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <path android:pathData="M13.125,4.875L14.25,3.75" android:strokeWidth="2" android:strokeColor="#FFB020" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

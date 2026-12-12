@@ -43,6 +43,8 @@ import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
 import com.codeaiforge.calotype.features.capturephoto.api.rememberSelfTimer
 import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
+import com.codeaiforge.calotype.features.manualexposure.api.FOCUS_HINT
+import com.codeaiforge.calotype.features.manualexposure.api.FocusAndExposure
 import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.features.switchlens.api.Zoomer
 import com.codeaiforge.calotype.features.switchlens.api.pinchToZoom
@@ -111,6 +113,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     val (message, action) = cameraMessage(access, state)
     val zoomer = remember(camera) { Zoomer(camera) }
     val zoom = rememberViewfinderZoom(camera, zoomer)
+    val focusSet = camera.metering.collectAsStateWithLifecycle().value.point != null
     ViewfinderScreen(
         settings = settings,
         onSettingsChange = {
@@ -124,7 +127,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
             ModeStrip(listOf(PHOTO, ASSIST), active = PHOTO, onSelect = { if (it == ASSIST) onOpenAssist() })
             ShutterBar(
                 enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
-                status = shutterStatus(counting, captureStatus, facing) ?: ZOOM_HINT.takeIf { zoom.zooming },
+                status = shutterStatus(counting, captureStatus, facing, focusSet) ?: ZOOM_HINT.takeIf { zoom.zooming },
                 onShutter = { timer.shutter(timerChoice.seconds) { if (it) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) } },
                 thumbnail = working?.quick ?: latest?.second,
                 onOpenPhotos = onOpenPhotos.takeIf { latest != null || working != null },
@@ -136,7 +139,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         }
     ) {
         if (access.granted) {
-            CameraArea(camera, selected, settings, choices.aspect, facing, zoom, zoomer, onFirstFrame = { activity?.reportFullyDrawn() }) {
+            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, onFirstFrame = { activity?.reportFullyDrawn() }) {
                 if (timerChoice != SelfTimer.Off) SelfTimerOverlay(timerChoice.label, countdown)
             }
         }
@@ -148,7 +151,6 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
 @Composable
 private fun BoxScope.CameraArea(
     camera: CameraController,
-    selected: String?,
     settings: OverlaySettings,
     aspect: PhotoAspect,
     facing: Facing,
@@ -157,9 +159,14 @@ private fun BoxScope.CameraArea(
     onFirstFrame: () -> Unit,
     overlay: @Composable BoxScope.() -> Unit
 ) {
+    val selected by camera.selected.collectAsStateWithLifecycle()
+    val state by camera.state.collectAsStateWithLifecycle()
+    val focus = state is CameraState.Previewing
     // Pinch outside the per-camera surface, so one pinch carries on across a lens change.
     Box(Modifier.matchParentSize().pinchToZoom(zoomer)) {
         LiveCamera(camera, selected, settings, aspect, onFirstFrame, zoom = zoom.crop)
+        // Tap to focus (#70) inside the pinch box: one finger reaches it, two fingers zoom.
+        if (focus) FocusAndExposure(camera)
     }
     overlay()
     when (facing) {
@@ -285,9 +292,10 @@ private const val MS_PER_S = 1000.0
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */
 private const val THUMBNAIL_SIDE = 208
 
-/** Under the shutter: the self-timer's cancel hint, else the capture's state, else the front-camera note. */
-private fun shutterStatus(counting: Boolean, status: CaptureStatus, facing: Facing): String? =
+/** Under the shutter: the self-timer's cancel hint, the capture's state, the front-camera note, else the focus hint (Figma 30). */
+private fun shutterStatus(counting: Boolean, status: CaptureStatus, facing: Facing, focusSet: Boolean): String? =
     CANCEL_CAPTION.takeIf { counting } ?: statusText(status) ?: FRONT_CAPTION.takeIf { facing == Facing.Front }
+        ?: FOCUS_HINT.takeIf { focusSet }
 
 private fun statusText(status: CaptureStatus): String? = when (status) {
     CaptureStatus.Idle -> null

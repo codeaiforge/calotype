@@ -3,6 +3,7 @@ package com.codeaiforge.calotype.shared.nativebridge
 
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraMetadata
+import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
@@ -67,8 +68,33 @@ internal fun frameMeta(width: Int, height: Int, timestampNs: Long, result: Total
         asShotNeutral = neutral,
         noise = noise?.let { n -> meanNoise(n.map { it.first to it.second }) },
         focusPosition = focusPosition(camera, result),
-        oisOn = result?.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON }
+        oisOn = result?.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON },
+        exposureCompensationEv = exposureCompensationEv(camera, result),
+        meteringPoint = meteringPoint(camera, result)
     )
+}
+
+/** The exposure compensation the frame was taken with, in EV (its steps × the camera's step). */
+private fun exposureCompensationEv(camera: CameraCharacteristics, result: CaptureResult?): Float? {
+    val steps = result?.get(CaptureResult.CONTROL_AE_EXPOSURE_COMPENSATION) ?: return null
+    val step = camera.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP) ?: return null
+    return steps * step.toFloat()
+}
+
+/**
+ * Where the photographer tapped to focus and meter: the centre of the AF region the request asked
+ * for (the AE region on a fixed-focus lens) as (x, y) shares of the active array. Read from the
+ * request, not the result, so a camera's own default region is never mistaken for a tap; null when
+ * none was set (the camera chose).
+ */
+private fun meteringPoint(camera: CameraCharacteristics, result: TotalCaptureResult?): List<Float>? {
+    val active = camera.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return null
+    val request = result?.request ?: return null
+    val region =
+        (request.get(CaptureRequest.CONTROL_AF_REGIONS) ?: request.get(CaptureRequest.CONTROL_AE_REGIONS))
+            ?.firstOrNull { it.meteringWeight > 0 }
+            ?.rect ?: return null
+    return listOf(region.exactCenterX() / active.width(), region.exactCenterY() / active.height()).map { it.coerceIn(0f, 1f) }
 }
 
 /**

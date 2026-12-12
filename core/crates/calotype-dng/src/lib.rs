@@ -376,6 +376,8 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         // Not written to kept DNGs: a re-develop records the focus as unknown.
         focus_position: None,
         ois_on: None,
+        exposure_compensation_ev: None,
+        metering_point: None,
     })
 }
 
@@ -543,6 +545,8 @@ mod tests {
             noise: Some([2.5e-4, 1.2e-6]),
             focus_position: None,
             ois_on: None,
+            exposure_compensation_ev: None,
+            metering_point: None,
         }
     }
 

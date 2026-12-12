@@ -16,6 +16,7 @@ import android.hardware.camera2.CameraMetadata
 import android.hardware.camera2.CaptureRequest
 import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
+import android.hardware.camera2.params.MeteringRectangle
 import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.media.Image
@@ -56,6 +57,10 @@ enum class Facing { Back, Front }
  * back camera (0.6 for an ultra-wide).
  */
 data class CameraChoice(val id: String, val equivalentMm: Int, val zoom: Float)
+
+private const val HALF_TURN_DEGREES = 180
+
+private const val HALF = 0.5f
 
 /** Back cameras at most this zoom of the main one count as ultra-wides. */
 private const val ULTRA_WIDE_MAX_ZOOM = 0.9f
@@ -158,7 +163,156 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         characteristics = id?.let(manager::getCameraCharacteristics)
         mutableCropZoom.value = 1f
         mutableSelected.value = id
+        // A tapped point, lock and EV belong to the camera they were set on.
+        handler.post { region = null }
+        mutableMetering.value = meteringDefaults()
     }
+
+    private val mutableMetering by lazy { MutableStateFlow(meteringDefaults()) }
+
+    /** Tap-to-focus, AE/AF lock and exposure compensation of the camera in use. */
+    val metering: StateFlow<MeteringState> by lazy { mutableMetering.asStateFlow() }
+
+    /** The tapped AF / AE region in active-array pixels; camera thread only. */
+    private var region: Region? = null
+
+    /** The newest crop region the camera reported (changes with zoom); camera thread only. */
+    private var lastCrop: Region? = null
+
+    /** The RAW stream is paused while a capture holds the ring's frames; camera thread only. */
+    private var rawPaused = false
+
+    private fun meteringDefaults(): MeteringState {
+        val c = characteristics ?: return MeteringState()
+        val range = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_RANGE)
+        val step = c.get(CameraCharacteristics.CONTROL_AE_COMPENSATION_STEP)?.toFloat() ?: 0f
+        // A fixed-focus lens (the Redmi's ultra-wide and front camera) only meters where tapped.
+        val canFocus =
+            (c.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE) ?: 0f) > 0f &&
+                (c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0 &&
+                c.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)?.contains(CameraMetadata.CONTROL_AF_MODE_AUTO) == true
+        return MeteringState(evStep = step, evMin = range?.lower ?: 0, evMax = range?.upper ?: 0, canFocus = canFocus)
+    }
+
+    /**
+     * Focuses and meters at [point] on the preview (shares of a view [viewAspect] = width / height
+     * wide, filled by the centre-cropped camera image); [lock] also holds AE until the next tap.
+     * The point goes through the preview's crop, mirror and rotation to the active array.
+     */
+    fun focusAt(point: PreviewPoint, viewAspect: Float, lock: Boolean = false) {
+        val c = characteristics ?: return
+        val preview = previewSize
+        val upright = if (sensorOrientation % HALF_TURN_DEGREES !=
+            0
+        ) {
+            preview.height.toFloat() / preview.width
+        } else {
+            preview.width.toFloat() / preview.height
+        }
+        // The viewfinder's zoom is a GL centre crop (#71): undo it so the tap lands on the full frame.
+        val z = cropZoom.value.coerceAtLeast(1f)
+        val unzoomed = PreviewPoint(HALF + (point.x - HALF) / z, HALF + (point.y - HALF) / z)
+        val sensor = viewToSensor(unzoomed, viewAspect, upright, sensorOrientation, mirrored = facing.value == Facing.Front)
+        val active = c.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE) ?: return
+        mutableMetering.value = mutableMetering.value.copy(point = point, locked = lock)
+        handler.post {
+            val crop = lastCrop ?: Region(0, 0, active.width(), active.height())
+            region = meteringRegion(sensor, crop, preview.width.toFloat() / preview.height)
+            stream()
+            if (mutableMetering.value.canFocus) triggerFocus()
+        }
+    }
+
+    /** Holds (or releases) AE/AF at the current point; with no point, at the centre. */
+    fun setLocked(locked: Boolean, viewAspect: Float) {
+        if (locked && mutableMetering.value.point == null) return focusAt(PreviewPoint.Centre, viewAspect, lock = true)
+        mutableMetering.value = mutableMetering.value.copy(locked = locked)
+        handler.post { stream() }
+    }
+
+    /** Sets exposure compensation in the camera's steps, kept within its range. */
+    fun setExposureSteps(steps: Int) {
+        val m = mutableMetering.value
+        val clamped = steps.coerceIn(m.evMin, m.evMax)
+        if (clamped == m.evSteps) return
+        mutableMetering.value = m.copy(evSteps = clamped)
+        handler.post { stream() }
+    }
+
+    /** Re-issues the repeating request with the current metering; camera thread. */
+    private fun stream() {
+        val s = session ?: return
+        val camera = device ?: return
+        val surface = preview ?: return
+        try {
+            previewRequest = streamingRequest(camera, surface, withRaw = true)
+            s.setRepeatingRequest(if (rawPaused) streamingRequest(camera, surface, withRaw = false) else previewRequest!!, results, handler)
+        } catch (e: CameraAccessException) {
+            Log.w(TAG, "could not update metering: ${e.reason}")
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "could not update metering: ${e.message}")
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "could not update metering: ${e.message}")
+        }
+    }
+
+    /** Restarts the AF scan in the tapped region (cancel, then start); camera thread. */
+    private fun triggerFocus() {
+        val s = session ?: return
+        val camera = device ?: return
+        val surface = preview ?: return
+        try {
+            for (trigger in listOf(CameraMetadata.CONTROL_AF_TRIGGER_CANCEL, CameraMetadata.CONTROL_AF_TRIGGER_START)) {
+                val request =
+                    camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                        addTarget(surface)
+                        stabilise(this)
+                        meter(this)
+                        set(CaptureRequest.CONTROL_AF_TRIGGER, trigger)
+                    }
+                s.capture(request.build(), results, handler)
+            }
+        } catch (e: CameraAccessException) {
+            Log.w(TAG, "could not focus: ${e.reason}")
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "could not focus: ${e.message}")
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "could not focus: ${e.message}")
+        }
+    }
+
+    /**
+     * Applies exposure compensation, AE lock and the tapped region (AE always, AF on a lens that
+     * focuses, in AUTO mode so it stays where the tap put it). Without a tap, the template's
+     * continuous AF and whole-frame metering stay.
+     */
+    private fun meter(request: CaptureRequest.Builder) {
+        val m = mutableMetering.value
+        request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, m.evSteps)
+        request.set(CaptureRequest.CONTROL_AE_LOCK, m.locked)
+        val r = region ?: return
+        val area =
+            arrayOf(MeteringRectangle(android.graphics.Rect(r.left, r.top, r.right, r.bottom), MeteringRectangle.METERING_WEIGHT_MAX))
+        if ((characteristics?.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) >
+            0
+        ) {
+            request.set(CaptureRequest.CONTROL_AE_REGIONS, area)
+        }
+        if (m.canFocus) {
+            request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
+            request.set(CaptureRequest.CONTROL_AF_REGIONS, area)
+        }
+    }
+
+    /** The streaming request: preview, RAW unless [withRaw] is false, OIS and metering. */
+    private fun streamingRequest(camera: CameraDevice, surface: Surface, withRaw: Boolean): CaptureRequest = camera
+        .createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW)
+        .apply {
+            addTarget(surface)
+            if (withRaw) rawReader?.let { addTarget(it.surface) }
+            stabilise(this)
+            meter(this)
+        }.build()
 
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
@@ -307,6 +461,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                 result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { synchronized(recentResults) { recentResults[it] = result } }
+                result.get(CaptureResult.SCALER_CROP_REGION)?.let { lastCrop = Region(it.left, it.top, it.right, it.bottom) }
             }
         }
 
@@ -337,9 +492,10 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
             val s = session ?: return@post
             val camera = device ?: return@post
             val surface = preview ?: return@post
+            rawPaused = true
             try {
-                val previewOnly = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
-                s.setRepeatingRequest(previewOnly.build(), results, handler)
+                // The same focus, lock and EV, so the preview does not jump while photos develop.
+                s.setRepeatingRequest(streamingRequest(camera, surface, withRaw = false), results, handler)
             } catch (e: CameraAccessException) {
                 Log.w(TAG, "could not pause RAW: ${e.reason}")
             } catch (e: IllegalStateException) {
@@ -362,6 +518,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Restarts the RAW stream after [takeFrames]; the ring refills. */
     fun resumeRaw() {
         handler.post {
+            rawPaused = false
             val s = session ?: return@post
             val request = previewRequest ?: return@post
             try {
@@ -436,13 +593,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                 s.finalizeOutputConfigurations(listOf(config))
                 finalized = true
             }
-            val request =
-                camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                    addTarget(surface)
-                    rawReader?.let { addTarget(it.surface) }
-                    stabilise(this)
-                }
-            previewRequest = request.build()
+            previewRequest = streamingRequest(camera, surface, withRaw = true)
+            rawPaused = false
             s.setRepeatingRequest(previewRequest!!, results, handler)
             mutableState.value = CameraState.Previewing(previewSize, rawReader?.let { Size(it.width, it.height) })
         } catch (e: IllegalArgumentException) {
@@ -483,6 +635,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         pendingConfig = null
         finalized = false
         previewRequest = null
+        rawPaused = false
+        lastCrop = null
         synchronized(recentResults) { recentResults.clear() }
         frames.clear()
         rawReader?.close()

@@ -86,6 +86,10 @@ pub struct FrameMeta {
     pub focus_position: Option<f32>,
     /// LENS_OPTICAL_STABILIZATION_MODE in the capture result is ON.
     pub ois_on: Option<bool>,
+    /// CONTROL_AE_EXPOSURE_COMPENSATION × CONTROL_AE_COMPENSATION_STEP, in EV.
+    pub exposure_compensation_ev: Option<f32>,
+    /// Centre of the tapped AF / AE region as (x, y) shares of the active array, top-left origin.
+    pub metering_point: Option<Vec<f32>>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -219,6 +223,14 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
         noise: noise.map(|n| [n[0], n[1]]),
         focus_position: meta.focus_position,
         ois_on: meta.ois_on,
+        exposure_compensation_ev: meta.exposure_compensation_ev,
+        metering_point: match &meta.metering_point {
+            Some(p) => {
+                let p = arr(p, 2, "metering_point")?;
+                Some([p[0], p[1]])
+            }
+            None => None,
+        },
     })
 }
 
@@ -896,6 +908,8 @@ mod tests {
             noise: f.noise.map(|n| n.to_vec()),
             focus_position: f.focus_position,
             ois_on: f.ois_on,
+            exposure_compensation_ev: f.exposure_compensation_ev,
+            metering_point: f.metering_point.map(|p| p.to_vec()),
         }
     }
 
