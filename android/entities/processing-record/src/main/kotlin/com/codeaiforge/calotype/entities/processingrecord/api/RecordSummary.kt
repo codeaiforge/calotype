@@ -76,6 +76,17 @@ fun RecordSummary.shutterText(): String {
 fun RecordSummary.framesMergedText(): String =
     if (mergeFailed != null) "$framesMerged of $framesCaptured (merge failed)" else "$framesMerged RAW"
 
+/**
+ * Why the frames could not be combined, for people: the record holds only the failure's class
+ * ("mismatched_frames", "models", "internal"); null when they were combined.
+ */
+fun RecordSummary.mergeFailedText(): String? = when (mergeFailed) {
+    null -> null
+    "mismatched_frames" -> "The camera changed mode during the burst, so the frames did not match."
+    "models" -> "The on-device models gave results the develop could not use."
+    else -> "An internal error stopped the merge."
+}
+
 /** "4.2 s on device" */
 fun RecordSummary.processingText(): String = "%.1f s on device".format(processingMs / MS_PER_S)
 

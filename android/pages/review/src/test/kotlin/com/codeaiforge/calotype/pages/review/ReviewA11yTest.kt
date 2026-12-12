@@ -6,11 +6,17 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isHeading
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -93,7 +99,7 @@ class ReviewA11yTest {
             framesCaptured = 9,
             framesMerged = 1,
             processingMs = 1400.0,
-            mergeFailed = "frames differ in size or CFA layout"
+            mergeFailed = "mismatched_frames"
         )
         compose.setContent {
             CalotypeTheme {
@@ -108,11 +114,15 @@ class ReviewA11yTest {
                 )
             }
         }
-        // One TalkBack stop for the banner, title and body together.
-        compose.onNodeWithText("Frames could not be combined", substring = true)
+        // One TalkBack stop for the banner, title and body together: a heading, announced.
+        compose.onNode(hasText("Frames could not be combined", substring = true) and isHeading())
             .assertIsDisplayed()
-            .assertTextContains("We kept the sharpest single frame", substring = true)
+            .assertTextContains("We kept the sharpest single frame.")
+            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("1 of 9 (merge failed)").assertIsDisplayed()
+        // The banner sits above the comparison: both of its labels stay visible.
+        compose.onNodeWithText("Not merged").assertIsDisplayed()
+        compose.onNodeWithText("Single frame").assertIsDisplayed()
         compose.onNodeWithContentDescription("Compare single frame and photo, not merged").assertIsDisplayed()
         compose.onRoot().captureRoboImage("src/test/screenshots/review-merge-failed.png")
         for (label in listOf("Edit", "Delete", "Full record ›")) {
@@ -122,7 +132,7 @@ class ReviewA11yTest {
         // The full record gives the core's reason.
         compose.onNodeWithText("Full record ›").performClick()
         compose.onNodeWithText("Not combined · kept the sharpest frame").assertIsDisplayed()
-        compose.onNodeWithText("The merge failed: frames differ in size or CFA layout").assertIsDisplayed()
+        compose.onNodeWithText("The camera changed mode during the burst, so the frames did not match.").assertIsDisplayed()
     }
 
     @Test

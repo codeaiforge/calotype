@@ -32,8 +32,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +58,7 @@ import com.codeaiforge.calotype.widgets.photorecord.api.PhotoRecordSheet
  * stays in the viewer's bottom bar (one Share button).
  * Delete is recoverable, so it gets Undo (screen 19) rather than a dialog (Figma confirmation rule).
  * The location line arrives with the location opt-in; the subtitle names the lens.
- * When the frames could not be combined (screen 37, node 39:504) a banner says so over the
+ * When the frames could not be combined (screen 37, node 39:504) a banner says so above the
  * comparison, whose photo side reads "Not merged", and the card reads "1 of N (merge failed)".
  */
 @Composable
@@ -84,10 +86,9 @@ fun ReviewScreen(
             .navigationBarsPadding()
     ) {
         TopBar(title, onBack)
-        Box {
-            CompareSlider(before, after, Modifier.fillMaxWidth().height(440.dp), merged = !mergeFailed)
-            if (mergeFailed) MergeFailedBanner(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp))
-        }
+        // Above the comparison, not over it: its labels stay visible and TalkBack reads it first.
+        if (mergeFailed) MergeFailedBanner(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp))
+        CompareSlider(before, after, Modifier.fillMaxWidth().height(440.dp), merged = !mergeFailed)
         Text(
             if (before != null) "Drag across the photo to compare" else "The single-frame comparison is not available for this photo",
             style = CalotypeType.Text12Regular,
@@ -153,7 +154,11 @@ private fun TopBar(title: String, onBack: () -> Unit) {
     }
 }
 
-/** Screen 37's banner over the comparison (Figma node 39:556): what happened and what is kept. */
+/**
+ * Screen 37's banner above the comparison (Figma node 39:556): what happened and what is kept.
+ * One TalkBack stop, a heading, announced when it appears. It promises no re-develop: kept bursts
+ * expire, and frames that did not match fail again.
+ */
 @Composable
 private fun MergeFailedBanner(modifier: Modifier) {
     val shape = RoundedCornerShape(CalotypeRadius.R14)
@@ -163,7 +168,10 @@ private fun MergeFailedBanner(modifier: Modifier) {
             .background(CalotypeColor.WarningSurface, shape)
             .border(1.dp, CalotypeColor.WarningBorder, shape)
             .padding(start = 13.dp, end = 17.dp, top = 12.dp, bottom = 15.dp)
-            .semantics(mergeDescendants = true) {}
+            .semantics(mergeDescendants = true) {
+                heading()
+                liveRegion = LiveRegionMode.Polite
+            }
     ) {
         Icon(
             painterResource(R.drawable.ic_alert),
@@ -175,7 +183,7 @@ private fun MergeFailedBanner(modifier: Modifier) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Frames could not be combined", style = CalotypeType.Text14Semibold, color = CalotypeColor.StatusWarningSubtle)
             Text(
-                "We kept the sharpest single frame. The raw frames stay, so you can re-develop it later.",
+                "We kept the sharpest single frame.",
                 style = CalotypeType.Text12Regular.copy(lineHeight = 16.sp),
                 color = CalotypeColor.WarningBody
             )

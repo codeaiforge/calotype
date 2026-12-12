@@ -18,14 +18,18 @@ the other frames' weight share does not separate the two (ordinary bursts from 0
 - The core gets `develop_sharpest` (pipeline) and `CopiedFrames::develop_fallback` (FFI): the
   sharpest frame by the reference rule (least gyro-predicted blur, then gradient energy) developed
   alone, full size, Ultra HDR as usual, without the models' findings (they may be what failed).
-- The record's first step is `merge_fallback` with `merged: false`, the error as `reason`, the chosen
-  frame and the frames' relative sharpness; `frames_captured` keeps the burst's count and
+- The record's first step is `merge_fallback` with `merged: false`, the chosen frame, the frames'
+  relative sharpness and a `reason` that is only the failure's class (`mismatched_frames`,
+  `models` or `internal`): the core's own error text can hold internal detail, so it stays in the
+  log and is never signed into the record or shown. `frames_captured` keeps the burst's count and
   `frames_merged` is 1. `generative` stays false.
-- capture-photo calls the fallback only when `develop` throws; the burst is kept for re-developing
-  as for any photo.
-- The review shows screen 37's banner and "Not merged" on the comparison, and the record card reads
-  "1 of N (merge failed)"; the full record gives the reason. The banner shows even when the record
-  card is turned off in Settings.
+- capture-photo calls the fallback only when `develop` throws; if the fallback throws too, its
+  error carries the first one as suppressed. A fallback photo gets no single-frame "before" (it
+  would be the photo itself) and does not update the develop-time estimate.
+- The review shows screen 37's banner above the comparison (whose photo side reads "Not merged"),
+  and the record card reads "1 of N (merge failed)"; the full record gives the reason in fixed words
+  per class. The banner shows even when the record card is turned off in Settings. It promises no
+  re-develop: kept bursts expire, and mismatched frames would fail again.
 - The merge's per-pixel weights are left as they are; no threshold on `effective_frames`.
 
 ## Consequences

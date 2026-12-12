@@ -45,7 +45,8 @@ keeps the reference's pixels.
 - a malformed mask from the on-device models;
 - any other failure inside the core (a GPU fault surfaces as a Rust panic).
 
-Then the app calls `develop_fallback` with the error: the sharpest frame by the reference rule
+Then the app calls `develop_fallback` with the failure's class (`mismatched_frames`, `models`,
+`internal`; the error's text stays in the log): the sharpest frame by the reference rule
 (least gyro-predicted blur, then gradient energy, #100) is developed alone at full size, without the
 models' findings, and saved. The record's first step, `merge_fallback`, holds `merged: false`, the
 reason, the chosen frame and every frame's relative sharpness; `frames_captured` stays N and

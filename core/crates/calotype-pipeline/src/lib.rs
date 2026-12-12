@@ -426,7 +426,7 @@ pub fn develop(
     develop_late(burst, || aux.clone(), settings)
 }
 
-/// When the burst could not be developed together (#83, ADR-0037), for `reason` (the failed
+/// When the burst could not be developed together (#83, ADR-0037), for `reason` (the class of the
 /// develop's error): the sharpest single frame, chosen by the reference rule
 /// ([`select_reference`]: least gyro-predicted blur, then gradient energy), developed on its own.
 /// Frames of another size or CFA layout count too, so a burst whose sensor mode changed still

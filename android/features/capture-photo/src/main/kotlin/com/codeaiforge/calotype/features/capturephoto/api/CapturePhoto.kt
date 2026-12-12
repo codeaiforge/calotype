@@ -26,6 +26,7 @@ import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.features.capturephoto.lib.NextShotGate
 import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
 import com.codeaiforge.calotype.features.capturephoto.lib.blurLine
+import com.codeaiforge.calotype.features.capturephoto.lib.developOrKeepOne
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -52,7 +53,6 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.DevelopResult
-import uniffi.calotype_ffi.FfiException
 import uniffi.calotype_ffi.LensCorrection
 import uniffi.calotype_ffi.MlInputs
 import uniffi.calotype_ffi.MlSource
@@ -241,7 +241,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                         }
                     }
                 val t2 = SystemClock.elapsedRealtime()
-                expected = PhaseEnds.of(result.recordJson, t2 - t1)
+                // One frame kept after a failed develop (#83): neither its phases nor a "before".
+                val keptOne = RecordSummary.parse(result.recordJson)?.mergeFailed != null
+                if (!keptOne) expected = PhaseEnds.of(result.recordJson, t2 - t1)
                 val photo = Photo.takenNow()
                 // The place goes into the EXIF before signing, so the signature covers it (ADR-0023).
                 val (placed, record) = withPlace(result.jpeg, mode.writeInto(result.recordJson), place, appContext.cacheDir)
@@ -252,7 +254,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 if (debug) Log.i(BLUR_TAG, blurLine(photo.name, JSONObject(result.recordJson), beforeShutterMs))
                 pending.decrementAndGet()
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
-                saveBefore(frames, photo, result.recordJson, rotation, framing)
+                if (!keptOne) saveBefore(frames, photo, result.recordJson, rotation, framing)
                 keepBurst(frames, photo, rotation, JSONObject(result.recordJson))
             }
         } catch (
@@ -269,7 +271,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     /**
      * The merged photo or, when the frames could not be developed together (the core's error, a
      * panic), the sharpest frame alone, so the shot is never lost (#83, ADR-0037). The record's
-     * "merge_fallback" step says why; if that fails too, the caller reports the failure.
+     * "merge_fallback" step names the failure's class; the core's own text stays in the log.
      */
     @Suppress("LongParameterList")
     private fun developOrKeepOne(
@@ -279,16 +281,11 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         lens: LensCorrection?,
         framing: Framing,
         thermal: ThermalReading
-    ): DevelopResult = try {
-        frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal)
-    } catch (
-        // Any failure of the merged develop, a Rust panic (InternalException) included.
-        @Suppress("TooGenericExceptionCaught") e: Exception
-    ) {
-        Log.w(TAG, "develop failed; keeping the sharpest frame", e)
-        val reason = (e as? FfiException.Develop)?.msg ?: e.message ?: e.javaClass.simpleName
-        frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal)
-    }
+    ): DevelopResult = developOrKeepOne(
+        develop = { frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal) },
+        fallback = { reason -> frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal) },
+        failed = { Log.w(TAG, "develop failed; keeping the sharpest frame", it) }
+    )
 
     /**
      * The review screen's "before": the reference frame developed alone, small. Runs after the

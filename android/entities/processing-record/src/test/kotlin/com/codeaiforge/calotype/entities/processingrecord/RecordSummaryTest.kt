@@ -3,6 +3,7 @@ package com.codeaiforge.calotype.entities.processingrecord
 
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.entities.processingrecord.api.framesMergedText
+import com.codeaiforge.calotype.entities.processingrecord.api.mergeFailedText
 import com.codeaiforge.calotype.entities.processingrecord.api.processingText
 import com.codeaiforge.calotype.entities.processingrecord.api.shutterText
 import org.junit.Assert.assertEquals
@@ -71,15 +72,19 @@ class RecordSummaryTest {
             {"pipeline_version":"0.10.0","frames_captured":9,"frames_merged":1,"exposure_ns":8333333,"iso":400,
              "steps":[
                {"name":"merge_fallback","duration_ms":40.0,
-                "params":{"merged":false,"reason":"frames differ in size or CFA layout","reference_index":4}},
+                "params":{"merged":false,"reason":"mismatched_frames","reference_index":4}},
                {"name":"normalize","duration_ms":30.0,"params":{}}
              ],
              "ml_models":[],"generative":false,"device":"Xiaomi 24094RAD4G"}
             """.trimIndent()
         val s = RecordSummary.parse(fallback)!!
-        assertEquals("frames differ in size or CFA layout", s.mergeFailed)
+        assertEquals("mismatched_frames", s.mergeFailed)
         assertEquals(4, s.referenceIndex)
         assertEquals("1 of 9 (merge failed)", s.framesMergedText())
+        assertEquals("The camera changed mode during the burst, so the frames did not match.", s.mergeFailedText())
+        assertNull(merged.mergeFailedText())
+        // A class this app does not know yet still reads as a failure, never as raw text.
+        assertEquals("An internal error stopped the merge.", s.copy(mergeFailed = "gpu_lost").mergeFailedText())
     }
 
     @Test

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.entities.processingrecord.api.framesMergedText
+import com.codeaiforge.calotype.entities.processingrecord.api.mergeFailedText
 import com.codeaiforge.calotype.entities.processingrecord.api.processingText
 import com.codeaiforge.calotype.entities.processingrecord.api.shutterText
 import com.codeaiforge.calotype.shared.ui.R
@@ -102,8 +103,8 @@ private data class RecordStep(val done: Boolean, val title: String, val detail: 
 private fun RecordSummary.steps(): List<RecordStep> = buildList {
     add(RecordStep(true, "Captured · $framesCaptured raw frames", "Main camera, ${shutterText()}, ISO $iso"))
     if (framesMerged > 1) add(RecordStep(true, "Combined", "$framesMerged frames aligned and averaged to cut noise"))
-    // #83: said with the core's reason, as the record has it.
-    mergeFailed?.let { add(RecordStep(false, "Not combined · kept the sharpest frame", "The merge failed: $it")) }
+    // #83: why, in words fixed per failure class (the record keeps only the class).
+    mergeFailedText()?.let { add(RecordStep(false, "Not combined · kept the sharpest frame", it)) }
     val wb = if (learnedWhiteBalance) "learned white balance" else "camera white balance"
     add(RecordStep(true, "Tone and colour", "Global tone curve · $wb"))
     if (!generative) add(RecordStep(true, "No generative AI", "No content added, removed or invented"))
