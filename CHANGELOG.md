@@ -7,6 +7,53 @@ milestone (M1 → 0.1.0 … M9 → 0.9.0).
 
 ## [Unreleased]
 
+## [0.9.0] — 2026-12-12
+
+Re-develop, the ultra-wide lens, Content Credentials and Assist (milestone M9): photos keep their
+RAW frames so they can be developed again with a newer pipeline, every photo is signed with a key
+held by the phone, and Assist describes the scene on the phone for people who cannot see it.
+
+### Added
+
+- **Re-develop** (#35, screens 12, 21, 23): each photo's burst is kept for 7 days as compressed DNGs
+  (about 3× smaller, bit-exact) and can be developed again with a newer pipeline, replacing the
+  photo or keeping both, with Undo.
+- **Ultra-wide lens** (#61): a lens switcher offers the 0.6× ultra-wide with RAW capture through the
+  same pipeline (8 MP in 3.7 s).
+- **Lens calibration** (#36, screens 13, 22): calibrate the ultra-wide's distortion against a
+  checkerboard shown on a flat screen or printed; a fit that does not halve the bend is refused
+  (ADR-0019).
+- **Content Credentials** (#37): every photo carries a C2PA manifest built from its processing
+  record, signed by an Android Keystore key (StrongBox when present). Verified with c2patool
+  (ADR-0010).
+- **Assist** (#38, screens 5, 15, 25–44): on-device scene description (faces, framing, light,
+  colour, sharpness, expressions) marked sure or not sure, with spoken and vibrated guidance and
+  optional auto-shoot. Face Mesh V2 and Blendshape V2 (Apache-2.0). On the phone only (ADR-0020,
+  ADR-0022).
+- **Instant preview** (#95, screen 7): a preview fills the thumbnail within 0.5 s of the shutter
+  (median 404 ms) while the photo develops, with a progress ring.
+
+### Changed
+
+- **Finishing for indoor faces** (#60): dim-scene exposure target, a local contrast step and
+  vibrance; local tone mapping by exposure fusion on a 1/8-size gain map (ADR-0021). Against the
+  stock camera on the same scene: clipped 0.8 % (stock 0.7 %), crushed shadows 0.6 % (stock 3.6 %).
+- **Fewer frames in good light** (#96): the pipeline predicts shadow noise and merges 3–12 frames.
+  In daylight it merged 3, cutting align and merge by 64 % (docs/tests/frame-count.md).
+- **Faster JPEG**: the platform encoder (libjpeg-turbo) instead of the Rust one, and the models run
+  while frames are aligned (#93, in progress).
+
+### Fixed
+
+- Clipped highlights render neutral instead of pink (#94).
+
+### Known limits
+
+- Develop takes about 3.7 s in daylight and up to ~5 s under sustained shooting. The 4.5 s budget
+  under sustained shooting is tracked in #93 (M11).
+- Optical stabilisation is not in this release. It ships in 0.10.0, and its benefit is still being
+  measured (#99).
+
 ## [0.8.0] — 2026-12-10
 
 On-device models and faces (milestone M8): two small vision models run on the phone before each
