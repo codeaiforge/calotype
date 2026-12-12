@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+name: bench
+
+# Separate from ci so its result (and the merge gate) does not wait for the ~4 min of benches.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: core
+          key: bench
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
+        working-directory: .
+      - name: Benchmarks (artifact only, never gating)
+        run: cargo bench --workspace -- --quick
+        continue-on-error: true
+      - uses: actions/upload-artifact@v7
+        if: always() && hashFiles('core/target/criterion/**') != ''
+        with:
+          name: criterion
+          path: core/target/criterion
