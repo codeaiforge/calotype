@@ -207,15 +207,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         if (holding || !gate.fits(pending.get())) return false
         val start = SystemClock.elapsedRealtimeNanos()
         val plan = planExposure(camera, EXPOSURE_AFTER_PRESS)
-        if (plan?.afterPress == true) {
-            afterPress(plan)
-            return true
-        }
-        return take(camera.takeFrames(), plan, start)
-    }
-
-    /** Takes the planned frames after the press, showing "Hold still" meanwhile, then develops them as usual. */
-    private fun afterPress(plan: BurstExposurePlan) {
+        if (plan?.afterPress != true) return take(camera.takeFrames(), plan, start)
+        // Dim and steady (#97): the planned frames after the press, "Hold still" meanwhile, then
+        // developed as usual (the same merge fallback, #83).
         holding = true
         val ms = plan.frames.toLong() * plan.exposureNs.toLong() / NS_PER_MS_LONG
         mutableStatus.value = CaptureStatus.HoldingStill(ms)
@@ -232,6 +226,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 holding = false
             }
         }
+        return true
     }
 
     private fun take(taken: TakenFrames, plan: BurstExposurePlan?, start: Long): Boolean {

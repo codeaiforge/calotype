@@ -1332,7 +1332,9 @@ mod tests {
         let (mut frames, _) = synth::burst(&Waves::new(2), &spec(96));
         frames.extend(synth::burst(&Waves::new(2), &spec(128)).0);
         let copied = CopiedFrames { frames };
-        let err = copied.develop(0, ready(None), None, 1.0, None, None, None).err();
+        let err = copied
+            .develop(0, ready(None), None, 1.0, None, None, None)
+            .err();
         let Some(FfiError::Develop { msg }) = err else {
             panic!("mismatched frames must not develop together")
         };
