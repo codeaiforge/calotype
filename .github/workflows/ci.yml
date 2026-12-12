@@ -3,7 +3,9 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    # ci/** : a commit is verified there before main fast-forwards to it, so the full check set
+    # runs on GitHub instead of the desktop and main only ever gets green commits.
+    branches: [main, "ci/**"]
   pull_request:
 
 permissions:
