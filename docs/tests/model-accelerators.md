@@ -48,20 +48,30 @@ phone idle until the last bench line.
 
 To be measured on the phone.
 
+Measured on the Redmi Note 14 5G (MT6855, Neuron API 8.2.26), 2026-12-12, debug build de1b5d5, a
+375×500 preview of an indoor scene with no person or face; 20 warm runs each. The NPU registers and
+JIT-compiles both models (compile cached in the app cache).
+
 | Model | Accelerator | Cold (ms) | Warm median (ms) | Parity vs GPU |
 |---|---|---|---|---|
-| Selfie segmenter 256 | GPU | | | — |
-| | NPU | | | mask IoU |
-| | CPU | | | mask IoU |
-| BlazeFace short range | GPU | | | — |
-| | NPU | | | box IoU |
-| | CPU | | | box IoU |
+| Selfie segmenter 256 | GPU | 1132 | **191** | — |
+| | NPU | 2410 | 563 | not measurable (both masks empty, no person) |
+| | CPU | 987 | 471 | not measurable (both masks empty, no person) |
+| BlazeFace short range | GPU | 315 | 17.2 | — |
+| | NPU | 53 | **9.8** | box IoU 1.00 |
+| | CPU | 20 | 10.3 | box IoU 1.00 |
 | Face Mesh V2 | GPU | | | — |
 | | NPU | | | landmark error (px) |
 | | CPU | | | landmark error (px) |
 | Blendshape V2 | GPU | | | — |
 | | NPU | | | max score diff |
 | | CPU | | | max score diff |
+
+**Decision: the GPU stays the default.** The segmenter, the expensive model, is 3× slower on the
+NPU (563 ms against 191 ms). The face detector is faster on the NPU (9.8 against 17.2 ms), but that
+is 7 ms a photo. Face Mesh and Blendshape need a face in the scene and were not run; repeat with a
+face before Assist could move. The mask IoU metric returns 0 for two empty masks (CPU against GPU
+also reads 0); it should treat two empty masks as equal.
 
 ## Rule
 
