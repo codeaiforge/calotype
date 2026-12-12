@@ -47,7 +47,8 @@ fun SettingsScreen(
     onCalibrate: () -> Unit = {},
     accessibility: Accessibility? = null,
     onAccessibilityChange: (Accessibility) -> Unit = {},
-    location: LocationRow = LocationRow(on = false) {}
+    location: LocationRow = LocationRow(on = false) {},
+    onHardware: (() -> Unit)? = null
 ) {
     Column(
         Modifier
@@ -91,6 +92,8 @@ fun SettingsScreen(
             HorizontalDivider(color = CalotypeColor.Surface5)
             LinkRow("Location in photos", null, if (location.on) "On" else "Off", location.onClick)
         }
+        // Debug builds only (ADR-0029); not in Figma.
+        onHardware?.let { Section("Developer") { LinkRow("Hardware", "What this phone offers", "Open", it) } }
     }
 }
 

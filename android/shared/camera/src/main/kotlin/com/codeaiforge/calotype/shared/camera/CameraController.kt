@@ -57,12 +57,6 @@ enum class Facing { Back, Front }
  */
 data class CameraChoice(val id: String, val equivalentMm: Int, val zoom: Float)
 
-/** Diagonal of a 35 mm frame, for equivalent focal lengths. */
-private const val FULL_FRAME_DIAGONAL_MM = 43.27f
-
-/** Camera ids 0..9 are probed for hidden cameras. */
-private const val PROBED_IDS = 10
-
 /** Back cameras at most this zoom of the main one count as ultra-wides. */
 private const val ULTRA_WIDE_MAX_ZOOM = 0.9f
 
@@ -84,13 +78,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      * Every camera id, including physical cameras that are only listed inside a logical one (the
      * Redmi's ultra-wide, id 2, is hidden from `cameraIdList` but opens directly; docs/device-notes).
      */
-    private val allIds: List<String> by lazy {
-        val listed = manager.cameraIdList.toList()
-        val physical = listed.flatMap { manager.getCameraCharacteristics(it).physicalCameraIds }
-        // Some phones also hide cameras from both lists; small ids that answer are real cameras.
-        val probed = (0 until PROBED_IDS).map(Int::toString).filter { id -> runCatching { manager.getCameraCharacteristics(id) }.isSuccess }
-        (listed + physical + probed).distinct().also { Log.i(TAG, "cameras: listed $listed, physical $physical, probed $probed") }
-    }
+    private val allIds: List<String> by lazy { allCameraIds(manager) }
 
     private val thread = HandlerThread("calotype-camera").apply { start() }
     private val handler = Handler(thread.looper)
@@ -134,12 +122,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     }
 
     /** The camera's 35 mm-equivalent focal length, from its lens and sensor size. */
-    private fun equivalentMm(id: String): Float? {
-        val c = manager.getCameraCharacteristics(id)
-        val focal = c.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
-        val size = c.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
-        return if (focal == null || size == null) null else focal * FULL_FRAME_DIAGONAL_MM / kotlin.math.hypot(size.width, size.height)
-    }
+    private fun equivalentMm(id: String): Float? = equivalentMm(manager.getCameraCharacteristics(id))
 
     private fun isLogical(id: String) = manager
         .getCameraCharacteristics(id)

@@ -11,6 +11,7 @@ This table is the source for the in-app "What leaves your phone" ledger and the 
 | Content Credentials (C2PA) | Inside each photo: the ProcessingRecord (steps, settings, frame count, phone model and camera; no location, no faces) and a certificate naming only "Calotype" | With the photo, when the user shares it | Provenance ([ADR-0010](../adr/0010-c2pa-from-processing-record.md)) |
 | C2PA signing key | Android Keystore (StrongBox when present); never exported. Its certificate is in app-private storage (`files/c2pa/`) | Never (only the certificate, inside shared photos) | — |
 | ML inference | On device (LiteRT) | Never | — |
+| Hardware snapshot (cameras, GPU, display, sensors, memory) | In memory only; debug builds also log it to logcat and show it in Settings › Developer › Hardware. Device capabilities only, no identifiers ([ADR-0029](../adr/0029-hardware-capability-layer.md)) | Never | — |
 | Face detection | On device, not stored, no identification | Never | Not biometric identification (no unique identification) |
 | Assist guidance and descriptions | On device (LiteRT face, landmark and expression models; measured light, colour and sharpness); not stored | Never | — ([ADR-0020](../adr/0020-assist-on-device.md)) |
 | Assist speech | Android text-to-speech, offline voices only; nothing stored | Never | — |

@@ -15,6 +15,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.codeaiforge.calotype.pages.settings.ui.KeepRawFrames
 import com.codeaiforge.calotype.pages.settings.ui.LocationRow
 import com.codeaiforge.calotype.pages.settings.ui.SettingsScreen
@@ -74,5 +75,18 @@ class SettingsA11yTest {
         on = true
         compose.onNodeWithText("On").assertIsDisplayed()
         assertEquals(1, opened)
+    }
+
+    @Test
+    fun hardware_row_only_in_debug_builds() {
+        var debug by mutableStateOf(false)
+        var opened = false
+        compose.setContent {
+            CalotypeTheme { SettingsScreen(true, {}, onBack = {}, onHardware = if (debug) ({ opened = true }) else null) }
+        }
+        compose.onNodeWithText("Hardware").assertDoesNotExist()
+        debug = true
+        compose.onNodeWithText("Hardware").performScrollTo().assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(opened)
     }
 }

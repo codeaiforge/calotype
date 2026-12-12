@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.app
 
+import android.content.pm.ApplicationInfo
 import android.os.Bundle
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -17,6 +19,7 @@ import com.codeaiforge.calotype.pages.assist.api.AssistPage
 import com.codeaiforge.calotype.pages.assist.api.AssistResultPage
 import com.codeaiforge.calotype.pages.calibration.api.CalibrationPage
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
+import com.codeaiforge.calotype.pages.hardware.api.HardwarePage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
 import com.codeaiforge.calotype.pages.legal.api.LicencesPage
 import com.codeaiforge.calotype.pages.legal.api.LocationPage
@@ -33,7 +36,11 @@ import com.codeaiforge.calotype.pages.viewer.api.ViewerPage
 import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.config.readFlag
+import com.codeaiforge.calotype.shared.hardware.HardwareProbe
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 /** App layer: hosts navigation between pages. */
 class MainActivity : ComponentActivity() {
@@ -43,6 +50,9 @@ class MainActivity : ComponentActivity() {
         // (docs/performance-budgets.md). Without permission this records the failure and the
         // viewfinder asks for access.
         CameraController.get(this).start()
+        val debug = applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+        // Debug builds log the hardware snapshot once, off the main thread, to compare on the phone (ADR-0029).
+        if (debug) CoroutineScope(Dispatchers.Default).launch { Log.i(TAG, "hardware: ${HardwareProbe.get(applicationContext)}") }
         enableEdgeToEdge()
         val start = startRoute()
         setContent {
@@ -76,9 +86,11 @@ class MainActivity : ComponentActivity() {
                             onPrivacy = { nav.navigate(LEGAL) },
                             onCalibrate = { nav.navigate(CALIBRATION) },
                             onKeepRawFrames = { nav.navigate(STORAGE) },
-                            onLocation = { nav.navigate(LOCATION) }
+                            onLocation = { nav.navigate(LOCATION) },
+                            onHardware = if (debug) ({ nav.navigate(HARDWARE) }) else null
                         )
                     }
+                    if (debug) composable(HARDWARE) { HardwarePage(onBack = { nav.popBackStack() }) }
                     composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
                     composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }) }
                     composable(LEGAL) {
@@ -166,5 +178,7 @@ class MainActivity : ComponentActivity() {
         const val ASSIST = "assist"
         const val ASSIST_RESULT = "assist-result"
         const val NAME = "name"
+        const val HARDWARE = "hardware"
+        const val TAG = "CalotypeHardware"
     }
 }

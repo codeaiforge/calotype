@@ -7,11 +7,11 @@ FSD organises code by **layers** (how broad a responsibility is), **slices** (bu
 | Layer | Gradle path | Holds | Example slices |
 |---|---|---|---|
 | **app** | `:app` | Application, DI graph, navigation host, theme, global providers | — |
-| **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, trash, storage, settings, onboarding, legal, calibration, redevelop, assist |
+| **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, trash, storage, settings, onboarding, legal, calibration, redevelop, assist, hardware (debug only) |
 | **widgets** | `:widgets:<slice>` | Large self-contained UI blocks reused across pages | shutter-bar, lens-switcher, mode-strip, exposure-readout, frame-meter, processing-card, photo-record, compare-slider |
 | **features** | `:features:<slice>` | One user action with business value | capture-photo, switch-lens, toggle-overlays, manual-exposure, redevelop-photo, calibrate-lens, share-with-credentials, edit-in-another-app, describe-scene, manage-storage, grant-permissions |
 | **entities** | `:entities:<slice>` | Business objects + their state & small UI | photo, burst, lens, camera-session, processing-record, overlay-settings, consent |
-| **shared** | `:shared:<segment>` | No business logic; infrastructure | ui (design system), camera, gl, native, ml, storage, c2pa, a11y, lib, config |
+| **shared** | `:shared:<segment>` | No business logic; infrastructure | ui (design system), camera, gl, native, ml, storage, c2pa, a11y, lib, config, hardware |
 
 (The deprecated FSD `processes` layer is not used.)
 
@@ -39,6 +39,7 @@ Everything outside `api/` is `internal`. Module visibility plus the Konsist rule
 5. **Pixels never enter Compose**: only `shared/gl` and `shared/native` touch frame buffers.
 6. **State flows down, events flow up**: pages own screen state; features expose `suspend` actions + `StateFlow`.
 7. **Each page slice has an `a11y` test** (TalkBack labels, touch targets ≥ 48 dp).
+8. **Hardware is probed in `shared/hardware`** (Camera2 ids and characteristics in `shared/camera`): other slices ask the `Hardware` snapshot (ADR-0029). Applies to new code; older probes are listed in the Konsist rule until migrated.
 
 ## Mapping the design canvas to slices
 

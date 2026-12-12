@@ -27,7 +27,9 @@ fun SettingsPage(
     onPrivacy: () -> Unit,
     onCalibrate: () -> Unit = {},
     onKeepRawFrames: () -> Unit = {},
-    onLocation: () -> Unit = {}
+    onLocation: () -> Unit = {},
+    /** Debug builds pass it to show Developer › Hardware (ADR-0029). */
+    onHardware: (() -> Unit)? = null
 ) {
     var showRecord by rememberFlag(SHOW_RECORD_FLAG, true)
     var startInAssist by rememberFlag(AssistSettings.START_IN_ASSIST, false)
@@ -64,6 +66,7 @@ fun SettingsPage(
             } else {
                 onLocation()
             }
-        }
+        },
+        onHardware = onHardware
     )
 }

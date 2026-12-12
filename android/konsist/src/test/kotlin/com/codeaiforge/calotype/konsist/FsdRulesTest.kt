@@ -92,6 +92,37 @@ class FsdRulesTest {
         check("FSD rule 5: only shared/gl, shared/native and shared/camera touch frame buffers.", v)
     }
 
+    /**
+     * ADR-0029: what the phone offers is probed in shared/hardware (and Camera2 ids/characteristics in
+     * shared/camera, which it reuses); everyone else asks the `Hardware` snapshot. Applies to new code
+     * only for now: the files in [probesNotYetMigrated] predate the rule. To be tightened: remove each
+     * entry as its slice moves to shared/hardware (#113), then also forbid `CameraCharacteristics`
+     * capability reads outside shared/camera.
+     */
+    @Test
+    fun `8 hardware capabilities are probed in shared hardware only`() {
+        val probes =
+            Regex(
+                "\\b(cameraIdList|getCameraCharacteristics|getDefaultSensor|getSensorList|hdrCapabilities|isHdrSdrRatioAvailable|" +
+                    "getThermalHeadroom|PerformanceHintManager|getMemoryInfo|memoryClass|FEATURE_VULKAN_\\w+|availableProcessors)\\b"
+            )
+        val owners = setOf("hardware", "camera")
+        val v =
+            files
+                .filterNot { it.loc().layer == "shared" && it.loc().slice in owners }
+                .filterNot { f -> probesNotYetMigrated.any { f.path.endsWith(it) } }
+                .filter { probes.containsMatchIn(it.text) }
+                .map { "${it.path}: ${probes.find(it.text)!!.value}" }
+        check("ADR-0029: ask shared/hardware's Hardware snapshot instead of probing the phone.", v)
+    }
+
+    /** Probes written before ADR-0029; to be migrated and removed from this list. */
+    private val probesNotYetMigrated =
+        listOf(
+            // Gravity readings for the level, not a capability probe; may stay once reviewed.
+            "shared/lib/src/main/kotlin/com/codeaiforge/calotype/shared/lib/DeviceRoll.kt"
+        )
+
     @Test
     fun `7 every page with a screen has an accessibility test`() {
         val tests = Konsist.scopeFromTest().files.map { it.path }
