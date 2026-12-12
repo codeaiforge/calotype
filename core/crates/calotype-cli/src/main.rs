@@ -21,7 +21,7 @@ enum Cmd {
         /// DNG frames; the first is the alignment reference unless the pipeline picks another.
         #[arg(required = true)]
         inputs: Vec<PathBuf>,
-        /// Output image (.jpg or .png).
+        /// Output image (.png, or .jpg: an Ultra HDR JPEG when the photo has highlights).
         #[arg(short, long)]
         output: PathBuf,
         /// Write the processing record as JSON.
@@ -90,13 +90,38 @@ fn develop(
         .iter()
         .map(|p| calotype_dng::read_dng(p).with_context(|| format!("reading {}", p.display())))
         .collect::<Result<Vec<_>>>()?;
+    let is_jpeg = matches!(
+        output
+            .extension()
+            .and_then(|e| e.to_str())
+            .map(str::to_ascii_lowercase)
+            .as_deref(),
+        Some("jpg" | "jpeg")
+    );
     let settings = Settings {
         crop_zoom: zoom,
         aspect,
+        hdr_gain_map: is_jpeg,
         ..Settings::default()
     };
     let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &settings)?;
     write_image(&dev.image, output)?;
+    // As on the phone (ADR-0034): the SDR JPEG as written, with the gain map added around it.
+    if let Some(m) = &dev.gain_map {
+        let gm = calotype_finish::ultra_hdr::encode_gain_map(m)?;
+        let sdr = std::fs::read(output)?;
+        let file = calotype_finish::ultra_hdr::assemble(&sdr, &gm, m.max_log2)
+            .context("Ultra HDR container")?;
+        std::fs::write(output, &file)?;
+        eprintln!(
+            "Ultra HDR: gain map {}×{}, up to {:.2}×, +{} bytes ({:.1} %)",
+            m.image.width,
+            m.image.height,
+            m.max_log2.exp2(),
+            file.len() - sdr.len(),
+            (file.len() - sdr.len()) as f64 / sdr.len() as f64 * 100.0
+        );
+    }
     if let Some(r) = record {
         std::fs::write(r, serde_json::to_string_pretty(&dev.record)?)
             .with_context(|| format!("writing {}", r.display()))?;

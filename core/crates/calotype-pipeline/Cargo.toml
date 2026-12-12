@@ -17,6 +17,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
+[dev-dependencies]
+image = { workspace = true }
+
 [[bench]]
 name = "finish"
 harness = false

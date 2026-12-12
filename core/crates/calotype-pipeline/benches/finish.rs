@@ -41,6 +41,8 @@ fn main() {
         rotation_degrees: 90,
         // As the app develops: CALOTYPE_ROTATE_PIXELS=1 turns the pixels instead.
         exif_orientation: std::env::var_os("CALOTYPE_ROTATE_PIXELS").is_none(),
+        // As the app develops: CALOTYPE_NO_HDR=1 leaves the gain map out (#110).
+        hdr_gain_map: std::env::var_os("CALOTYPE_NO_HDR").is_none(),
         ..Settings::default()
     };
     let mut times: Vec<(String, Vec<f64>)> = Vec::new();
@@ -53,6 +55,39 @@ fn main() {
                 "encode applies {}",
                 encode.map_or("?".into(), |s| s.params["applies"].to_string())
             );
+            if let Some(m) = &d.gain_map {
+                // What the Ultra HDR container adds to the photo's JPEG (#110).
+                let rgb: Vec<u8> = d
+                    .image
+                    .data
+                    .iter()
+                    .flatten()
+                    .map(|v| (v >> 8) as u8)
+                    .collect();
+                let mut sdr = Vec::new();
+                image::codecs::jpeg::JpegEncoder::new_with_quality(&mut sdr, 95)
+                    .encode(
+                        &rgb,
+                        d.image.width as u32,
+                        d.image.height as u32,
+                        image::ExtendedColorType::Rgb8,
+                    )
+                    .expect("jpeg");
+                let t = std::time::Instant::now();
+                let gm = calotype_finish::ultra_hdr::encode_gain_map(m).expect("gain map");
+                let file =
+                    calotype_finish::ultra_hdr::assemble(&sdr, &gm, m.max_log2).expect("ultra hdr");
+                println!(
+                    "ultra hdr: gain map {}x{}, up to {:.2}x, container {:.1} ms, +{} bytes on {} ({:.2} %)",
+                    m.image.width,
+                    m.image.height,
+                    m.max_log2.exp2(),
+                    t.elapsed().as_secs_f64() * 1e3,
+                    file.len() - sdr.len(),
+                    sdr.len(),
+                    (file.len() - sdr.len()) as f64 / sdr.len() as f64 * 100.0
+                );
+            }
         }
         for s in &d.record.steps {
             match times.iter_mut().find(|(n, _)| *n == s.name) {

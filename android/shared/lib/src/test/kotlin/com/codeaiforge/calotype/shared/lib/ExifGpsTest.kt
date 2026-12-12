@@ -81,6 +81,46 @@ class ExifGpsTest {
         assertArrayEquals(scan(plain), scan(placed))
     }
 
+    /**
+     * An Ultra HDR JPEG as the core writes it (`ultra_hdr.jpg`: calotype-ffi's develop of a
+     * synthetic 96 × 64 burst with a clipped lamp, EXIF Orientation 6, ADR-0034): adding and
+     * removing the place rewrites the EXIF before the MPF segment, so its offset still finds the
+     * gain map appended after the photo, and the gain map XMP stays.
+     */
+    @Test
+    fun the_ultra_hdr_gain_map_survives_the_place() {
+        val ultraHdr = checkNotNull(javaClass.getResourceAsStream("/ultra_hdr.jpg")).use { it.readBytes() }
+        val gainMap = checkNotNull(gainMap(ultraHdr))
+        val placed = checkNotNull(withGps(ultraHdr, fix, temp))
+        assertTrue(hasReadableGps(placed))
+        assertArrayEquals(gainMap, gainMap(placed))
+        assertTrue(String(placed, Charsets.ISO_8859_1).contains("Item:Semantic=\"GainMap\""))
+        val bare = checkNotNull(withoutGps(placed, temp))
+        assertFalse(hasGpsTags(bare))
+        assertArrayEquals(gainMap, gainMap(bare))
+        assertArrayEquals(scan(ultraHdr), scan(bare))
+    }
+
+    /** The second image an MPF (APP2 "MPF\0", big-endian) directory points at, or null. */
+    private fun gainMap(jpeg: ByteArray): ByteArray? {
+        fun u16(i: Int) = (jpeg[i].toInt() and 0xFF) shl 8 or (jpeg[i + 1].toInt() and 0xFF)
+        fun u32(i: Int) = (u16(i).toLong() shl 16 or u16(i + 2).toLong()).toInt()
+        var at = 2
+        while (at + 4 < jpeg.size && jpeg[at] == 0xFF.toByte() && jpeg[at + 1] != 0xDA.toByte()) {
+            val isMpf = jpeg[at + 1] == 0xE2.toByte() && String(jpeg, at + 4, 4, Charsets.ISO_8859_1) == "MPF\u0000"
+            if (isMpf) {
+                val tiff = at + 8
+                val ifd = tiff + u32(tiff + 4)
+                val entry = (0 until u16(ifd)).map { ifd + 2 + 12 * it }.first { u16(it) == 0xB002 }
+                val second = tiff + u32(entry + 8) + 16
+                val start = tiff + u32(second + 8)
+                return jpeg.copyOfRange(start, start + u32(second + 4))
+            }
+            at += 2 + u16(at + 2)
+        }
+        return null
+    }
+
     @Test
     fun southern_and_western_places_get_their_references() {
         val placed = checkNotNull(withGps(plain, GeoFix(-33.8568, -151.2153, -2.0, 0L), temp))

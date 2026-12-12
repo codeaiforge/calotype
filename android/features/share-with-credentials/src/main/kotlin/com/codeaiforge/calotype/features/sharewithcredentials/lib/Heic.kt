@@ -18,7 +18,8 @@ private const val STOP_TIMEOUT_MS = 10_000L
 /**
  * Writes [jpeg] to [out] as HEIC with the phone's HEVC encoder, upright (the decoder applies the
  * JPEG's orientation). False if the phone cannot encode it. A HEIC copy carries no Content
- * Credentials and no EXIF: the core signs JPEGs only.
+ * Credentials and no EXIF: the core signs JPEGs only. Nor the JPEG's Ultra HDR gain map
+ * (ADR-0034): HeifWriter encodes the SDR photo the decoder returns, so the copy is SDR.
  */
 internal fun heicCopy(jpeg: ByteArray, out: File): Boolean = try {
     val bitmap =

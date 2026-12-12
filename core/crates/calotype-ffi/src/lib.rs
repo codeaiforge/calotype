@@ -274,7 +274,8 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
 }
 
 /// Develops already-built frames and encodes the result, box-downscaled by a whole factor to fit
-/// `max_side` when given; shared by the Android entry points and tests.
+/// `max_side` when given (a preview: then a plain JPEG, otherwise an Ultra HDR JPEG when the
+/// photo has highlights, #110); shared by the Android entry points and tests.
 fn develop_frames(
     burst: &[RawFrame],
     aux: &AuxInputs,
@@ -310,6 +311,7 @@ fn develop_frames_late(
         crop_zoom,
         aspect: aspect.map(PhotoAspect::checked).transpose()?,
         exif_orientation: true,
+        hdr_gain_map: max_side.is_none(),
         ..Settings::default()
     };
     // A malformed mask from the app is an error; it is reported after the develop.
@@ -349,6 +351,29 @@ fn develop_frames_late(
     // signature covers it.
     let orientation = exif_orientation(dev.orientation_degrees);
     let jpeg = with_orientation(jpeg, orientation);
+    // The gain map goes in last, after the orientation tag: the photo's own bytes stay as the
+    // encoder made them, and the MPF offsets count from the MPF segment, so the place and the
+    // Content Credentials can still go in before it (ADR-0034).
+    let (jpeg, ultra_hdr) = match &dev.gain_map {
+        Some(m) => {
+            let gm = calotype_finish::ultra_hdr::encode_gain_map(m)
+                .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+            match calotype_finish::ultra_hdr::assemble(&jpeg, &gm, m.max_log2) {
+                Some(file) => (
+                    file,
+                    serde_json::json!({
+                        "format": "Ultra HDR (Adobe gain map 1.0 XMP, MPF)",
+                        "gain_map_px": [m.image.width, m.image.height],
+                        "gain_map_bytes": gm.len(),
+                        "gain_map_quality": calotype_finish::ultra_hdr::GAIN_MAP_QUALITY,
+                        "max_boost": (f64::from(m.max_log2.exp2()) * 1000.0).round() / 1000.0,
+                    }),
+                ),
+                None => (jpeg, serde_json::Value::Null),
+            }
+        }
+        None => (jpeg, serde_json::Value::Null),
+    };
     let (w, h) = if dev.orientation_degrees % 180 == 90 {
         (h, w)
     } else {
@@ -359,6 +384,7 @@ fn develop_frames_late(
     params.insert("encoder".into(), encoder.into());
     params.insert("downscale_factor".into(), factor.into());
     params.insert("exif_orientation".into(), orientation.into());
+    params.insert("ultra_hdr".into(), ultra_hdr);
     dev.record.steps.push(calotype_pipeline::Step {
         name: "jpeg".into(),
         params,
@@ -1306,6 +1332,61 @@ mod tests {
                 .develop(90, ready(None), None, 1.0, bad_shape, None)
                 .is_err()
         );
+    }
+
+    /// A photo with highlights past the tone curve's shoulder is an Ultra HDR JPEG (#110): the
+    /// SDR photo decodes as before, the gain map is a quarter of its stored size, and the record
+    /// says how much it brightens. The "before" preview stays a plain JPEG.
+    #[test]
+    fn a_photo_with_highlights_carries_a_gain_map() {
+        let spec = BurstSpec {
+            width: 96,
+            height: 64,
+            frames: 3,
+            cfa: Cfa::Rggb,
+            max_shift: 2.0,
+            exposure: 0.9,
+            noise: [0.002, 0.0004],
+            seed: 5,
+            moving_square: false,
+        };
+        let (mut frames, _) = synth::burst(&Waves::new(2), &spec);
+        // A small lamp at the sensor's white level: brighter than the tone curve can show.
+        for f in &mut frames {
+            for y in 20..26 {
+                f.data.data[y * 96 + 40..][..6].fill(f.white as u16);
+            }
+        }
+        let r = develop_frames(&frames, &AuxInputs::default(), 90, 1.0, None, None).unwrap();
+        let gm = calotype_finish::ultra_hdr::gain_map_of(&r.jpeg).expect("an Ultra HDR JPEG");
+        let grey = image::load_from_memory(gm).unwrap();
+        assert_eq!(
+            (grey.width(), grey.height()),
+            (24, 16),
+            "1/4, sensor orientation"
+        );
+        let shown = decode_jpeg(r.jpeg.clone(), 96).unwrap();
+        assert_eq!(
+            (shown.width, shown.height),
+            (64, 96),
+            "the SDR photo, upright"
+        );
+        let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
+        let steps = rec["steps"].as_array().unwrap();
+        let step = |n: &str| steps.iter().find(|s| s["name"] == n).unwrap()["params"].clone();
+        let boost = step("hdr_gain_map")["max_boost"].as_f64().unwrap();
+        assert!((1.07..=8.0).contains(&boost), "{boost}");
+        assert_eq!(step("hdr_gain_map")["size_px"], serde_json::json!([24, 16]));
+        // The encoder's bytes; the file's gain map also holds its XMP.
+        let encoded = step("jpeg")["ultra_hdr"]["gain_map_bytes"]
+            .as_u64()
+            .unwrap() as usize;
+        assert!(encoded > 0 && encoded < gm.len());
+        assert_eq!(rec["generative"], false);
+
+        let before =
+            develop_frames(&frames, &AuxInputs::default(), 90, 1.0, Some(40), None).unwrap();
+        assert_eq!(calotype_finish::ultra_hdr::gain_map_of(&before.jpeg), None);
     }
 
     #[test]

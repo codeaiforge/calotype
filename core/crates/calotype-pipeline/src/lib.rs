@@ -358,6 +358,8 @@ pub struct Settings {
     /// Leave the pixels in the sensor's orientation and let the file's EXIF Orientation tag turn
     /// the photo upright ([`Developed::orientation_degrees`]), instead of moving every pixel (#93).
     pub exif_orientation: bool,
+    /// Measure the HDR gain map for an Ultra HDR JPEG ([`Developed::gain_map`], #110).
+    pub hdr_gain_map: bool,
 }
 
 /// The most the viewfinder zooms: a 12 MP frame cropped 5× keeps 0.48 MP.
@@ -399,6 +401,9 @@ pub struct Developed {
     /// Clockwise rotation still to apply to `image` to show it upright: the EXIF Orientation the
     /// file must carry. 0 unless [`Settings::exif_orientation`] is set.
     pub orientation_degrees: u16,
+    /// The HDR gain map over `image` (same orientation and framing), when
+    /// [`Settings::hdr_gain_map`] is set and the photo has highlights the tone curve rolled off.
+    pub gain_map: Option<calotype_finish::hdr::GainMap>,
     pub record: ProcessingRecord,
 }
 
@@ -706,17 +711,52 @@ pub fn develop_late(
     // Encode, look and sharpen read and write the full image three times instead of six (#93):
     // encode also measures look's 1/8 luma, and look runs sharpen's horizontal pass on each row
     // it writes. Bit for bit the same photo; each stage keeps its own record entry.
-    let (mut image, small_luma) = rec.step("encode", move || {
+    let hdr = settings.hdr_gain_map;
+    let (mut image, small_luma, ratio) = rec.step("encode", move || {
+        let out = if hdr {
+            calotype_finish::finish_srgb16_hdr(&rgb, &colour, gain, local, ltm.as_ref())
+        } else {
+            let (img, small) =
+                calotype_finish::finish_srgb16_measured(&rgb, &colour, gain, local, ltm.as_ref());
+            (img, small, Plane::new(0, 0, 0.0))
+        };
         (
-            calotype_finish::finish_srgb16_measured(&rgb, &colour, gain, local, ltm.as_ref()),
+            out,
             json!({
                 "transfer": "sRGB",
                 "bits": 16,
                 "applies": applies,
-                "also_measures": "look's 1/8-size luma, in the same pass",
+                "also_measures": if hdr {
+                    "look's 1/8-size luma and the HDR gain map's luminance ratios, in the same pass"
+                } else {
+                    "look's 1/8-size luma, in the same pass"
+                },
             }),
         )
     });
+    // The highlights the tone curve rolled off, for an Ultra HDR JPEG (#110, ADR-0034).
+    let mut gain_map = hdr
+        .then(|| {
+            rec.step("hdr_gain_map", || {
+                let m = calotype_finish::hdr::quantize(&ratio);
+                let round = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+                let p = json!({
+                    "applied": m.is_some(),
+                    "what": "log2 of the luminance before the tone curve over the luminance after it, per block; an HDR screen multiplies the SDR photo by up to this, others ignore it",
+                    "scale": calotype_finish::hdr::SCALE,
+                    "size_px": [ratio.width, ratio.height],
+                    "max_boost": m.as_ref().map(|m| round(m.max_log2.exp2())),
+                    "max_boost_cap": calotype_finish::hdr::MAX_BOOST,
+                    "min_boost_to_apply": round(calotype_finish::hdr::MIN_LOG2.exp2()),
+                    "offset": calotype_finish::hdr::OFFSET,
+                    "gamma": 1.0,
+                    "channels": 1,
+                });
+                (m, p)
+            })
+        })
+        .flatten();
+    drop(ratio);
     let sharpen_rows = local::SharpenRows::default();
     let horiz = rec.step("look", || {
         let protect = guides.as_ref().map(|g| &g.weight);
@@ -758,9 +798,14 @@ pub fn develop_late(
         )
     });
 
+    // The gain map follows the photo through every geometric step below (its own pixels scaled:
+    // decoders stretch it over the whole photo).
     let image = match aux.lens {
-        Some(profile) => rec.step("lens_correct", move || {
+        Some(profile) => rec.step("lens_correct", || {
             let (straight, zoom) = calotype_finish::lens::lens_correct(&image, &profile);
+            if let Some(m) = gain_map.as_mut() {
+                m.image = calotype_finish::lens::lens_correct(&m.image, &profile).0;
+            }
             (
                 straight,
                 json!({
@@ -790,7 +835,10 @@ pub fn develop_late(
             )
         })
     } else {
-        rec.step("orient", move || {
+        rec.step("orient", || {
+            if let Some(m) = gain_map.as_mut() {
+                m.image = m.image.rotated(degrees);
+            }
             (
                 (image.rotated(degrees), 0),
                 json!({ "rotation_degrees": degrees, "lossless": true, "method": "pixels rotated" }),
@@ -801,8 +849,11 @@ pub fn develop_late(
     // Last: the viewfinder's zoom is a centre crop of what it showed. Centred, so it is the same
     // crop whether the pixels were turned or carry the EXIF Orientation tag.
     let image = match crop_rect(image.width, image.height, settings.crop_zoom) {
-        Some((x, y, w, h)) => rec.step("crop", move || {
+        Some((x, y, w, h)) => rec.step("crop", || {
             let source = [image.width, image.height];
+            if let Some(m) = gain_map.as_mut() {
+                m.image = crop_scaled(&m.image, (x, y, w, h), (image.width, image.height));
+            }
             (
                 image.cropped(x, y, w, h),
                 json!({
@@ -822,7 +873,13 @@ pub fn develop_late(
     // Last, after any zoom crop: the shape the user chose. The window follows the image's long
     // side, so a portrait 9:16 is the same crop before or after a quarter turn.
     let image = match settings.aspect {
-        Some(a) => rec.step("aspect_crop", move || aspect::aspect_crop(&image, a)),
+        Some(a) => rec.step("aspect_crop", || {
+            if let Some(m) = gain_map.as_mut() {
+                let window = a.window(image.width, image.height);
+                m.image = crop_scaled(&m.image, window, (image.width, image.height));
+            }
+            aspect::aspect_crop(&image, a)
+        }),
         None => image,
     };
 
@@ -830,8 +887,26 @@ pub fn develop_late(
     Ok(Developed {
         image,
         orientation_degrees,
+        gain_map,
         record: rec,
     })
+}
+
+/// `map` (covering a `full` = (width, height) image) cropped to the share of it that `rect`
+/// (x, y, width, height, in the full image's pixels) keeps: at least one pixel.
+fn crop_scaled<T: Copy>(
+    map: &Plane<T>,
+    rect: (usize, usize, usize, usize),
+    full: (usize, usize),
+) -> Plane<T> {
+    let scale = |v: usize, n: usize, of: usize| (v * n + of / 2) / of.max(1);
+    let (x, y) = (
+        scale(rect.0, map.width, full.0).min(map.width - 1),
+        scale(rect.1, map.height, full.1).min(map.height - 1),
+    );
+    let w = scale(rect.2, map.width, full.0).clamp(1, map.width - x);
+    let h = scale(rect.3, map.height, full.1).clamp(1, map.height - y);
+    map.cropped(x, y, w, h)
 }
 
 #[cfg(test)]

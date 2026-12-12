@@ -12,6 +12,7 @@ calotype-image = { workspace = true }
 calotype-dng = { workspace = true }
 calotype-pipeline = { workspace = true }
 calotype-align = { workspace = true }
+calotype-finish = { workspace = true }
 calotype-merge = { workspace = true }
 calotype-gpu = { workspace = true }
 anyhow = { workspace = true }

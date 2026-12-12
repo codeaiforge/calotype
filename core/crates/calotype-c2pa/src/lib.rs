@@ -200,6 +200,41 @@ mod tests {
         assert_eq!(carried["steps"][0]["name"], "merge");
     }
 
+    /// An Ultra HDR JPEG (#110) is signed whole, gain map included, and keeps its gain map: the
+    /// manifest goes in before the MPF segment, whose offsets count from itself.
+    #[test]
+    fn an_ultra_hdr_jpeg_verifies_and_keeps_its_gain_map() {
+        use calotype_finish::{hdr::GainMap, ultra_hdr};
+        let map = GainMap {
+            image: calotype_image::Plane::from_vec(
+                16,
+                12,
+                (0..192).map(|i| [i as u16 * 300; 3]).collect(),
+            ),
+            max_log2: 2.0,
+        };
+        let gain_map = ultra_hdr::encode_gain_map(&map).unwrap();
+        let file = ultra_hdr::assemble(&jpeg(), &gain_map, map.max_log2).unwrap();
+        let key = Arc::new(TestKey(
+            p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap(),
+        ));
+        let cert = certificate(key.as_ref()).unwrap();
+        let signed = sign_jpeg(&file, r#"{"generative":false}"#, &cert, key).unwrap();
+        let reader = Reader::default()
+            .with_stream("image/jpeg", Cursor::new(&signed))
+            .unwrap();
+        assert_eq!(
+            reader.validation_state(),
+            ValidationState::Valid,
+            "{reader}"
+        );
+        assert_eq!(
+            ultra_hdr::gain_map_of(&signed),
+            ultra_hdr::gain_map_of(&file)
+        );
+        assert!(ultra_hdr::gain_map_of(&signed).is_some());
+    }
+
     #[test]
     fn a_key_that_is_not_p256_is_refused() {
         struct Rsa;

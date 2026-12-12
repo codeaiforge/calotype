@@ -4,10 +4,12 @@
 use calotype_image::{BayerPlane, Cfa, Channel, Plane, Rgb16Image, RgbF32Image};
 use rayon::prelude::*;
 
+pub mod hdr;
 pub mod lens;
 pub mod local;
 pub mod look;
 pub mod ltm;
+pub mod ultra_hdr;
 
 pub type Mat3 = [f32; 9];
 
@@ -356,7 +358,7 @@ pub fn finish_srgb16_local(
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
 ) -> Rgb16Image {
-    encode(img, colour, gain, boost, ltm, false).0
+    encode(img, colour, gain, boost, ltm, false, false).0
 }
 
 /// [`finish_srgb16_local`], also measuring [`look::small_luma`] of the result while each strip
@@ -369,7 +371,21 @@ pub fn finish_srgb16_measured(
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
 ) -> (Rgb16Image, Plane<f32>) {
-    encode(img, colour, gain, boost, ltm, true)
+    let (out, small, _) = encode(img, colour, gain, boost, ltm, true, false);
+    (out, small)
+}
+
+/// [`finish_srgb16_measured`], also measuring the HDR gain map (#110): per [`hdr::SCALE`]-pixel
+/// block, the log2 ratio of the luminance before the tone curve to the luminance after it
+/// ([`hdr::log2_boost`]), in the same pass. Bit for bit the same image and small luma.
+pub fn finish_srgb16_hdr(
+    img: &RgbF32Image,
+    colour: &Colour,
+    gain: f32,
+    boost: Option<(&Plane<f32>, f32)>,
+    ltm: Option<&ltm::GainMap>,
+) -> (Rgb16Image, Plane<f32>, Plane<f32>) {
+    encode(img, colour, gain, boost, ltm, true, true)
 }
 
 fn encode(
@@ -379,7 +395,12 @@ fn encode(
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
     measure: bool,
-) -> (Rgb16Image, Plane<f32>) {
+    hdr: bool,
+) -> (Rgb16Image, Plane<f32>, Plane<f32>) {
+    debug_assert!(
+        measure || !hdr,
+        "the gain map is measured in the strip pass"
+    );
     let lut = srgb_lut();
     let (w, h) = (img.width, img.height);
     let s = look::CLARITY_SCALE;
@@ -391,7 +412,8 @@ fn encode(
     };
     let boost_rows = boost.map(|(p, b)| (local::RowSampler::new(p.width, w, h), p, b));
     let ltm_rows = ltm.map(|m| (local::RowSampler::new(m.a.width, w, h), m));
-    let encode_row = |y: usize, dst: &mut [[u16; 3]], src: &[[f32; 3]]| {
+    // `lum`, when given, gets each pixel's linear luminance before and after the tone curve.
+    let encode_row = |y: usize, dst: &mut [[u16; 3]], src: &[[f32; 3]], lum: &mut [[f32; 2]]| {
         let (mut wr, mut ar, mut br) = (Vec::new(), Vec::new(), Vec::new());
         if let Some((s, p, _)) = &boost_rows {
             s.row(p, y, &mut wr);
@@ -408,7 +430,11 @@ fn encode(
             if let Some((s, m)) = &ltm_rows {
                 g *= m.gain(s.at(&ar, x), s.at(&br, x), luma(c));
             }
-            *o = c.map(|v| (srgb_encode_fast(lut, tone_curve(v, g)) * 65535.0).round() as u16);
+            let toned = c.map(|v| tone_curve(v, g));
+            *o = toned.map(|v| (srgb_encode_fast(lut, v) * 65535.0).round() as u16);
+            if let Some(l) = lum.get_mut(x) {
+                *l = [luma(c.map(|v| (v * g).max(0.0))), luma(toned)];
+            }
         }
     };
     if !measure {
@@ -416,25 +442,49 @@ fn encode(
             .par_chunks_mut(w)
             .zip(img.data.par_chunks(w))
             .enumerate()
-            .for_each(|(y, (dst, src))| encode_row(y, dst, src));
-        return (out, small);
+            .for_each(|(y, (dst, src))| encode_row(y, dst, src, &mut []));
+        return (out, small, Plane::new(0, 0, 0.0));
     }
+    // The gain map's rows in one strip; without a gain map one unused value per strip, so the
+    // strips still zip.
+    let q = hdr::SCALE;
+    debug_assert_eq!(s % q, 0, "whole gain-map rows per strip");
+    let gw = w.div_ceil(q);
+    let per_strip = if hdr { gw * (s / q) } else { 1 };
+    let mut ratio = vec![0.0f32; h.div_ceil(s) * per_strip];
     // Strips of `s` rows: encoded row by row, then their block lumas while still in cache.
     out.data
         .par_chunks_mut(w * s)
         .zip(img.data.par_chunks(w * s))
         .zip(small.data.par_chunks_mut(w.div_ceil(s)))
+        .zip(ratio.par_chunks_mut(per_strip))
         .enumerate()
-        .for_each(|(strip, ((dst, src), lumas))| {
+        .for_each(|(strip, (((dst, src), lumas), ratios))| {
+            let mut lum = if hdr {
+                vec![[0.0f32; 2]; src.len()]
+            } else {
+                Vec::new()
+            };
             for (i, (d, r)) in dst.chunks_mut(w).zip(src.chunks(w)).enumerate() {
-                encode_row(strip * s + i, d, r);
+                let l = if hdr { &mut lum[i * w..][..w] } else { &mut [] };
+                encode_row(strip * s + i, d, r, l);
             }
             for (bx, l) in lumas.iter_mut().enumerate() {
                 let (x0, x1) = (bx * s, ((bx + 1) * s).min(w));
                 *l = look::block_luma(dst.chunks(w), x0, x1);
             }
+            if hdr {
+                hdr::block_ratios(&lum, w, ratios);
+            }
         });
-    (out, small)
+    let ratio = if hdr {
+        let gh = h.div_ceil(q);
+        ratio.truncate(gw * gh);
+        Plane::from_vec(gw, gh, ratio)
+    } else {
+        Plane::new(0, 0, 0.0)
+    };
+    (out, small, ratio)
 }
 
 /// sRGB transfer function, 0..=1 linear → 0..=1 encoded.

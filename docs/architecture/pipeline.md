@@ -36,7 +36,7 @@ No crate depends on a crate to its right.
 9. **Lens corrections.** Distortion and shading from the lens profile (in-app calibration for the ultra-wide).
 10. **Orient.** Lossless rotation to upright.
 11. **Crop** (only when the viewfinder was zoomed, `Settings::crop_zoom` > 1). The centre 1/zoom of the upright photo, kept at its own pixel count: never upscaled ([ADR-0025](../adr/0025-zoom-is-a-recorded-crop.md)). The `crop` step records the zoom, the rectangle and the output size; re-develop crops by the recorded zoom. `calotype develop --zoom 2.6` does the same on desktop.
-12. **Output.** sRGB 8-bit JPEG (desktop) or the app's HEIC/JPEG encoder, plus the record.
+12. **Output.** sRGB 8-bit JPEG (desktop) or the app's HEIC/JPEG encoder, plus the record. When the tone curve rolled highlights off, the JPEG is an Ultra HDR JPEG: the same SDR bytes plus a 1/4-size gain map measured in the encode pass (luminance before the curve over after it, at most 8×), which HDR screens apply and others ignore (`hdr_gain_map` step, [ADR-0034](../adr/0034-ultra-hdr-gain-map.md)).
 
 ## ProcessingRecord: the single source of truth for honesty
 

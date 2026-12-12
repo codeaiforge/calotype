@@ -336,6 +336,21 @@ capture log adds `develop … = steps + core between steps + FFI and Kotlin` fro
 Expected on the phone: orient −180 ms, look and sharpen about −150 ms, and the first shot no
 longer pays the GPU self-test inside develop.
 
+### Ultra HDR gain map (#110)
+The photo's JPEG carries a 1/4-size gain map when the tone curve rolled highlights off
+([ADR-0034](adr/0034-ultra-hdr-gain-map.md)). Desktop, `cargo bench -p calotype-pipeline --bench
+finish -- 5` (12 MP, dim synthetic frame, `RAYON_NUM_THREADS=3`, machine shared with other
+builds), with and without the map (`CALOTYPE_NO_HDR=1`):
+
+| | encode (fastest) | hdr_gain_map | Gain map JPEG + container | File size |
+|---|---|---|---|---|
+| Without | 233 ms | — | — | 8.40 MB (desktop q95) |
+| With | 244 ms | 1.3 ms | 8.0 ms (1000 × 750 grey, q85) | +28.8 KB (+0.34 %), max boost 1.46× |
+
+The SDR pixels are identical (same pixel hash). Expected on the phone: encode +4–5 %, the gain map
+JPEG (image crate, in the `jpeg` step) some tens of ms; to be read from the record's `encode`,
+`hdr_gain_map` and `jpeg` steps.
+
 ### Next shot when memory allows (#74)
 While a photo develops, another shot is taken only if the system can spare one develop at the
 700 MB peak budget above its low-memory threshold (`availMem − threshold`, read every 500 ms while

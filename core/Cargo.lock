@@ -645,6 +645,8 @@ name = "calotype-c2pa"
 version = "0.10.0"
 dependencies = [
  "c2pa",
+ "calotype-finish",
+ "calotype-image",
  "image",
  "p256",
  "rcgen",
@@ -668,6 +670,7 @@ dependencies = [
  "anyhow",
  "calotype-align",
  "calotype-dng",
+ "calotype-finish",
  "calotype-gpu",
  "calotype-image",
  "calotype-merge",
@@ -710,6 +713,7 @@ name = "calotype-finish"
 version = "0.10.0"
 dependencies = [
  "calotype-image",
+ "image",
  "rayon",
 ]
 
@@ -755,6 +759,7 @@ dependencies = [
  "calotype-gpu",
  "calotype-image",
  "calotype-merge",
+ "image",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
