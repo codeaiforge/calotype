@@ -114,6 +114,9 @@ pub fn plan(scene: &Scene) -> Plan {
         predicted_noise_ratio: 1.0,
         rule,
     };
+    if scene.ae_exposure_ns == 0 || scene.ae_iso == 0 || scene.frame_time_ns == 0 {
+        return ring("no exposure reported: the camera's exposure");
+    }
     let at_frame_time = scene.ae_exposure_ns as f32 >= 0.9 * scene.frame_time_ns as f32;
     if !at_frame_time || scene.ae_iso < DIM_ISO {
         return ring("not dim: the camera's exposure");
@@ -141,7 +144,7 @@ pub fn plan(scene: &Scene) -> Plan {
         .min(by_iso)
         .min(scene.exposure_max_ns)
         .min(CAPTURE_BUDGET_NS / MAX_FRAMES);
-    if (t as f32) < MIN_GAIN * scene.ae_exposure_ns as f32 {
+    if t == 0 || (t as f32) < MIN_GAIN * scene.ae_exposure_ns as f32 {
         return ring("dim, moving: short frames from the ring");
     }
     let frames = frames_in(t);
@@ -155,6 +158,8 @@ pub fn plan(scene: &Scene) -> Plan {
         predicted_noise_ratio: (ring_light / (frames * t) as f32).sqrt(),
         rule: if t == by_motion {
             "dim, steady: longest frames the motion allows"
+        } else if t == by_iso {
+            "dim, steady: longest frames at the lowest ISO"
         } else {
             "dim, steady: 12 frames in the 2 s budget"
         },
@@ -229,6 +234,58 @@ mod tests {
         s.ae_iso = 6000;
         s.ae_exposure_ns = 20_000_000;
         assert_eq!(plan(&s).source, Source::Ring);
+    }
+
+    #[test]
+    fn no_exposure_or_no_frame_time_keeps_the_ring() {
+        for (exposure, iso, frame) in [
+            (0, 6000, 70_000_000),
+            (70_000_000, 0, 70_000_000),
+            (0, 6000, 0),
+        ] {
+            let mut s = dim(Some(0.1), true);
+            s.ae_exposure_ns = exposure;
+            s.ae_iso = iso;
+            s.frame_time_ns = frame;
+            let p = plan(&s);
+            assert_eq!(
+                p.source,
+                Source::Ring,
+                "{exposure} ns, ISO {iso}, frame {frame} ns"
+            );
+            assert!(p.predicted_blur_px.is_finite());
+        }
+        // An exposure so small that no light is kept at the lowest ISO: t = 0, the ring.
+        let mut s = dim(Some(0.1), true);
+        s.ae_exposure_ns = 1;
+        s.frame_time_ns = 1;
+        s.ae_iso = 800;
+        s.iso_min = 1_000_000;
+        assert_eq!(plan(&s).source, Source::Ring);
+    }
+
+    #[test]
+    fn the_lowest_iso_can_bind() {
+        // A fast sensor (10 ms frames) at ISO 800, hand still: 10 ms × 800 ÷ 50 = 160 ms, under
+        // the 167 ms budget, so ISO 50 sets the frame length.
+        let mut s = dim(Some(0.0), true);
+        s.ae_exposure_ns = 10_000_000;
+        s.frame_time_ns = 10_000_000;
+        s.ae_iso = 800;
+        let p = plan(&s);
+        assert_eq!(p.source, Source::AfterPress);
+        assert_eq!(p.exposure_ns, 160_000_000);
+        assert_eq!(p.iso, 50);
+        assert_eq!(p.rule, "dim, steady: longest frames at the lowest ISO");
+    }
+
+    #[test]
+    fn the_longest_sequence_fits_the_rings_span_with_margin() {
+        // The ring keeps frames within 2 s of the newest (MAX_BURST_SPAN_NS, shared/camera); a
+        // manual sequence is taken by its own start, but stays inside that span anyway.
+        let longest = CAPTURE_BUDGET_NS / MAX_FRAMES;
+        assert!((MAX_FRAMES - 1) * longest <= 2_000_000_000 * 95 / 100);
+        assert_eq!(frames_in(longest), MAX_FRAMES);
     }
 
     #[test]

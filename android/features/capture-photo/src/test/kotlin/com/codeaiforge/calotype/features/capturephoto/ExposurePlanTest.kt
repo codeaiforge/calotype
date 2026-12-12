@@ -3,6 +3,9 @@ package com.codeaiforge.calotype.features.capturephoto
 
 import com.codeaiforge.calotype.features.capturephoto.lib.applied
 import com.codeaiforge.calotype.features.capturephoto.lib.exposureLine
+import com.codeaiforge.calotype.features.capturephoto.lib.measured
+import com.codeaiforge.calotype.features.capturephoto.lib.sceneOf
+import com.codeaiforge.calotype.shared.camera.ExposureNow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -48,6 +51,40 @@ class ExposurePlanTest {
     fun `a ring plan stays as it is`() {
         val ring = afterPress.copy(afterPress = false, exposureNs = 70_000_000u, iso = 6000u, rule = "not dim")
         assertEquals(ring, applied(ring, afterPressOn = false, manual = false))
+    }
+
+    @Test
+    fun `the record takes the frames' own exposure, ISO and count`() {
+        val same = measured(afterPress, List(12) { 140_500_000L }, List(12) { 3010 })
+        assertEquals(afterPress.rule, same.rule)
+        assertEquals(140_500_000uL, same.exposureNs)
+        assertEquals(3010u, same.iso)
+
+        val fewer = measured(afterPress, listOf(100_000_000L, 100_000_000L, null), listOf(4000, 4000, null))
+        assertEquals(3u.toUByte(), fewer.frames)
+        assertEquals(100_000_000uL, fewer.exposureNs)
+        assertTrue(fewer.rule, "differs from the plan: got 100.0 ms at ISO 4000, got 3 of 12 frames" in fewer.rule)
+
+        val unknown = measured(afterPress, List(12) { null }, List(12) { null })
+        assertEquals(afterPress.exposureNs, unknown.exposureNs)
+        assertTrue(unknown.rule, "frames' exposure unknown" in unknown.rule)
+    }
+
+    @Test
+    fun `an unknown frame time reads as not dim`() {
+        val now =
+            ExposureNow(
+                exposureNs = 70_000_000,
+                iso = 6000,
+                frameDurationNs = null,
+                oisOn = true,
+                focalPx = 2770f,
+                isoMin = 50,
+                exposureMaxNs = 16_000_000_000,
+                manual = true
+            )
+        assertEquals(ULong.MAX_VALUE / 2u, sceneOf(now, 1f).frameTimeNs)
+        assertEquals(70_000_000uL, sceneOf(now.copy(frameDurationNs = 70_000_000), 1f).frameTimeNs)
     }
 
     @Test

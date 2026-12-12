@@ -117,9 +117,13 @@ Capture (ADR-0035): when the rule picks frames after the press, `CameraControlle
 pauses RAW in the repeating request and takes 12 manual frames (AE off, exposure and ISO set,
 AWB locked, focus held, the same metering regions, OIS on); the status line under the shutter
 says "Hold still · 1.7 s". `EXPOSURE_AFTER_PRESS` (features/capture-photo, config) is the A/B
-switch, on. Each photo's record has `burst_exposure` (source `ring` / `after_press`, the chosen
-and the camera's exposure and ISO, motion, OIS, predicted blur and noise ratio, rule). Debug
-builds log one line per burst:
+switch, **off** until the OIS share is measured with gyro data (step 3 below). Each photo's record
+has `burst_exposure` (source `ring` / `after_press`, the camera's exposure and ISO, motion, OIS,
+predicted blur and noise ratio, rule) with the exposure, ISO and frame count the frames' own
+capture results report; the rule notes "differs from the plan" when they are more than 2 % off
+the plan or fewer frames arrived. A sequence that is aborted, times out (frames + 1.5 s) or sees
+the camera change gives no photo ("Could not take the photo. Try again."), and its frames are
+dropped. Debug builds log one line per burst, from the frames taken:
 
 ```
 adb logcat -s CalotypeExposure CalotypeBlur

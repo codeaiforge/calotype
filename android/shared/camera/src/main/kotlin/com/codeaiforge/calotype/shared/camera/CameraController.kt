@@ -33,9 +33,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "CalotypeCamera"
 
@@ -49,9 +47,6 @@ private const val MAX_BURST_SPAN_NS = 2_000_000_000L
 
 /** The hand's motion is measured over this window before the shutter (#97). */
 private const val MOTION_WINDOW_NS = 500_000_000L
-
-/** After a manual sequence's last result, its last image may still be on its way. */
-private const val IMAGE_SLACK_MS = 500L
 
 /** Milliseconds since this process started: the cold-start budget's clock. */
 internal fun sinceStart() = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
@@ -358,7 +353,10 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         }.build()
 
     private var device: CameraDevice? = null
-    private var session: CameraCaptureSession? = null
+
+    /** Read by a manual sequence on another thread to see whether the session changed. */
+    @Volatile private var session: CameraCaptureSession? = null
+
     private var rawReader: ImageReader? = null
 
     /** The newest preview surface; the GL view can replace it while the camera is opening. */
@@ -535,16 +533,18 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      * Takes every RAW frame in the ring, with its capture result, and pauses the RAW stream so
      * the preview keeps running while the frames are held. Call [resumeRaw] once they are closed.
      */
-    fun takeFrames(): TakenFrames {
+    fun takeFrames(): TakenFrames = takeFramesFrom(null)
+
+    /** [takeFrames]; with [fromNs], a manual sequence's frames: those started from then on. */
+    private fun takeFramesFrom(fromNs: Long?): TakenFrames {
         val all = frames.takeAll()
         val found = synchronized(recentResults) { all.map { recentResults[it.timestamp] } }
         // A frame without its capture result has no exposure, levels or noise model: merging it
         // would mislead the noise rule and the merge, so it is left out (never all of them).
         // Frames left in the ring from before a pause can be seconds old (measured: 7.2-7.5 s): a
-        // burst is the moment of the shutter, so only frames within MAX_BURST_SPAN_NS of the newest count.
-        val newest = all.maxOfOrNull { it.timestamp } ?: 0L
-        val fresh = all.indices.filter { newest - all[it].timestamp <= MAX_BURST_SPAN_NS }
-        val keep = fresh.filter { found[it] != null }.ifEmpty { fresh }
+        // burst is the moment of the shutter, so only frames within MAX_BURST_SPAN_NS of the newest
+        // count; a manual sequence keeps its own frames, however long it ran ([framesToKeep]).
+        val keep = framesToKeep(all.map { it.timestamp }, found.map { it != null }, fromNs, MAX_BURST_SPAN_NS)
         all.indices.minus(keep.toSet()).forEach { all[it].close() }
         if (keep.size < all.size) Log.w(TAG, "${all.size - keep.size} RAW frames left out (too old, or no capture result)")
         val images = keep.map { all[it] }
@@ -617,10 +617,11 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         }
     }
 
-    /** The newest frame's exposure and the sensor's limits (#97); null before the first frame. */
+    /** The newest RAW frame's exposure and the sensor's limits (#97); null before the first one. */
     fun exposureNow(): ExposureNow? {
         val c = characteristics ?: return null
-        val r = synchronized(recentResults) { recentResults.values.lastOrNull() } ?: return null
+        // The newest RAW frame's result: preview-only results (RAW paused) are not what the ring holds.
+        val r = synchronized(recentResults) { recentResults[rawArrived.value] } ?: return null
         return exposureNow(c, r)
     }
 
@@ -634,68 +635,111 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /**
      * Takes [count] (at most the ring's capacity) frames of [exposureNs] at [iso] after the shutter (#97,
      * ADR-0035): AE off, focus and white balance held ([manualExposure]), OIS on, the preview shown
-     * from the same frames. The RAW stream is paused first, so only these frames fill the ring; they
-     * come back as from [takeFrames] (call [resumeRaw] once closed). Fewer if the camera stopped or
-     * [timeoutMs] passed.
+     * from the same frames. They come back as from [takeFrames] (call [resumeRaw] once closed); no
+     * frames when the sequence could not run to its end within [timeoutMs] ([runManualSequence]).
      */
-    suspend fun takeManual(exposureNs: Long, iso: Int, count: Int, timeoutMs: Long): TakenFrames {
-        val lastStart = CompletableDeferred<Long?>()
-        handler.post { if (!startManual(exposureNs, iso, count, lastStart)) lastStart.complete(null) }
-        val last = withTimeoutOrNull(timeoutMs) { lastStart.await() }
-        if (last != null) withTimeoutOrNull(IMAGE_SLACK_MS) { rawArrived.first { it >= last } }
-        return takeFrames()
-    }
+    suspend fun takeManual(exposureNs: Long, iso: Int, count: Int, timeoutMs: Long): TakenFrames =
+        runManualSequence(sequenceHost, exposureNs, iso, count, timeoutMs)
 
-    /** Pauses RAW in the repeating request and submits the manual sequence; camera thread. */
-    private fun startManual(exposureNs: Long, iso: Int, count: Int, lastStart: CompletableDeferred<Long?>): Boolean {
-        val s = session ?: return false
-        val camera = device ?: return false
-        val surface = preview ?: return false
-        val raw = rawReader ?: return false
-        val last = synchronized(recentResults) { recentResults.values.lastOrNull() }
+    /** A manual sequence holds the RAW stream: [resumeRaw] waits until it ends; camera thread only. */
+    private var manualActive = false
+
+    /** The running manual sequence, ended at once when the camera closes or disconnects; camera thread only. */
+    private var activeSequence: SequenceProgress? = null
+
+    private val sequenceHost =
+        object : SequenceHost {
+            override val rawArrived: StateFlow<Long> get() = this@CameraController.rawArrived
+
+            override suspend fun start(exposureNs: Long, iso: Int, count: Int, progress: SequenceProgress): Any? {
+                val started = CompletableDeferred<Any?>()
+                handler.post { started.complete(startManual(exposureNs, iso, count, progress)) }
+                return started.await()
+            }
+
+            override fun session(): Any? = session
+
+            override suspend fun abort() {
+                val done = CompletableDeferred<Unit>()
+                handler.post {
+                    try {
+                        session?.abortCaptures()
+                    } catch (e: CameraAccessException) {
+                        Log.w(TAG, "could not abort the manual sequence: ${e.reason}")
+                    } catch (e: IllegalStateException) {
+                        Log.w(TAG, "could not abort the manual sequence: ${e.message}")
+                    }
+                    frames.clear()
+                    done.complete(Unit)
+                }
+                done.await()
+            }
+
+            override fun take(fromNs: Long): TakenFrames = takeFramesFrom(fromNs)
+
+            override fun finish() {
+                handler.post {
+                    manualActive = false
+                    activeSequence = null
+                }
+            }
+        }
+
+    /**
+     * Pauses RAW in the repeating request and submits the manual sequence; camera thread. Returns
+     * the session it runs on, null if it could not start.
+     */
+    private fun startManual(exposureNs: Long, iso: Int, count: Int, progress: SequenceProgress): CameraCaptureSession? {
+        // Busy (another app holds the camera, #81) or not streaming: nothing to take frames from.
+        if (mutableState.value !is CameraState.Previewing) return null
+        val s = session ?: return null
+        val camera = device ?: return null
+        val surface = preview ?: return null
+        val raw = rawReader ?: return null
+        val focus = synchronized(recentResults) { recentResults.values.lastOrNull() }?.get(CaptureResult.LENS_FOCUS_DISTANCE)
         return try {
+            manualActive = true
+            activeSequence = progress
             rawPaused = true
             s.setRepeatingRequest(streamingRequest(camera, surface, withRaw = false), results, handler)
             frames.clear()
-            val request =
+            val builder =
                 camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                     addTarget(surface)
                     addTarget(raw.surface)
                     stabilise(this)
                     meter(this)
-                    manualExposure(this, exposureNs, iso, last)
-                }.build()
+                }
+            manualExposure(builder.keys(), exposureNs, iso, focus)
+            val request = builder.build()
             val callback =
                 object : CameraCaptureSession.CaptureCallback() {
-                    private var started = 0L
-
-                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frame: Long) {
-                        started = maxOf(started, timestamp)
-                    }
+                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frame: Long) =
+                        progress.started(timestamp)
 
                     override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) =
                         results.onCaptureCompleted(session, request, result)
 
                     override fun onCaptureSequenceCompleted(session: CameraCaptureSession, sequenceId: Int, frameNumber: Long) {
-                        lastStart.complete(started)
+                        progress.completed()
                     }
 
                     override fun onCaptureSequenceAborted(session: CameraCaptureSession, sequenceId: Int) {
-                        lastStart.complete(null)
+                        progress.aborted()
                     }
                 }
             s.captureBurst(List(count.coerceIn(1, frames.capacity)) { request }, callback, handler)
             Log.i(TAG, "manual sequence: $count × ${exposureNs / NS_PER_MS} ms at ISO $iso")
-            true
+            s
         } catch (e: CameraAccessException) {
             Log.w(TAG, "could not start the manual sequence: ${e.reason}")
-            false
+            null
         } catch (e: IllegalStateException) {
             Log.w(TAG, "could not start the manual sequence: ${e.message}")
-            false
+            null
         } catch (e: IllegalArgumentException) {
             Log.w(TAG, "could not start the manual sequence: ${e.message}")
-            false
+            null
         }
     }
 
@@ -727,6 +771,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Restarts the RAW stream after [takeFrames]; the ring refills. */
     fun resumeRaw() {
         handler.post {
+            // A manual sequence owns the ring until it ends; its own capture resumes RAW after.
+            if (manualActive) return@post
             rawPaused = false
             val s = session ?: return@post
             val request = previewRequest ?: return@post
@@ -846,6 +892,10 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         finalized = false
         previewRequest = null
         rawPaused = false
+        manualActive = false
+        // A disconnect, an error or leaving the screen ends a manual sequence with no frames.
+        activeSequence?.aborted()
+        activeSequence = null
         lastCrop = null
         synchronized(recentResults) { recentResults.clear() }
         if (gyroPeriodUs != null) gyroscope.stop()

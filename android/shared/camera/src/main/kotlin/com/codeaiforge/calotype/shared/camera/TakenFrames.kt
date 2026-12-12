@@ -3,6 +3,7 @@ package com.codeaiforge.calotype.shared.camera
 
 import android.hardware.HardwareBuffer
 import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.media.Image
 
@@ -32,6 +33,10 @@ class TakenFrames(
     val width: Int get() = images.first().width
     val height: Int get() = images.first().height
     val timestampsNs: List<Long> get() = images.map { it.timestamp }
+
+    /** Each frame's exposure time and ISO as the camera reports them; null without its result. */
+    val exposuresNs: List<Long?> get() = results.map { it?.get(CaptureResult.SENSOR_EXPOSURE_TIME) }
+    val isos: List<Int?> get() = results.map { it?.get(CaptureResult.SENSOR_SENSITIVITY) }
 
     /** One HardwareBuffer per frame; the caller closes them. */
     fun hardwareBuffers(): List<HardwareBuffer> = images.map { checkNotNull(it.hardwareBuffer) { "RAW image without a HardwareBuffer" } }

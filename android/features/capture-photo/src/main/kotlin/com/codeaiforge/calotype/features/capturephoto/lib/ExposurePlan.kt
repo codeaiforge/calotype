@@ -5,11 +5,15 @@ import android.util.Log
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.ExposureNow
 import java.util.Locale
+import kotlin.math.abs
 import uniffi.calotype_ffi.BurstExposurePlan
 import uniffi.calotype_ffi.ExposureScene
 import uniffi.calotype_ffi.planBurstExposure
 
 private const val NS_PER_MS = 1e6
+
+/** The frames' exposure and ISO match the plan within this share. */
+private const val MATCH = 0.02
 
 private const val LINE =
     "burst source=%s motion=%s ois=%s ae=%.1fms/ISO%d chosen=%.1fms/ISO%d frames=%d blur_px=%.1f noise=%.2f rule=%s"
@@ -32,7 +36,8 @@ internal fun planExposure(camera: CameraController, afterPressOn: Boolean): Burs
 internal fun sceneOf(now: ExposureNow, motionDegPerS: Float?) = ExposureScene(
     aeExposureNs = now.exposureNs.toULong(),
     aeIso = now.iso.toUInt(),
-    frameTimeNs = now.frameDurationNs.toULong(),
+    // Unknown frame time: the rule cannot tell the exposure is capped by it, so not dim.
+    frameTimeNs = (now.frameDurationNs ?: Long.MAX_VALUE).toULong(),
     motionDegS = motionDegPerS,
     oisOn = now.oisOn,
     focalPx = now.focalPx,
@@ -82,3 +87,30 @@ internal fun exposureLine(plan: BurstExposurePlan): String = LINE.format(
     plan.predictedNoiseRatio,
     plan.rule
 )
+
+/**
+ * What the frames actually were, from their capture results (#97): [plan] with the median
+ * exposure and ISO and the number of frames, and a note in the rule when they differ from the
+ * plan by more than 2 % or fewer frames arrived. The record keeps this, not the wish.
+ */
+internal fun measured(plan: BurstExposurePlan, exposuresNs: List<Long?>, isos: List<Int?>): BurstExposurePlan {
+    val e = exposuresNs.filterNotNull().sorted()
+    val i = isos.filterNotNull().sorted()
+    val exposure = e.getOrNull(e.size / 2)?.toULong()
+    val iso = i.getOrNull(i.size / 2)?.toUInt()
+    val notes = mutableListOf<String>()
+    if (exposure == null || iso == null) {
+        notes += "frames' exposure unknown"
+    } else if (off(exposure.toDouble(), plan.exposureNs.toDouble()) || off(iso.toDouble(), plan.iso.toDouble())) {
+        notes += "got %.1f ms at ISO %d".format(Locale.ROOT, exposure.toDouble() / NS_PER_MS, iso.toInt())
+    }
+    if (exposuresNs.size < plan.frames.toInt()) notes += "got ${exposuresNs.size} of ${plan.frames} frames"
+    return plan.copy(
+        exposureNs = exposure ?: plan.exposureNs,
+        iso = iso ?: plan.iso,
+        frames = exposuresNs.size.coerceAtMost(UByte.MAX_VALUE.toInt()).toUByte(),
+        rule = if (notes.isEmpty()) plan.rule else "${plan.rule}; differs from the plan: ${notes.joinToString()}"
+    )
+}
+
+private fun off(actual: Double, planned: Double) = planned <= 0.0 || abs(actual - planned) / planned > MATCH

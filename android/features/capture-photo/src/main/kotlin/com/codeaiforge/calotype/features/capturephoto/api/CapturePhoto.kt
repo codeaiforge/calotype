@@ -29,6 +29,8 @@ import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
 import com.codeaiforge.calotype.features.capturephoto.lib.blurLine
 import com.codeaiforge.calotype.features.capturephoto.lib.developOrKeepOne
 import com.codeaiforge.calotype.features.capturephoto.lib.exposureLine
+import com.codeaiforge.calotype.features.capturephoto.lib.holdStill
+import com.codeaiforge.calotype.features.capturephoto.lib.measured
 import com.codeaiforge.calotype.features.capturephoto.lib.planExposure
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
@@ -204,37 +206,30 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     fun capture(): Boolean {
         if (holding || !gate.fits(pending.get())) return false
         val start = SystemClock.elapsedRealtimeNanos()
-        val plan = planExposure(camera, EXPOSURE_AFTER_PRESS)?.also { if (debug) Log.i(EXPOSURE_TAG, exposureLine(it)) }
+        val plan = planExposure(camera, EXPOSURE_AFTER_PRESS)
         if (plan?.afterPress == true) {
-            holdStill(plan)
+            afterPress(plan)
             return true
         }
         return take(camera.takeFrames(), plan, start)
     }
 
     /** Takes the planned frames after the press, showing "Hold still" meanwhile, then develops them as usual. */
-    private fun holdStill(plan: BurstExposurePlan) {
+    private fun afterPress(plan: BurstExposurePlan) {
         holding = true
         val ms = plan.frames.toLong() * plan.exposureNs.toLong() / NS_PER_MS_LONG
         mutableStatus.value = CaptureStatus.HoldingStill(ms)
         sampling.launch {
             val start = SystemClock.elapsedRealtimeNanos()
-            val taken =
-                try {
-                    camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), ms + HOLD_SLACK_MS)
-                } catch (
-                    @Suppress("TooGenericExceptionCaught") e: Exception
-                ) {
-                    Log.w(TAG, "manual sequence failed", e)
-                    null
-                } finally {
-                    holding = false
-                }
-            if (taken == null) {
-                camera.resumeRaw()
-                mutableStatus.value = CaptureStatus.Failed("Could not take the photo. Try again.")
-            } else {
-                take(taken, plan, start)
+            try {
+                holdStill(
+                    take = { camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), ms + HOLD_SLACK_MS) },
+                    resumeRaw = camera::resumeRaw,
+                    failed = { mutableStatus.value = CaptureStatus.Failed("Could not take the photo. Try again.") },
+                    taken = { take(it, plan, start) }
+                )
+            } finally {
+                holding = false
             }
         }
     }
@@ -250,6 +245,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             TAG,
             "capture: ready after %.1f ms (%d frames)".format((SystemClock.elapsedRealtimeNanos() - start) / NS_PER_MS, taken.count)
         )
+        // What the frames were, from their results (the record keeps this, not the plan; #97).
+        val exposure = plan?.let { measured(it, taken.exposuresNs, taken.isos) }
+        if (debug && exposure != null) Log.i(EXPOSURE_TAG, exposureLine(exposure))
         val waiting = pending.incrementAndGet()
         mutableStatus.update {
             (it as? CaptureStatus.Working)?.copy(pending = waiting)
@@ -266,7 +264,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
         // The zoom shown and the shape chosen when the shutter was pressed (#71, #73), and the exposure (#97).
-        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), plan)
+        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure)
         worker.launch { process(taken, shutterAt, place, framing) }
         return true
     }

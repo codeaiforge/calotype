@@ -35,8 +35,14 @@ docs/tests/burst-exposure.md.
   brightness belongs to shared/gl and the viewfinder page, outside this change.
 - **The record** (`burst_exposure`): source (`ring` / `after_press`), the chosen exposure and ISO,
   the camera's, the motion, OIS, the predicted blur and noise ratio, and the rule in words.
-- **A/B switch** `EXPOSURE_AFTER_PRESS` (features/capture-photo config), on. Off, the ring is used
-  and the record says "switched off" with the rule's wish. Debug builds log one `CalotypeExposure`
+- **A/B switch** `EXPOSURE_AFTER_PRESS` (features/capture-photo config), off until the OIS share
+  (0.4) is measured on the phone with gyro data. Off, the ring is used and the record says
+  "switched off" with the rule's wish.
+- **A sequence is all or nothing**: it is tied to the session it started on; aborted, timed out
+  (abortCaptures, the ring emptied) or with the session replaced (lens switch, screen left), it
+  gives no frames. Only frames from its first start are kept, however long it runs; RAW frames of
+  the repeating request still in flight are dropped. While it runs, `resumeRaw` from an earlier
+  shot waits. The record takes the frames' own exposure, ISO and count from their capture results. Debug builds log one `CalotypeExposure`
   line per burst.
 
 ## Consequences

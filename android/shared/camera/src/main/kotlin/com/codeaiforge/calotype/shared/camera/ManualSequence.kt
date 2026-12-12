@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.shared.camera
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
+
+/** After a manual sequence's last result, its last image may still be on its way. */
+internal const val IMAGE_SLACK_MS = 500L
+
+/**
+ * What the camera reports about one manual sequence (#97): the camera thread records each frame's
+ * start and the end, the capture path waits for them.
+ */
+internal class SequenceProgress {
+    /** Sensor timestamps of the first and last frame started; 0 until one has. */
+    @Volatile var firstStartNs = 0L
+        private set
+
+    @Volatile var lastStartNs = 0L
+        private set
+
+    private val ended = CompletableDeferred<Boolean>()
+
+    @Synchronized
+    fun started(timestampNs: Long) {
+        firstStartNs = if (firstStartNs == 0L) timestampNs else minOf(firstStartNs, timestampNs)
+        lastStartNs = maxOf(lastStartNs, timestampNs)
+    }
+
+    /** Every frame's result arrived. */
+    fun completed() = ended.complete(true)
+
+    /** The camera gave up on the sequence (session closed, abortCaptures). */
+    fun aborted() = ended.complete(false)
+
+    /** True if completed, false if aborted, null if [timeoutMs] passed first. */
+    suspend fun await(timeoutMs: Long): Boolean? = withTimeoutOrNull(timeoutMs) { ended.await() }
+}
+
+/** The camera a manual sequence runs on; [CameraController] in the app, a fake in tests. */
+internal interface SequenceHost {
+    /**
+     * Pauses RAW in the repeating request, empties the ring and submits [count] frames of
+     * [exposureNs] at [iso], reporting to [progress]. Returns the session it started on, or null
+     * when it could not start. From here until [finish], RAW stays paused ([CameraController.resumeRaw] waits).
+     */
+    suspend fun start(exposureNs: Long, iso: Int, count: Int, progress: SequenceProgress): Any?
+
+    /** The session now in use (a lens switch or leaving the screen replaces it). */
+    fun session(): Any?
+
+    /** Sensor timestamp of the newest RAW frame that reached the ring. */
+    val rawArrived: StateFlow<Long>
+
+    /** Aborts what is still in flight and empties the ring, so no long frame leaks into the next burst. */
+    suspend fun abort()
+
+    /** The ring's frames that started at or after [fromNs] (the rest are closed). */
+    fun take(fromNs: Long): TakenFrames
+
+    /** Ends the sequence: RAW may resume again. */
+    fun finish()
+}
+
+/**
+ * Runs one manual sequence on [host] (#97, ADR-0035) and returns its frames, or no frames when it
+ * could not start, was aborted, timed out (it is then aborted) or the session changed meanwhile:
+ * the frames then in the ring are not the sequence's. Only frames from the sequence's first start
+ * on are kept, so RAW frames of the repeating request still in flight when it began are left out.
+ */
+internal suspend fun runManualSequence(host: SequenceHost, exposureNs: Long, iso: Int, count: Int, timeoutMs: Long): TakenFrames {
+    val progress = SequenceProgress()
+    try {
+        val session = host.start(exposureNs, iso, count, progress)
+        val done = session?.let { progress.await(timeoutMs) }
+        // Not started, or the camera changed: nothing of this sequence is in the ring to take or abort.
+        val ours = session != null && host.session() === session
+        if (ours && done != true) host.abort()
+        if (ours && done == true) withTimeoutOrNull(IMAGE_SLACK_MS) { host.rawArrived.first { it >= progress.lastStartNs } }
+        val complete = ours && done == true && host.session() === session
+        return if (complete) host.take(progress.firstStartNs) else noFrames()
+    } finally {
+        host.finish()
+    }
+}
+
+internal fun noFrames() = TakenFrames(emptyList(), emptyList(), null)
+
+/**
+ * Which of a ring's frames (sensor [timestampsNs], [hasResult] = its capture result arrived) make
+ * a burst. A manual sequence ([fromNs] given): those that started at or after its first frame,
+ * however long the sequence. The ring: those within [maxSpanNs] of the newest (frames left from
+ * before a pause can be seconds old). Frames without a result are left out unless none has one.
+ */
+internal fun framesToKeep(timestampsNs: List<Long>, hasResult: List<Boolean>, fromNs: Long?, maxSpanNs: Long): List<Int> {
+    val newest = timestampsNs.maxOrNull() ?: 0L
+    val candidates =
+        timestampsNs.indices.filter {
+            if (fromNs != null) timestampsNs[it] >= fromNs else newest - timestampsNs[it] <= maxSpanNs
+        }
+    return candidates.filter { hasResult[it] }.ifEmpty { candidates }
+}
