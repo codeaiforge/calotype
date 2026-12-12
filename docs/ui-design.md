@@ -26,6 +26,7 @@ The Screens page also holds the designer's [Decisions — library, interactions,
 | 5 | [Assist — low-vision mode](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=5-174) | assist |
 | 6 | [First launch](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=5-201) | onboarding |
 | 7 | [After the shutter](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-80) | viewfinder (after shutter) |
+| 7b | [Next shot waits for memory](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=63-510) | viewfinder (after shutter, ADR-0031) |
 | 8 | [Photos](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-104) | gallery |
 | 9 | [Settings (390×960)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-166) | settings |
 | 10 | [Heat + storage](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=7-95) | viewfinder (alerts) |

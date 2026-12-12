@@ -55,6 +55,8 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * without photos the slot stays empty. While photos develop ([processing], 0..1 of the oldest),
  * the slot is "Open photo being processed" (Figma screen 7, node 6:95): a progress ring and, for
  * more than one, a count badge of [pending] photos.
+ *
+ * TalkBack says [disabledReason] for a shutter that is not [enabled].
  */
 @Composable
 fun ShutterBar(
@@ -66,7 +68,8 @@ fun ShutterBar(
     onOpenPhotos: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     processing: Float? = null,
-    pending: Int = 0
+    pending: Int = 0,
+    disabledReason: String = "Getting frames ready"
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -77,7 +80,7 @@ fun ShutterBar(
             if (onOpenPhotos != null) {
                 PhotosSlot(thumbnail, onOpenPhotos, processing, pending, Modifier.align(Alignment.CenterStart))
             }
-            Shutter(enabled, onShutter)
+            Shutter(enabled, disabledReason, onShutter)
             trailing?.let { Box(Modifier.align(Alignment.CenterEnd).padding(end = 36.dp)) { it() } }
         }
         Text(
@@ -172,7 +175,7 @@ private val RING_INSET: Dp = 2.dp
 private val RING_WIDTH: Dp = 3.dp
 
 @Composable
-private fun Shutter(enabled: Boolean, onShutter: () -> Unit) {
+private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> Unit) {
     Box(
         contentAlignment = Alignment.Center,
         modifier =
@@ -181,7 +184,7 @@ private fun Shutter(enabled: Boolean, onShutter: () -> Unit) {
             .border(4.dp, CalotypeColor.BorderStrong, CircleShape)
             .semantics {
                 contentDescription = "Take photo"
-                if (!enabled) stateDescription = "Getting frames ready"
+                if (!enabled) stateDescription = disabledReason
             }.clickable(enabled = enabled, role = Role.Button, onClick = onShutter)
     ) {
         Box(

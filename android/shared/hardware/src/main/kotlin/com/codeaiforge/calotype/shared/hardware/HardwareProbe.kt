@@ -19,7 +19,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 private const val MICROS_PER_SECOND = 1_000_000
-private const val BYTES_PER_MB = 1024L * 1024L
+internal const val BYTES_PER_MB = 1024L * 1024L
 
 /** VK_MAKE_VERSION bit layout: major 10 bits, minor 10 bits, patch 12 bits. */
 private const val VK_MAJOR_SHIFT = 22

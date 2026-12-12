@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.viewfinder.api
 
-import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
@@ -18,7 +17,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -39,6 +37,8 @@ import com.codeaiforge.calotype.entities.overlaysettings.api.saveOverlaySettings
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.features.capturephoto.api.CaptureStatus
+import com.codeaiforge.calotype.features.capturephoto.api.DevelopProgress
+import com.codeaiforge.calotype.features.capturephoto.api.rememberAfterShutter
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
 import com.codeaiforge.calotype.features.capturephoto.api.rememberSelfTimer
 import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
@@ -70,9 +70,11 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.widgets.lensswitcher.api.LensOption
 import com.codeaiforge.calotype.widgets.modestrip.api.ModeStrip
+import com.codeaiforge.calotype.widgets.processingcard.api.NextShotPill
+import com.codeaiforge.calotype.widgets.processingcard.api.ProcessingCard
+import com.codeaiforge.calotype.widgets.processingcard.api.WAITING_TEXT
 import com.codeaiforge.calotype.widgets.shutterbar.api.ShutterBar
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 /**
@@ -107,8 +109,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     val framesReady by camera.frames.count.collectAsStateWithLifecycle()
     val view = LocalView.current
     val latest = rememberLatestPhoto(captureStatus)
-    val working = captureStatus as? CaptureStatus.Working
-    val progress = rememberProgress(captureStatus)
+    val (progress, waits) = rememberAfterShutter(capture)
 
     val (message, action) = cameraMessage(access, state)
     val zoomer = remember(camera) { Zoomer(camera) }
@@ -123,23 +124,25 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         onOpenSettings = { choices.open = true },
         message = message,
         action = action,
+        top = { NextShotPill(developing = progress != null, waits) },
         bottom = {
             ModeStrip(listOf(PHOTO, ASSIST), active = PHOTO, onSelect = { if (it == ASSIST) onOpenAssist() })
             ShutterBar(
-                enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES,
-                status = shutterStatus(counting, captureStatus, facing, focusSet) ?: ZOOM_HINT.takeIf { zoom.zooming },
+                enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES && !waits,
+                status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
                 onShutter = { timer.shutter(timerChoice.seconds) { if (it) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM) } },
-                thumbnail = working?.quick ?: latest?.second,
-                onOpenPhotos = onOpenPhotos.takeIf { latest != null || working != null },
-                processing = progress,
-                pending = working?.pending ?: 0,
+                thumbnail = progress?.quick ?: latest?.second,
+                onOpenPhotos = onOpenPhotos.takeIf { latest != null || progress != null },
+                processing = progress?.fraction,
+                pending = progress?.pending ?: 0,
+                disabledReason = shutterWait(waits),
                 // Hidden, not disabled, when one side has no RAW camera (Figma: Camera flip).
                 trailing = if (camera.canSwitch) ({ CameraFlip(facing, onSwitch = camera::switchFacing) }) else null
             )
         }
     ) {
         if (access.granted) {
-            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, onFirstFrame = { activity?.reportFullyDrawn() }) {
+            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress, onFirstFrame = { activity?.reportFullyDrawn() }) {
                 if (timerChoice != SelfTimer.Off) SelfTimerOverlay(timerChoice.label, countdown)
             }
         }
@@ -147,7 +150,10 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     PhotoOptions(choices, selected, onOpenSettings)
 }
 
-/** The live camera with what sits over it: [overlay], then the front-camera chip or the zoom controls. */
+/**
+ * The live camera with what sits over it: [overlay], then, while a photo develops, the processing
+ * card (Figma screen 7), else the front-camera chip or the zoom controls.
+ */
 @Composable
 private fun BoxScope.CameraArea(
     camera: CameraController,
@@ -156,6 +162,7 @@ private fun BoxScope.CameraArea(
     facing: Facing,
     zoom: ViewfinderZoom,
     zoomer: Zoomer,
+    progress: DevelopProgress?,
     onFirstFrame: () -> Unit,
     overlay: @Composable BoxScope.() -> Unit
 ) {
@@ -169,11 +176,12 @@ private fun BoxScope.CameraArea(
         if (focus) FocusAndExposure(camera)
     }
     overlay()
-    when (facing) {
-        Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
+    when {
+        // Figma screen 7: 12 dp from the preview's sides and bottom, where the zoom controls were.
+        progress != null -> ProcessingCard(progress, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        facing == Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
         // Figma screens 1 and 31: lens switcher or zoom ruler, 12 dp from the preview's bottom.
-        Facing.Back ->
-            ZoomControls(zoom, camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) }, selected, zoomer::zoomTo)
+        else -> ZoomControls(zoom, camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) }, selected, zoomer::zoomTo)
     }
 }
 
@@ -258,31 +266,6 @@ private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, Image
     return latest
 }
 
-/**
- * How far the oldest photo in [status] has developed, 0..1, while photos develop, else null: the
- * time since it started over the last develop's time (develop reports no progress of its own),
- * never more than [MAX_SHOWN_PROGRESS] until it is saved.
- */
-@Composable
-private fun rememberProgress(status: CaptureStatus): Float? {
-    var expected by remember { mutableLongStateOf(FIRST_DEVELOP_MS) }
-    var now by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(status) {
-        (status as? CaptureStatus.Saved)?.let { expected = it.developMs.coerceAtLeast(1) }
-        while (status is CaptureStatus.Working) {
-            now = SystemClock.elapsedRealtime()
-            delay(PROGRESS_TICK_MS)
-        }
-    }
-    val working = status as? CaptureStatus.Working ?: return null
-    val elapsed = if (working.since == 0L) 0L else now - working.since
-    return (elapsed.toFloat() / expected).coerceIn(0f, MAX_SHOWN_PROGRESS)
-}
-
-private const val FIRST_DEVELOP_MS = 4_500L
-private const val PROGRESS_TICK_MS = 100L
-private const val MAX_SHOWN_PROGRESS = 0.95f
-
 /** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
 private const val MIN_FRAMES = 4
 private const val PHOTO = "Photo"
@@ -292,10 +275,19 @@ private const val MS_PER_S = 1000.0
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */
 private const val THUMBNAIL_SIDE = 208
 
-/** Under the shutter: the self-timer's cancel hint, the capture's state, the front-camera note, else the focus hint (Figma 30). */
-private fun shutterStatus(counting: Boolean, status: CaptureStatus, facing: Facing, focusSet: Boolean): String? =
-    CANCEL_CAPTION.takeIf { counting } ?: statusText(status) ?: FRONT_CAPTION.takeIf { facing == Facing.Front }
-        ?: FOCUS_HINT.takeIf { focusSet }
+/** What TalkBack says for a disabled shutter. */
+private fun shutterWait(waits: Boolean) = if (waits) WAITING_TEXT else "Getting frames ready"
+
+/** Under the shutter while the next shot waits for memory (ADR-0031). */
+internal const val WAIT_CAPTION = "The phone is low on memory. Next shot in a moment."
+
+/**
+ * Under the shutter: the self-timer's cancel hint, the memory wait, the capture's state, the
+ * front-camera note, else the focus hint (Figma 30).
+ */
+private fun shutterStatus(counting: Boolean, status: CaptureStatus, facing: Facing, focusSet: Boolean, waits: Boolean): String? =
+    CANCEL_CAPTION.takeIf { counting } ?: WAIT_CAPTION.takeIf { waits } ?: statusText(status)
+        ?: FRONT_CAPTION.takeIf { facing == Facing.Front } ?: FOCUS_HINT.takeIf { focusSet }
 
 private fun statusText(status: CaptureStatus): String? = when (status) {
     CaptureStatus.Idle -> null

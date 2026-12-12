@@ -19,4 +19,6 @@ dependencies {
     implementation(project(":shared:native"))
     implementation(project(":shared:ml"))
     implementation(project(":shared:gl"))
+    // Free memory before another shot (ADR-0031).
+    implementation(project(":shared:hardware"))
 }

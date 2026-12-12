@@ -48,12 +48,14 @@ internal fun ViewfinderScreen(
     action: Pair<String, () -> Unit>?,
     bottom: @Composable () -> Unit = {},
     onOpenSettings: () -> Unit = {},
+    top: @Composable () -> Unit = {},
     preview: @Composable BoxScope.() -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
-        // Top bar (node 4:3): settings at the right; flash and the exposure readout arrive with
-        // their features.
+        // Top bar (node 4:3): [top] in the middle (the status pill of screen 7), settings at the
+        // right; flash and the exposure readout arrive with their features.
         Box(Modifier.statusBarsPadding().fillMaxWidth().height(44.dp), contentAlignment = Alignment.CenterEnd) {
+            Box(Modifier.align(Alignment.Center)) { top() }
             IconButton(onClick = onOpenSettings, modifier = Modifier.padding(end = 6.dp).size(MinTouchTarget)) {
                 Icon(
                     painterResource(R.drawable.ic_sliders),

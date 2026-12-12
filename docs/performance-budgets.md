@@ -335,3 +335,11 @@ capture log adds `develop … = steps + core between steps + FFI and Kotlin` fro
 
 Expected on the phone: orient −180 ms, look and sharpen about −150 ms, and the first shot no
 longer pays the GPU self-test inside develop.
+
+### Next shot when memory allows (#74)
+While a photo develops, another shot is taken only if the system can spare one develop at the
+700 MB peak budget above its low-memory threshold (`availMem − threshold`, read every 500 ms while
+photos are pending); the first shot is always taken. Queued shots do not stack their develops (one
+at a time, frames copied only when their turn comes), so the per-develop peak is the number that
+matters ([ADR-0031](adr/0031-next-shot-when-memory-allows.md)). A wait logs
+`CalotypeCapture: capture: next shot waits for memory (N MB to spare, a develop needs 700 MB)`.

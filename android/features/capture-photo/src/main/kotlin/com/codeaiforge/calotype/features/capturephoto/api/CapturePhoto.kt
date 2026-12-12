@@ -22,6 +22,7 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.features.capturephoto.lib.NextShotGate
 import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
@@ -42,11 +43,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.LensCorrection
+import uniffi.calotype_ffi.MlInputs
+import uniffi.calotype_ffi.MlSource
 import uniffi.calotype_ffi.PhotoAspect as CoreAspect
 
 private const val TAG = "CalotypeCapture"
@@ -78,6 +82,8 @@ private fun stepSummary(record: JSONObject): String {
     }
 }
 
+private const val DEVELOPING = "Developing"
+
 sealed interface CaptureStatus {
     data object Idle : CaptureStatus
 
@@ -85,7 +91,21 @@ sealed interface CaptureStatus {
      * Photos are being developed: [pending] of them, the oldest shown as [quick], a fast preview of
      * one frame (not the photo; never saved), from [since] (elapsedRealtime) (#95).
      */
-    data class Working(val step: String, val pending: Int = 1, val quick: ImageBitmap? = null, val since: Long = 0) : CaptureStatus
+    data class Working(
+        val step: String,
+        val pending: Int = 1,
+        val quick: ImageBitmap? = null,
+        val since: Long = 0,
+        /** Frames in the oldest photo's burst. */
+        val frames: Int = 0,
+        /** The core has merged the oldest photo (it asked for the models' findings). */
+        val merged: Boolean = false,
+        /** How long the last develop took, by phase: the estimate for this one. */
+        val expected: PhaseEnds = PhaseEnds()
+    ) : CaptureStatus {
+        /** Developing, no longer copying the frames out of the camera's buffers. */
+        val developing: Boolean get() = step == DEVELOPING
+    }
 
     data class Saved(val photo: Photo, val uri: Uri, val framesMerged: Int, val developMs: Long) : CaptureStatus
 
@@ -115,6 +135,17 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private val pending = AtomicInteger(0)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
 
+    /** The last develop's phase times, the estimate for the next one's progress. */
+    @Volatile private var expected = PhaseEnds()
+
+    private val gate = NextShotGate(appContext)
+
+    /**
+     * True while another shot must wait for memory (ADR-0031): a photo is developing and the
+     * system has less than one develop's peak to spare. The shutter is off meanwhile.
+     */
+    val nextShotWaits: StateFlow<Boolean> = gate.waits
+
     init {
         // Compiling the models takes seconds the first time: do it while the user frames the shot.
         // A failure here is logged and retried at capture, where analyse() falls back without them.
@@ -125,8 +156,13 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         }
     }
 
-    /** Takes the frames; false if the ring was empty. Cheap enough for the 150 ms budget. */
-    fun capture(): Boolean {
+    /**
+     * Takes the frames; false if the ring was empty or the shot has to wait for memory (ADR-0031).
+     * Cheap enough for the 150 ms budget.
+     */
+    fun capture(): Boolean = gate.fits(pending.get()) && take()
+
+    private fun take(): Boolean {
         val start = SystemClock.elapsedRealtimeNanos()
         val taken = camera.takeFrames()
         if (taken.count == 0) {
@@ -140,8 +176,17 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             "capture: ready after %.1f ms (%d frames)".format((SystemClock.elapsedRealtimeNanos() - start) / NS_PER_MS, taken.count)
         )
         val waiting = pending.incrementAndGet()
-        (mutableStatus.value as? CaptureStatus.Working)?.let { mutableStatus.value = it.copy(pending = waiting) }
-            ?: run { mutableStatus.value = CaptureStatus.Working("Copying frames", waiting, since = SystemClock.elapsedRealtime()) }
+        mutableStatus.update {
+            (it as? CaptureStatus.Working)?.copy(pending = waiting)
+                ?: CaptureStatus.Working(
+                    "Copying frames",
+                    waiting,
+                    since = SystemClock.elapsedRealtime(),
+                    frames = taken.count,
+                    expected = expected
+                )
+        }
+        if (waiting == 1) gate.watch(sampling) { pending.get() }
         val shutterAt = SystemClock.elapsedRealtime()
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
@@ -164,9 +209,12 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             }.getOrNull()
             Log.i(TAG, "capture: first image after ${SystemClock.elapsedRealtime() - shutterAt} ms")
             val t1 = SystemClock.elapsedRealtime()
-            mutableStatus.value = CaptureStatus.Working("Developing", pending.get(), quick, t1)
+            mutableStatus.value = CaptureStatus.Working(DEVELOPING, pending.get(), quick, t1, taken.count, expected = expected)
             copied.use { frames ->
-                val ml = FrameModels.analyseLater(appContext, frames, rotation)
+                // The core asks for the models' findings after merge and demosaic: the card's one real signal.
+                val ml = FrameModels.analyseLater(appContext, frames, rotation).onAsked {
+                    mutableStatus.update { (it as? CaptureStatus.Working)?.copy(merged = true) ?: it }
+                }
                 val lens = lensCorrection(camera.selected.value)
                 val (result, peakHeap) =
                     withPeakNativeHeap {
@@ -175,6 +223,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                         }
                     }
                 val t2 = SystemClock.elapsedRealtime()
+                expected = PhaseEnds.of(result.recordJson, t2 - t1)
                 val photo = Photo.takenNow()
                 // The place goes into the EXIF before signing, so the signature covers it (ADR-0023).
                 val (placed, record) = withPlace(result.jpeg, mode.writeInto(result.recordJson), place, appContext.cacheDir)
@@ -321,6 +370,14 @@ fun rememberCapturePhoto(camera: CameraController, mode: CaptureMode = CaptureMo
         onStopOrDispose { capture.places.stop() }
     }
     return capture
+}
+
+/** This source, calling [asked] each time the core asks it for the models' findings. */
+private fun MlSource.onAsked(asked: () -> Unit) = object : MlSource {
+    override fun get(): MlInputs? {
+        asked()
+        return this@onAsked.get()
+    }
 }
 
 /** The viewfinder zoom (crop step) and chosen shape (aspect_crop step) at the shutter. */
