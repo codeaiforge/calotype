@@ -38,6 +38,7 @@ import com.codeaiforge.calotype.pages.assist.ui.Cue
 import com.codeaiforge.calotype.pages.assist.ui.FaceFrame
 import com.codeaiforge.calotype.shared.a11y.Speech
 import com.codeaiforge.calotype.shared.camera.CameraController
+import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.config.rememberFlag
 import com.codeaiforge.calotype.shared.gl.OverlayFlags
 import com.codeaiforge.calotype.shared.gl.ViewfinderSurface
@@ -60,11 +61,13 @@ private const val HALF_TURN = 180
  * "Describe scene", and auto-shoot. Everything runs on the phone ([DescribeScene]).
  */
 @Composable
-fun AssistPage(onSaved: (Photo) -> Unit) {
+fun AssistPage(onSaved: (Photo) -> Unit, onCameraBusy: () -> Unit) {
     val context = LocalContext.current
     val view = LocalView.current
-    val camera = remember { CameraController.get(context) }
+    // An old InUse is forgotten here: this page's start decides afresh (Figma screen 36).
+    val camera = remember { CameraController.get(context).apply { retry() } }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { camera.start() }
+    LaunchedEffect(camera) { camera.state.collect { if (it == CameraState.InUse) onCameraBusy() } }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
 
     val describe = remember { DescribeScene(context, camera) }

@@ -24,11 +24,15 @@ import com.codeaiforge.calotype.pages.onboarding.ui.CameraOffScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.FirstLaunchScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.NoRawScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
+import com.codeaiforge.calotype.shared.camera.CameraFacts
 import com.codeaiforge.calotype.shared.camera.CameraState
+import com.codeaiforge.calotype.shared.camera.cameraFacts
 import com.codeaiforge.calotype.shared.config.readFlag
 import com.codeaiforge.calotype.shared.config.writeFlag
-import com.codeaiforge.calotype.shared.hardware.HardwareProbe
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
 
 private const val SEEN_FLAG = "onboarding_seen"
 
@@ -50,8 +54,9 @@ fun FirstLaunchPage(onGranted: () -> Unit, onDenied: () -> Unit, onPrivacy: () -
             writeFlag(context, SEEN_FLAG, true)
             if (granted) onGranted() else onDenied()
         }
-    var rawMerging by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) { rawMerging = !lacksRaw(context) }
+    // Unknown (null) for the few ms the cameras take to read: neither promise shows until then.
+    var rawMerging by remember { mutableStateOf<Boolean?>(null) }
+    LaunchedEffect(Unit) { rawMerging = !lacksRaw(readCameras(context)) }
     FirstLaunchScreen(onAllowCamera = access.request, onPrivacy = onPrivacy, rawMerging = rawMerging)
 }
 
@@ -62,8 +67,15 @@ fun FirstLaunchPage(onGranted: () -> Unit, onDenied: () -> Unit, onPrivacy: () -
 @Composable
 fun NoRawPage(onContinue: () -> Unit) {
     val context = LocalContext.current.applicationContext
+    NoRawPage(onContinue, cameras = { readCameras(context) })
+}
+
+/** [NoRawPage] with the camera list injected, for tests. */
+@Composable
+internal fun NoRawPage(onContinue: () -> Unit, cameras: suspend () -> List<CameraFacts>) {
+    val context = LocalContext.current.applicationContext
     var show by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { if (readFlag(context, NO_RAW_SEEN, false) || !lacksRaw(context)) onContinue() else show = true }
+    LaunchedEffect(Unit) { if (readFlag(context, NO_RAW_SEEN, false) || !lacksRaw(cameras())) onContinue() else show = true }
     if (show) {
         NoRawScreen(onContinue = {
             writeFlag(context, NO_RAW_SEEN, true)
@@ -76,11 +88,14 @@ fun NoRawPage(onContinue: () -> Unit) {
 
 private const val NO_RAW_SEEN = "no_raw_seen"
 
-/** No back camera gives apps RAW (ADR-0029 snapshot). An empty snapshot (probe failed) is not proof. */
-private suspend fun lacksRaw(context: Context): Boolean {
-    val cameras = HardwareProbe.get(context).cameras
-    return cameras.isNotEmpty() && cameras.none { it.facing == "back" && it.raw }
-}
+/** No back camera gives apps RAW. An empty list (the cameras could not be read) is not proof. */
+internal fun lacksRaw(cameras: List<CameraFacts>): Boolean = cameras.isNotEmpty() && cameras.none { it.facing == "back" && it.raw }
+
+/**
+ * Every camera's facts, read straight from the camera manager (tens of ms), not from the hardware
+ * snapshot (ADR-0029), whose first run includes the GPU self-test.
+ */
+private suspend fun readCameras(context: Context): List<CameraFacts> = withContext(Dispatchers.IO) { cameraFacts(context) }
 
 /** Screen 11: camera refused. Comes back to life when access is allowed in the settings. */
 @Composable
@@ -98,7 +113,13 @@ fun CameraOffPage(onGranted: () -> Unit, onViewPhotos: () -> Unit) {
 fun CameraBusyPage(onRetry: () -> Unit, onViewPhotos: () -> Unit) {
     val context = LocalContext.current
     val camera = remember { CameraController.get(context) }
-    val state by camera.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state) { if (state != CameraState.InUse) onRetry() }
-    CameraBusyScreen(onTryAgain = camera::retry, onViewPhotos = onViewPhotos)
+    CameraBusyPage(camera.state, onTryAgain = camera::retry, onRetry = onRetry, onViewPhotos = onViewPhotos)
+}
+
+/** [CameraBusyPage] on any camera [state], for tests: [onRetry] once it leaves InUse. */
+@Composable
+internal fun CameraBusyPage(state: StateFlow<CameraState>, onTryAgain: () -> Unit, onRetry: () -> Unit, onViewPhotos: () -> Unit) {
+    val current by state.collectAsStateWithLifecycle()
+    LaunchedEffect(current) { if (current != CameraState.InUse) onRetry() }
+    CameraBusyScreen(onTryAgain = onTryAgain, onViewPhotos = onViewPhotos)
 }

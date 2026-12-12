@@ -87,8 +87,8 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val context = LocalContext.current
     val activity = LocalActivity.current
     val access = rememberCameraAccess()
-    // Shared with MainActivity, which may already have started it (cold-start budget).
-    val camera = remember { CameraController.get(context) }
+    // Shared with MainActivity, which may have started it (cold-start budget). An old InUse is stale: start decides afresh.
+    val camera = remember { CameraController.get(context).apply { retry() } }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (access.granted) camera.start() }
     val capture = rememberCapturePhoto(camera)
     // Self-timer (Figma screen 32): pausing the screen cancels the countdown.
@@ -128,7 +128,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         bottom = {
             ModeStrip(listOf(PHOTO, ASSIST), active = PHOTO, onSelect = { if (it == ASSIST) onOpenAssist() })
             ShutterBar(
-                enabled = state is CameraState.Previewing && framesReady >= MIN_FRAMES && !waits,
+                enabled = shutterReady(state, framesReady, waits),
                 status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
                 onShutter = { timer.shutter(choices.timer.seconds) { if (it) view.performHapticFeedback(CONFIRM) } },
                 thumbnail = progress?.quick ?: latest?.second,
@@ -274,6 +274,10 @@ private const val MS_PER_S = 1000.0
 
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */
 private const val THUMBNAIL_SIDE = 208
+
+/** The shutter works once the preview is live, enough frames are in the ring and no shot waits for memory. */
+private fun shutterReady(state: CameraState, framesReady: Int, waits: Boolean) =
+    state is CameraState.Previewing && framesReady >= MIN_FRAMES && !waits
 
 /** What TalkBack says for a disabled shutter. */
 private fun shutterWait(waits: Boolean) = if (waits) WAITING_TEXT else "Getting frames ready"

@@ -35,6 +35,7 @@ import com.codeaiforge.calotype.pages.calibration.ui.CalibrationScreen
 import com.codeaiforge.calotype.pages.calibration.ui.Corner
 import com.codeaiforge.calotype.pages.calibration.ui.Step
 import com.codeaiforge.calotype.shared.camera.CameraController
+import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.gl.OverlayFlags
 import com.codeaiforge.calotype.shared.gl.ViewfinderSurface
@@ -48,9 +49,10 @@ private const val BOARD_PDF = "checkerboard-a4.pdf"
  * while it is open and gives back afterwards. Offline; only board corners are kept.
  */
 @Composable
-fun CalibrationPage(onDone: () -> Unit) {
+fun CalibrationPage(onDone: () -> Unit, onCameraBusy: () -> Unit) {
     val context = LocalContext.current
-    val camera = remember { CameraController.get(context) }
+    // An old InUse is forgotten here: this page's start decides afresh (Figma screen 36).
+    val camera = remember { CameraController.get(context).apply { retry() } }
     val ultraWide = remember { camera.backChoices.firstOrNull { it.zoom < 1f } }
     if (ultraWide == null) {
         onDone()
@@ -68,6 +70,7 @@ fun CalibrationPage(onDone: () -> Unit) {
     }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { camera.start() }
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
+    LaunchedEffect(camera) { camera.state.collect { if (it == CameraState.InUse) onCameraBusy() } }
 
     val state by calibrate.state.collectAsStateWithLifecycle()
     var filling by remember { mutableStateOf(state.shots > 0) }

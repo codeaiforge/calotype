@@ -74,7 +74,6 @@ class MainActivity : ComponentActivity() {
                     assist(nav)
                     library(nav)
                     settings(nav, debug)
-                    composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }) }
                     composable(LEGAL) {
                         LegalPage(
                             onBack = { nav.popBackStack() },
@@ -98,7 +97,7 @@ class MainActivity : ComponentActivity() {
         StartScreen.CameraOff -> CAMERA_OFF
     }
 
-    /** Settings (screen 9) and the pages it opens that nothing else does: Help (43), Location (18), Hardware. */
+    /** Settings (screen 9) and the pages it opens that nothing else does: Help (43), Location (18), Calibration, Hardware. */
     private fun NavGraphBuilder.settings(nav: NavHostController, debug: Boolean) {
         composable(SETTINGS) {
             SettingsPage(
@@ -113,6 +112,7 @@ class MainActivity : ComponentActivity() {
         }
         if (debug) composable(HARDWARE) { HardwarePage(onBack = { nav.popBackStack() }) }
         composable(HELP) { HelpPage(onBack = { nav.popBackStack() }) }
+        composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }, onCameraBusy = { nav.replaceWith(CAMERA_BUSY) }) }
         composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
     }
 
@@ -176,7 +176,7 @@ class MainActivity : ComponentActivity() {
     private fun NavGraphBuilder.assist(nav: NavHostController) {
         composable(ASSIST) {
             BackHandler(enabled = nav.previousBackStackEntry == null) { nav.navigate(VIEWFINDER) { popUpTo(0) } }
-            AssistPage(onSaved = { nav.navigate("$ASSIST_RESULT/${it.name}") })
+            AssistPage(onSaved = { nav.navigate("$ASSIST_RESULT/${it.name}") }, onCameraBusy = { nav.replaceWith(CAMERA_BUSY) })
         }
         composable("$ASSIST_RESULT/{$NAME}") { entry ->
             val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))

@@ -46,9 +46,10 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
  * in Assist mode" and the Terms link arrive with their features (M9); until then the footnote
  * claims only what is true: photos stay on the phone. Without a RAW camera ([rawMerging] false)
  * the first promise, merging many frames, is left out: such a phone cannot keep it (screen 38).
+ * While that is unknown (null) neither promise shows, so neither flashes up and away.
  */
 @Composable
-fun FirstLaunchScreen(onAllowCamera: () -> Unit, onPrivacy: () -> Unit, rawMerging: Boolean = true) {
+fun FirstLaunchScreen(onAllowCamera: () -> Unit, onPrivacy: () -> Unit, rawMerging: Boolean? = true) {
     Column(
         Modifier
             .fillMaxSize()
@@ -82,8 +83,10 @@ fun FirstLaunchScreen(onAllowCamera: () -> Unit, onPrivacy: () -> Unit, rawMergi
         )
         Spacer(Modifier.heightIn(min = 32.dp))
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (rawMerging) Promise(1, "Many frames, one clean photo", "Several shots are combined for less noise and more detail.")
-            Promise(if (rawMerging) 2 else 1, "Nothing invented", "Every photo lists what was done to it. No fake detail.")
+            if (rawMerging == true) Promise(1, "Many frames, one clean photo", "Several shots are combined for less noise and more detail.")
+            if (rawMerging != null) {
+                Promise(if (rawMerging) 2 else 1, "Nothing invented", "Every photo lists what was done to it. No fake detail.")
+            }
         }
         Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
         BigButton("Allow camera", filled = true, onClick = onAllowCamera)

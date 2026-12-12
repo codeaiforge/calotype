@@ -32,6 +32,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 private const val TAG = "CalotypeCamera"
 
@@ -117,13 +118,21 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** The camera in use (changes with [switchFacing] and [select]). */
     val selected: StateFlow<String?> = mutableSelected.asStateFlow()
 
+    /** Cameras the camera manager reports unavailable (opened by any app, this one included). Camera thread only. */
+    private val unavailable = mutableSetOf<String>()
+
     init {
         // Figma screen 36: the camera another app held is free again, so the page can reopen it.
         manager.registerAvailabilityCallback(
             executor,
             object : CameraManager.AvailabilityCallback() {
                 override fun onCameraAvailable(id: String) {
-                    if (id == cameraId) retry()
+                    unavailable -= id
+                    if (id == cameraId) mutableState.update { stateAfter(it, CameraEvent.Available) }
+                }
+
+                override fun onCameraUnavailable(id: String) {
+                    unavailable += id
                 }
             }
         )
@@ -131,7 +140,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
     /** Leaves [CameraState.InUse] so the camera can be opened again (Try again on screen 36). */
     fun retry() {
-        mutableState.compareAndSet(CameraState.InUse, CameraState.Closed)
+        mutableState.update { stateAfter(it, CameraEvent.Retry) }
     }
 
     private val mutableCropZoom = MutableStateFlow(1f)
@@ -399,6 +408,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      */
     @SuppressLint("MissingPermission") // checked just below
     fun start() {
+        // An InUse left from earlier (another page, the app in the background) is stale: this open decides afresh.
+        retry()
         val id = cameraId ?: return fail("This phone has no camera Calotype can use on this side.")
         if (appContext.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             return fail("Camera access is off.")
@@ -426,21 +437,20 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
                         override fun onDisconnected(camera: CameraDevice) {
                             closeOnCameraThread()
-                            // Another app (or policy: screen locked, app in the background) took it.
-                            mutableState.value = CameraState.InUse
+                            // Busy only if someone else now holds it (screen 36); otherwise a failure.
+                            setState(stateAfterDisconnect(camera.id in unavailable))
                         }
 
                         override fun onError(camera: CameraDevice, error: Int) {
                             closeOnCameraThread()
-                            mutableState.value =
-                                if (isBusyError(error)) CameraState.InUse else CameraState.Failed("The camera stopped (error $error).")
+                            setState(stateAfterError(error))
                         }
                     },
                     handler
                 )
             } catch (e: CameraAccessException) {
                 opening = false
-                if (isBusyReason(e.reason)) mutableState.value = CameraState.InUse else fail("The camera is not available: ${e.reason}.")
+                setState(stateAfterAccessException(e.reason))
             }
         }
     }
@@ -736,7 +746,13 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         rawReader?.close()
         rawReader = null
         // Closing does not free a camera another app holds: InUse stays until it is available.
-        if (mutableState.value != CameraState.InUse) mutableState.value = CameraState.Closed
+        mutableState.update { stateAfter(it, CameraEvent.Close) }
+    }
+
+    /** Sets a state from an open callback; failures are logged. */
+    private fun setState(state: CameraState) {
+        if (state is CameraState.Failed) Log.w(TAG, state.reason)
+        mutableState.value = state
     }
 
     private fun fail(reason: String) {
