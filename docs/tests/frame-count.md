@@ -52,6 +52,19 @@ With the rule, the sunny bursts merge 4 frames (shadow noise 0.35 and 0.34 again
 with 12) and align + merge on the desktop drop from 333–369 ms to 131–166 ms; the other bursts are
 unchanged. Every photo's record states the prediction, the frames used and the rule.
 
+## On the phone, daylight (2026-12-12)
+
+One outdoor daylight shot on the Redmi Note 14 5G (debug build, first shot, not sustained): the
+rule picked **3 of 12 frames**. Develop took **3.75 s** in total. Align plus merge took 0.97 s (305 ms align
+on the CPU, 662 ms merge on the GPU), against about 2.7 s for 12 frames. That is 64 % less.
+The steps that don't depend on frame count took about 1.9 s: normalize 182 ms, demosaic 118 ms,
+local tone 155 ms, encode 406 ms, look 321 ms, sharpen 140 ms, orient 180 ms, jpeg 231 ms and
+smaller steps. Another ~0.9 s outside the timed steps is mostly the models.
+
+The issue's ~2 s target for good light cannot be met by merging fewer frames. Even with zero
+frames to merge, the steps after the merge take longer than 2 s. That remaining cost belongs to the
+develop budget work (#93), not to frame count.
+
 ## Limits
 
 Five bursts from one phone and one afternoon. Repeat with more scenes (overcast, shade, night
