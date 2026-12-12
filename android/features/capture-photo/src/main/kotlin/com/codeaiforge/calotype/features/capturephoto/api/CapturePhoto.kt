@@ -23,10 +23,13 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
+import com.codeaiforge.calotype.features.capturephoto.config.EXPOSURE_AFTER_PRESS
 import com.codeaiforge.calotype.features.capturephoto.lib.NextShotGate
 import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
 import com.codeaiforge.calotype.features.capturephoto.lib.blurLine
 import com.codeaiforge.calotype.features.capturephoto.lib.developOrKeepOne
+import com.codeaiforge.calotype.features.capturephoto.lib.exposureLine
+import com.codeaiforge.calotype.features.capturephoto.lib.planExposure
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -51,6 +54,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
+import uniffi.calotype_ffi.BurstExposurePlan
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.DevelopResult
 import uniffi.calotype_ffi.LensCorrection
@@ -64,6 +68,13 @@ private const val TAG = "CalotypeCapture"
 /** Debug builds log each burst's predicted blur against measured sharpness under this tag (#100). */
 private const val BLUR_TAG = "CalotypeBlur"
 private const val NS_PER_MS = 1e6
+
+/** Debug builds log each burst's exposure choice under this tag (#97). */
+private const val EXPOSURE_TAG = "CalotypeExposure"
+private const val NS_PER_MS_LONG = 1_000_000L
+
+/** A manual sequence may take this much longer than its frames before it is given up. */
+private const val HOLD_SLACK_MS = 1_500L
 private const val HEAP_SAMPLE_MS = 20L
 private const val BYTES_PER_MB = 1L shl 20
 
@@ -119,7 +130,17 @@ sealed interface CaptureStatus {
     data class Saved(val photo: Photo, val uri: Uri, val framesMerged: Int, val developMs: Long) : CaptureStatus
 
     data class Failed(val reason: String) : CaptureStatus
+
+    /**
+     * Frames longer than the preview's are being taken after the press (#97): the phone must stay
+     * still for [ms]. Shown on the after-the-shutter status line.
+     */
+    data class HoldingStill(val ms: Long) : CaptureStatus {
+        val caption: String get() = "Hold still · %.1f s".format(Locale.ROOT, ms / MS_PER_S)
+    }
 }
+
+private const val MS_PER_S = 1000.0
 
 /**
  * Shutter → photo (overview §5.3). [capture] returns as soon as the RAW frames are taken from the
@@ -172,15 +193,53 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
 
     private val debug = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
 
+    /** True while frames are being taken after the press; another shutter press waits for it. */
+    @Volatile private var holding = false
+
     /**
      * Takes the frames; false if the ring was empty or the shot has to wait for memory (ADR-0031).
-     * Cheap enough for the 150 ms budget.
+     * Cheap enough for the 150 ms budget. In dim light with a steady hand the frames are taken
+     * after the press instead (#97): this returns at once and the status says "Hold still".
      */
-    fun capture(): Boolean = gate.fits(pending.get()) && take()
-
-    private fun take(): Boolean {
+    fun capture(): Boolean {
+        if (holding || !gate.fits(pending.get())) return false
         val start = SystemClock.elapsedRealtimeNanos()
-        val taken = camera.takeFrames()
+        val plan = planExposure(camera, EXPOSURE_AFTER_PRESS)?.also { if (debug) Log.i(EXPOSURE_TAG, exposureLine(it)) }
+        if (plan?.afterPress == true) {
+            holdStill(plan)
+            return true
+        }
+        return take(camera.takeFrames(), plan, start)
+    }
+
+    /** Takes the planned frames after the press, showing "Hold still" meanwhile, then develops them as usual. */
+    private fun holdStill(plan: BurstExposurePlan) {
+        holding = true
+        val ms = plan.frames.toLong() * plan.exposureNs.toLong() / NS_PER_MS_LONG
+        mutableStatus.value = CaptureStatus.HoldingStill(ms)
+        sampling.launch {
+            val start = SystemClock.elapsedRealtimeNanos()
+            val taken =
+                try {
+                    camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), ms + HOLD_SLACK_MS)
+                } catch (
+                    @Suppress("TooGenericExceptionCaught") e: Exception
+                ) {
+                    Log.w(TAG, "manual sequence failed", e)
+                    null
+                } finally {
+                    holding = false
+                }
+            if (taken == null) {
+                camera.resumeRaw()
+                mutableStatus.value = CaptureStatus.Failed("Could not take the photo. Try again.")
+            } else {
+                take(taken, plan, start)
+            }
+        }
+    }
+
+    private fun take(taken: TakenFrames, plan: BurstExposurePlan?, start: Long): Boolean {
         if (taken.count == 0) {
             Log.w(TAG, "capture: no frames in the ring")
             camera.resumeRaw()
@@ -206,8 +265,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         val shutterAt = SystemClock.elapsedRealtime()
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
-        // The zoom shown and the shape chosen when the shutter was pressed (#71, #73).
-        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core())
+        // The zoom shown and the shape chosen when the shutter was pressed (#71, #73), and the exposure (#97).
+        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), plan)
         worker.launch { process(taken, shutterAt, place, framing) }
         return true
     }
@@ -282,8 +341,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         framing: Framing,
         thermal: ThermalReading
     ): DevelopResult = developOrKeepOne(
-        develop = { frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal) },
-        fallback = { reason -> frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal) },
+        develop = { frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal, framing.exposure) },
+        fallback = { reason -> frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal, framing.exposure) },
         failed = { Log.w(TAG, "develop failed; keeping the sharpest frame", it) }
     )
 
@@ -420,8 +479,11 @@ private fun MlSource.onAsked(asked: () -> Unit) = object : MlSource {
     }
 }
 
-/** The viewfinder zoom (crop step) and chosen shape (aspect_crop step) at the shutter. */
-private class Framing(val zoom: Float, val aspect: CoreAspect)
+/**
+ * The viewfinder zoom (crop step) and chosen shape (aspect_crop step) at the shutter, and the
+ * frames' exposure plan for the record (#97).
+ */
+private class Framing(val zoom: Float, val aspect: CoreAspect, val exposure: BurstExposurePlan? = null)
 
 /** The shape for the core's develop (its aspect_crop step). */
 internal fun PhotoAspect.core() = CoreAspect(long.toUInt(), short.toUInt())

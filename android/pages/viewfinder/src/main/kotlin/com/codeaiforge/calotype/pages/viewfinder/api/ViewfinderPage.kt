@@ -299,4 +299,5 @@ private fun statusText(status: CaptureStatus): String? = when (status) {
     is CaptureStatus.Working -> "Keep shooting. Photos finish in the background."
     is CaptureStatus.Saved -> "Saved · ${status.framesMerged} frames merged · %.1f s".format(status.developMs / MS_PER_S)
     is CaptureStatus.Failed -> status.reason
+    is CaptureStatus.HoldingStill -> status.caption
 }

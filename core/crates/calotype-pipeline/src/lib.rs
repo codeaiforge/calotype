@@ -7,6 +7,8 @@ use std::time::Instant;
 mod aspect;
 pub use aspect::Aspect;
 
+pub mod burst_exposure;
+
 use std::sync::OnceLock;
 
 use calotype_align::AlignParams;
@@ -84,6 +86,10 @@ pub struct ProcessingRecord {
     /// The phone's thermal state at develop; `None` when unknown (desktop, older records).
     #[serde(default)]
     pub thermal: Option<Thermal>,
+    /// The exposure chosen for the burst, the rule and the hand's motion (#97); `None` when
+    /// unknown (desktop, re-develop, older records).
+    #[serde(default)]
+    pub burst_exposure: Option<burst_exposure::BurstExposure>,
     pub steps: Vec<Step>,
     pub ml_models: Vec<ModelUse>,
     /// MUST be false: the pipeline never generates image content (ADR-0008).
@@ -502,6 +508,7 @@ pub fn develop_late(
         exposure_compensation_ev: first.exposure_compensation_ev,
         metering_point: first.metering_point,
         thermal: None,
+        burst_exposure: None,
         steps: Vec::new(),
         ml_models: Vec::new(),
         generative: false,

@@ -29,18 +29,29 @@ import android.view.Surface
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "CalotypeCamera"
+
+private const val NS_PER_MS = 1_000_000L
 
 /** About 4 s of capture results at 30 fps (see recentResults). */
 private const val RESULTS_KEPT = 120
 
 /** A burst spans at most this before its newest frame: 12 frames at the slowest preview rate fit. */
 private const val MAX_BURST_SPAN_NS = 2_000_000_000L
+
+/** The hand's motion is measured over this window before the shutter (#97). */
+private const val MOTION_WINDOW_NS = 500_000_000L
+
+/** After a manual sequence's last result, its last image may still be on its way. */
+private const val IMAGE_SLACK_MS = 500L
 
 /** Milliseconds since this process started: the cold-start budget's clock. */
 internal fun sinceStart() = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
@@ -505,9 +516,15 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
             }
         }
 
+    /** Sensor timestamp of the newest RAW frame that reached the ring. */
+    private val rawArrived = MutableStateFlow(0L)
+
     private fun acquire(reader: ImageReader) {
         try {
-            reader.acquireNextImage()?.let(frames::add)
+            reader.acquireNextImage()?.let {
+                frames.add(it)
+                rawArrived.value = it.timestamp
+            }
         } catch (e: IllegalStateException) {
             // Every reader image is held (a capture is copying them): skip this frame.
             Log.d(TAG, "RAW frame dropped: ${e.message}")
@@ -597,6 +614,88 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                     predictedBlurPx(samples, exposure, FrameOptics(focal, width, height), offsetNs)
                 }
             }
+        }
+    }
+
+    /** The newest frame's exposure and the sensor's limits (#97); null before the first frame. */
+    fun exposureNow(): ExposureNow? {
+        val c = characteristics ?: return null
+        val r = synchronized(recentResults) { recentResults.values.lastOrNull() } ?: return null
+        return exposureNow(c, r)
+    }
+
+    /** The phone's mean angular speed over the last 0.5 s, deg/s ([meanRateDegPerS]); null without a gyroscope. */
+    fun motionDegPerS(): Float? {
+        if (gyroPeriodUs == null) return null
+        val now = android.os.SystemClock.elapsedRealtimeNanos()
+        return meanRateDegPerS(gyroscope.ring.between(now - MOTION_WINDOW_NS, now), now - MOTION_WINDOW_NS, now)
+    }
+
+    /**
+     * Takes [count] (at most the ring's capacity) frames of [exposureNs] at [iso] after the shutter (#97,
+     * ADR-0035): AE off, focus and white balance held ([manualExposure]), OIS on, the preview shown
+     * from the same frames. The RAW stream is paused first, so only these frames fill the ring; they
+     * come back as from [takeFrames] (call [resumeRaw] once closed). Fewer if the camera stopped or
+     * [timeoutMs] passed.
+     */
+    suspend fun takeManual(exposureNs: Long, iso: Int, count: Int, timeoutMs: Long): TakenFrames {
+        val lastStart = CompletableDeferred<Long?>()
+        handler.post { if (!startManual(exposureNs, iso, count, lastStart)) lastStart.complete(null) }
+        val last = withTimeoutOrNull(timeoutMs) { lastStart.await() }
+        if (last != null) withTimeoutOrNull(IMAGE_SLACK_MS) { rawArrived.first { it >= last } }
+        return takeFrames()
+    }
+
+    /** Pauses RAW in the repeating request and submits the manual sequence; camera thread. */
+    private fun startManual(exposureNs: Long, iso: Int, count: Int, lastStart: CompletableDeferred<Long?>): Boolean {
+        val s = session ?: return false
+        val camera = device ?: return false
+        val surface = preview ?: return false
+        val raw = rawReader ?: return false
+        val last = synchronized(recentResults) { recentResults.values.lastOrNull() }
+        return try {
+            rawPaused = true
+            s.setRepeatingRequest(streamingRequest(camera, surface, withRaw = false), results, handler)
+            frames.clear()
+            val request =
+                camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                    addTarget(surface)
+                    addTarget(raw.surface)
+                    stabilise(this)
+                    meter(this)
+                    manualExposure(this, exposureNs, iso, last)
+                }.build()
+            val callback =
+                object : CameraCaptureSession.CaptureCallback() {
+                    private var started = 0L
+
+                    override fun onCaptureStarted(session: CameraCaptureSession, request: CaptureRequest, timestamp: Long, frame: Long) {
+                        started = maxOf(started, timestamp)
+                    }
+
+                    override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) =
+                        results.onCaptureCompleted(session, request, result)
+
+                    override fun onCaptureSequenceCompleted(session: CameraCaptureSession, sequenceId: Int, frameNumber: Long) {
+                        lastStart.complete(started)
+                    }
+
+                    override fun onCaptureSequenceAborted(session: CameraCaptureSession, sequenceId: Int) {
+                        lastStart.complete(null)
+                    }
+                }
+            s.captureBurst(List(count.coerceIn(1, frames.capacity)) { request }, callback, handler)
+            Log.i(TAG, "manual sequence: $count × ${exposureNs / NS_PER_MS} ms at ISO $iso")
+            true
+        } catch (e: CameraAccessException) {
+            Log.w(TAG, "could not start the manual sequence: ${e.reason}")
+            false
+        } catch (e: IllegalStateException) {
+            Log.w(TAG, "could not start the manual sequence: ${e.message}")
+            false
+        } catch (e: IllegalArgumentException) {
+            Log.w(TAG, "could not start the manual sequence: ${e.message}")
+            false
         }
     }
 

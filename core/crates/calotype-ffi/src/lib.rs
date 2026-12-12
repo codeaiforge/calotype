@@ -107,6 +107,101 @@ pub struct ThermalReading {
     pub hint_session: bool,
 }
 
+/// The camera's state just before the shutter, for [`plan_burst_exposure`] (#97).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ExposureScene {
+    /// The camera's auto-exposure for the newest frame.
+    pub ae_exposure_ns: u64,
+    pub ae_iso: u32,
+    /// The preview's frame time (`SENSOR_FRAME_DURATION`).
+    pub frame_time_ns: u64,
+    /// The phone's mean angular speed over the last ~0.5 s, deg/s; None without a gyroscope.
+    pub motion_deg_s: Option<f32>,
+    pub ois_on: bool,
+    /// Focal length in RAW pixels.
+    pub focal_px: f32,
+    pub iso_min: u32,
+    pub exposure_max_ns: u64,
+}
+
+/// The burst's exposure the rule chose (ADR-0035): also what the record keeps of it.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BurstExposurePlan {
+    /// True: a manual sequence after the press ("Hold still"); false: the zero-shutter-lag ring.
+    pub after_press: bool,
+    pub exposure_ns: u64,
+    pub iso: u32,
+    pub frames: u8,
+    /// The camera's own exposure the rule started from.
+    pub ae_exposure_ns: u64,
+    pub ae_iso: u32,
+    pub motion_deg_s: Option<f32>,
+    pub ois_on: bool,
+    pub predicted_blur_px: f32,
+    /// Shadow noise of the merge relative to 12 ring frames at the camera's exposure.
+    pub predicted_noise_ratio: f32,
+    pub rule: String,
+}
+
+/// Each burst frame's exposure for the merge (#97, `calotype_pipeline::burst_exposure`).
+#[uniffi::export]
+pub fn plan_burst_exposure(scene: ExposureScene) -> BurstExposurePlan {
+    use calotype_pipeline::burst_exposure::{Scene, Source, plan};
+    let motion = scene.motion_deg_s.filter(|m| m.is_finite() && *m >= 0.0);
+    let p = plan(&Scene {
+        ae_exposure_ns: scene.ae_exposure_ns,
+        ae_iso: scene.ae_iso,
+        frame_time_ns: scene.frame_time_ns,
+        motion_deg_s: motion,
+        ois_on: scene.ois_on,
+        focal_px: scene.focal_px,
+        iso_min: scene.iso_min,
+        exposure_max_ns: scene.exposure_max_ns,
+    });
+    BurstExposurePlan {
+        after_press: p.source == Source::AfterPress,
+        exposure_ns: p.exposure_ns,
+        iso: p.iso,
+        frames: p.frames,
+        ae_exposure_ns: scene.ae_exposure_ns,
+        ae_iso: scene.ae_iso,
+        motion_deg_s: motion,
+        ois_on: scene.ois_on,
+        predicted_blur_px: p.predicted_blur_px,
+        predicted_noise_ratio: p.predicted_noise_ratio,
+        rule: p.rule.to_string(),
+    }
+}
+
+impl BurstExposurePlan {
+    fn recorded(self) -> calotype_pipeline::burst_exposure::BurstExposure {
+        use calotype_pipeline::burst_exposure::Source;
+        calotype_pipeline::burst_exposure::BurstExposure {
+            source: if self.after_press {
+                Source::AfterPress
+            } else {
+                Source::Ring
+            },
+            exposure_ns: self.exposure_ns,
+            iso: self.iso,
+            ae_exposure_ns: self.ae_exposure_ns,
+            ae_iso: self.ae_iso,
+            motion_deg_s: self.motion_deg_s.filter(|m| m.is_finite()),
+            ois_on: self.ois_on,
+            predicted_blur_px: self.predicted_blur_px,
+            predicted_noise_ratio: self.predicted_noise_ratio,
+            rule: self.rule,
+        }
+    }
+}
+
+/// What the app measured around the develop, written into the record as is.
+#[derive(Default)]
+struct Measured {
+    thermal: Option<ThermalReading>,
+    exposure: Option<BurstExposurePlan>,
+}
+
 /// Kernel thread ids of the threads that develop runs on (rayon's pool), for Android's
 /// performance hint session (ADR-0028). Read from `/proc/thread-self`; empty where it is missing.
 #[uniffi::export]
@@ -291,7 +386,7 @@ fn develop_frames(
         crop_zoom,
         max_side,
         aspect,
-        None,
+        Measured::default(),
     )
 }
 
@@ -319,7 +414,7 @@ fn develop_frames_late(
     crop_zoom: f32,
     max_side: Option<u32>,
     aspect: Option<PhotoAspect>,
-    thermal: Option<ThermalReading>,
+    measured: Measured,
 ) -> Result<DevelopResult, FfiError> {
     let entered = std::time::Instant::now();
     let settings = Settings {
@@ -351,7 +446,8 @@ fn develop_frames_late(
     if let Some(e) = late_error {
         return Err(e);
     }
-    dev.record.thermal = thermal.map(|t| calotype_pipeline::Thermal {
+    dev.record.burst_exposure = measured.exposure.map(BurstExposurePlan::recorded);
+    dev.record.thermal = measured.thermal.map(|t| calotype_pipeline::Thermal {
         headroom: t.headroom.filter(|h| h.is_finite()),
         forecast_s: t.forecast_s,
         status: t.status,
@@ -608,7 +704,9 @@ impl CopiedFrames {
     /// Re-developing passes the zoom the photo's record names.
     /// `aspect` crops the upright photo to the user's shape (#73); None keeps the sensor's.
     /// `thermal` is the phone's thermal state, written into the record as is (#109).
-    #[uniffi::method(default(aspect = None, thermal = None))]
+    /// `exposure` is the burst's exposure plan (#97), recorded as is.
+    #[uniffi::method(default(aspect = None, thermal = None, exposure = None))]
+    #[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
     pub fn develop(
         &self,
         rotation_degrees: u16,
@@ -617,6 +715,7 @@ impl CopiedFrames {
         crop_zoom: f32,
         aspect: Option<PhotoAspect>,
         thermal: Option<ThermalReading>,
+        exposure: Option<BurstExposurePlan>,
     ) -> Result<DevelopResult, FfiError> {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
@@ -630,14 +729,16 @@ impl CopiedFrames {
             crop_zoom,
             None,
             aspect,
-            thermal,
+            Measured { thermal, exposure },
         )
     }
 
     /// When [`Self::develop`] failed with `reason` (#83, ADR-0037): the sharpest frame developed
     /// on its own, full size, so the shot still gives a photo. Without the models' findings (they
     /// may be what failed); the record's "merge_fallback" step says why it was not merged.
-    #[uniffi::method(default(aspect = None, thermal = None))]
+    /// `exposure` is the burst's exposure plan (#97), recorded as is.
+    #[uniffi::method(default(aspect = None, thermal = None, exposure = None))]
+    #[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
     pub fn develop_fallback(
         &self,
         reason: String,
@@ -646,6 +747,7 @@ impl CopiedFrames {
         crop_zoom: f32,
         aspect: Option<PhotoAspect>,
         thermal: Option<ThermalReading>,
+        exposure: Option<BurstExposurePlan>,
     ) -> Result<DevelopResult, FfiError> {
         let aux = AuxInputs {
             lens: lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 }),
@@ -661,7 +763,7 @@ impl CopiedFrames {
             crop_zoom,
             None,
             aspect,
-            thermal,
+            Measured { thermal, exposure },
         )
     }
 
@@ -1230,12 +1332,12 @@ mod tests {
         let (mut frames, _) = synth::burst(&Waves::new(2), &spec(96));
         frames.extend(synth::burst(&Waves::new(2), &spec(128)).0);
         let copied = CopiedFrames { frames };
-        let err = copied.develop(0, ready(None), None, 1.0, None, None).err();
+        let err = copied.develop(0, ready(None), None, 1.0, None, None, None).err();
         let Some(FfiError::Develop { msg }) = err else {
             panic!("mismatched frames must not develop together")
         };
         let r = copied
-            .develop_fallback(msg.clone(), 0, None, 1.0, None, None)
+            .develop_fallback(msg.clone(), 0, None, 1.0, None, None, None)
             .unwrap();
         assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
         let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
@@ -1311,13 +1413,14 @@ mod tests {
         };
         let rec: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, ready(Some(ml.clone())), None, 1.0, None, None)
+                .develop(90, ready(Some(ml.clone())), None, 1.0, None, None, None)
                 .unwrap()
                 .record_json,
         )
         .unwrap();
         assert_eq!(rec["ml_models"][0]["version"], "v1");
         assert!(rec["thermal"].is_null(), "no reading, none recorded");
+        assert!(rec["burst_exposure"].is_null(), "no plan, none recorded");
         let names = |r: &serde_json::Value| -> Vec<String> {
             r["steps"]
                 .as_array()
@@ -1343,6 +1446,16 @@ mod tests {
                         status: "light".into(),
                         hint_session: true,
                     }),
+                    Some(plan_burst_exposure(ExposureScene {
+                        ae_exposure_ns: 70_000_000,
+                        ae_iso: 6000,
+                        frame_time_ns: 70_000_000,
+                        motion_deg_s: Some(1.0),
+                        ois_on: true,
+                        focal_px: 2770.0,
+                        iso_min: 50,
+                        exposure_max_ns: 16_000_000_000,
+                    })),
                 )
                 .unwrap()
                 .record_json,
@@ -1356,6 +1469,11 @@ mod tests {
             .unwrap();
         assert!((step["params"]["k1"].as_f64().unwrap() + 0.1).abs() < 1e-6);
         // The thermal reading is recorded as given; a NaN headroom is recorded as unknown.
+        // The exposure plan is recorded as given (#97): a steady dim scene, after the press.
+        let exposure = &straight["burst_exposure"];
+        assert_eq!(exposure["source"], "after_press");
+        assert!(exposure["exposure_ns"].as_u64().unwrap() > 70_000_000);
+        assert_eq!(exposure["ae_iso"], 6000);
         let thermal = &straight["thermal"];
         assert!(thermal["headroom"].is_null());
         assert_eq!(
@@ -1373,7 +1491,7 @@ mod tests {
         };
         assert!(
             copied
-                .develop(90, ready(Some(bad)), None, 1.0, None, None)
+                .develop(90, ready(Some(bad)), None, 1.0, None, None, None)
                 .is_err()
         );
         let b = copied.develop_single(1, 90, 1.0, 40, None).unwrap();
@@ -1383,10 +1501,10 @@ mod tests {
         assert!(copied.develop_single(3, 90, 1.0, 40, None).is_err());
         // Zoom: the JPEG is the centre crop at its own size, and the record says so.
         let full = copied
-            .develop(90, ready(None), None, 1.0, None, None)
+            .develop(90, ready(None), None, 1.0, None, None, None)
             .unwrap();
         let zoomed = copied
-            .develop(90, ready(None), None, 2.0, None, None)
+            .develop(90, ready(None), None, 2.0, None, None, None)
             .unwrap();
         assert_eq!(
             (zoomed.width * 2, zoomed.height * 2),
@@ -1407,7 +1525,7 @@ mod tests {
         // gets the same shape, so the review's comparison lines up.
         let square = Some(PhotoAspect { long: 1, short: 1 });
         let sq = copied
-            .develop(90, ready(None), None, 1.0, square, None)
+            .develop(90, ready(None), None, 1.0, square, None, None)
             .unwrap();
         assert_eq!((sq.width, sq.height), (64, 64));
         let rec: serde_json::Value = serde_json::from_str(&sq.record_json).unwrap();
@@ -1424,7 +1542,7 @@ mod tests {
         let bad_shape = Some(PhotoAspect { long: 0, short: 9 });
         assert!(
             copied
-                .develop(90, ready(None), None, 1.0, bad_shape, None)
+                .develop(90, ready(None), None, 1.0, bad_shape, None, None)
                 .is_err()
         );
     }

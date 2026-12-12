@@ -8,6 +8,7 @@ Measured on the first target device, Redmi Note 14 5G. A change that breaks a bu
 | Cold start → first live camera frame | ≤ 1.1 s | log `startup: first camera frame drawn` on `:app:assembleBenchmark`, median of ≥ 5 runs (ADR-0016) |
 | Shutter → "ready for next shot" | ≤ 150 ms | Trace section `capture.ready` in `features/capture-photo` |
 | Shutter → first image on screen | ≤ 500 ms | Log `capture: first image after … ms` (quick preview in the thumbnail slot, #95), median of ≥ 5 settled shots |
+| "Hold still" after the press (dim, steady, #97) | ≤ 2 s of frames (12 × at most 167 ms) + 1.5 s slack before it is given up; the two budgets above then count from the last frame | `CalotypeExposure` log line (frames × chosen exposure); ADR-0035 |
 | Develop 12 × 12 MP burst | ≤ 4.5 s (GPU merge, CPU align; was 2.0 s until M6.1), ≤ 10 s (CPU fallback) | `calotype bench` on device; criterion `align_merge` on desktop for trends |
 | Viewfinder overlays cost | ≤ 2 ms per frame | GPU timer queries in `shared/gl` |
 | Peak native memory during develop | ≤ 700 MB | `dumpsys meminfo` native heap peak during `develop` |

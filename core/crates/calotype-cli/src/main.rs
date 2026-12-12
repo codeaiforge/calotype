@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail};
 use calotype_pipeline::{Aspect, AuxInputs, Settings};
 use clap::{Parser, Subcommand};
 
+mod exposure;
+
 #[derive(Parser)]
 #[command(name = "calotype", version, about = "Calotype desktop pipeline")]
 struct Cli {
@@ -33,6 +35,18 @@ enum Cmd {
         /// Crop the photo to this shape, longer side first: 4:3, 16:9 or 1:1 (aspect_crop step).
         #[arg(long, value_parser = parse_aspect)]
         aspect: Option<Aspect>,
+    },
+    /// What longer or shorter frames would give a real burst, and the exposure rule's choice
+    /// (#97, docs/tests/burst-exposure.md).
+    Exposure {
+        #[arg(required = true)]
+        inputs: Vec<PathBuf>,
+        /// The hand's motion before the press, deg/s (gyroscope).
+        #[arg(long, default_value_t = 2.2)]
+        motion: f32,
+        /// Optical stabilisation off.
+        #[arg(long)]
+        no_ois: bool,
     },
     /// Compare two images (same size); prints one line per metric.
     Compare {
@@ -70,6 +84,11 @@ fn main() -> Result<()> {
             zoom,
             aspect,
         } => develop(&inputs, &output, record.as_deref(), zoom, aspect),
+        Cmd::Exposure {
+            inputs,
+            motion,
+            no_ois,
+        } => exposure::run(&inputs, motion, !no_ois),
         Cmd::Compare { a, b, metrics } => compare(&a, &b, &metrics),
         Cmd::Bench {
             frames,
