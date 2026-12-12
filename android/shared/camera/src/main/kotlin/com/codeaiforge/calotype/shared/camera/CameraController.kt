@@ -34,6 +34,9 @@ import kotlinx.coroutines.flow.asStateFlow
 
 private const val TAG = "CalotypeCamera"
 
+/** About 4 s of capture results at 30 fps (see recentResults). */
+private const val RESULTS_KEPT = 120
+
 /** Milliseconds since this process started: the cold-start budget's clock. */
 internal fun sinceStart() = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
 
@@ -290,9 +293,13 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** The streaming request (preview + RAW), kept to restart RAW after a capture. */
     private var previewRequest: CaptureRequest? = null
 
-    /** Capture results of recent frames by sensor timestamp, for each frame's metadata. */
+    /**
+     * Capture results of recent frames by sensor timestamp, for each frame's metadata. Preview-only
+     * results (30 fps while RAW is paused) land here too, so it holds about 4 s of them: at 3 × the
+     * ring the oldest RAW frames lost their results (exposure 0 in the DNG).
+     */
     private val recentResults = object : LinkedHashMap<Long, TotalCaptureResult>() {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TotalCaptureResult>?) = size > frames.capacity * 3
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Long, TotalCaptureResult>?) = size > RESULTS_KEPT
     }
 
     private val results =
@@ -316,8 +323,15 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      * the preview keeps running while the frames are held. Call [resumeRaw] once they are closed.
      */
     fun takeFrames(): TakenFrames {
-        val images = frames.takeAll()
-        val metadata = synchronized(recentResults) { images.map { recentResults[it.timestamp] } }
+        val all = frames.takeAll()
+        val found = synchronized(recentResults) { all.map { recentResults[it.timestamp] } }
+        // A frame without its capture result has no exposure, levels or noise model: merging it
+        // would mislead the noise rule and the merge, so it is left out (never all of them).
+        val keep = all.indices.filter { found[it] != null }.ifEmpty { all.indices.toList() }
+        all.indices.minus(keep.toSet()).forEach { all[it].close() }
+        if (keep.size < all.size) Log.w(TAG, "${all.size - keep.size} RAW frames had no capture result; left out")
+        val images = keep.map { all[it] }
+        val metadata = keep.map { found[it] }
         handler.post {
             val s = session ?: return@post
             val camera = device ?: return@post
