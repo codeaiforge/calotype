@@ -43,6 +43,13 @@ internal class ViewfinderRenderer(
     /** Pixels per dp, for overlay line widths. */
     @Volatile var density = 1f
 
+    /**
+     * Centre crop of the camera image, 1 = whole image (#71, ADR-0025): the view shows the centre
+     * 1/zoom of the frame, the same window the core keeps for the photo. Overlays stay in view
+     * coordinates.
+     */
+    @Volatile var zoom = 1f
+
     private val main = Handler(Looper.getMainLooper())
     private var program = 0
     private var texture = 0
@@ -110,7 +117,8 @@ internal class ViewfinderRenderer(
         // Centre-crop the camera image to fill the view.
         val viewAspect = viewW.toFloat() / viewH
         val (sx, sy) = if (viewAspect > contentAspect) 1f to contentAspect / viewAspect else viewAspect / contentAspect to 1f
-        GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "uCrop"), sx, sy)
+        val z = zoom.coerceAtLeast(1f)
+        GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "uCrop"), sx / z, sy / z)
         GLES30.glUniformMatrix4fv(GLES30.glGetUniformLocation(program, "uTexMatrix"), 1, false, texMatrix, 0)
         GLES30.glUniform2f(GLES30.glGetUniformLocation(program, "uViewPx"), viewW.toFloat(), viewH.toFloat())
         GLES30.glUniform1f(GLES30.glGetUniformLocation(program, "uDp"), density)

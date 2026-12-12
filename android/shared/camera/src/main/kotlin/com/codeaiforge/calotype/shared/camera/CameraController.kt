@@ -60,6 +60,9 @@ data class CameraChoice(val id: String, val equivalentMm: Int, val zoom: Float)
 /** Back cameras at most this zoom of the main one count as ultra-wides. */
 private const val ULTRA_WIDE_MAX_ZOOM = 0.9f
 
+/** The most [CameraController.setCropZoom] crops: a 12 MP frame keeps 0.48 MP (core MAX_CROP_ZOOM). */
+const val MAX_CROP_ZOOM = 5f
+
 /**
  * Camera2 session on the main back camera, or the front one after [switchFacing]: a live preview plus a RAW stream kept in a
  * [FrameRing] for zero-shutter-lag capture (docs/architecture/overview.md §5.2).
@@ -106,6 +109,20 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** The camera in use (changes with [switchFacing] and [select]). */
     val selected: StateFlow<String?> = mutableSelected.asStateFlow()
 
+    private val mutableCropZoom = MutableStateFlow(1f)
+
+    /**
+     * How much the selected camera's frame is cropped, 1 to [MAX_CROP_ZOOM]: the preview shows
+     * and the photo keeps the centre 1/zoom of the frame, at its own pixel count (the core crops
+     * after develop; nothing is upscaled). The RAW stream and 3A are untouched. Back to 1 whenever
+     * the camera changes.
+     */
+    val cropZoom: StateFlow<Float> = mutableCropZoom.asStateFlow()
+
+    fun setCropZoom(zoom: Float) {
+        mutableCropZoom.value = zoom.coerceIn(1f, MAX_CROP_ZOOM)
+    }
+
     /**
      * The back cameras on offer: the main one and any RAW ultra-wide, widest first. Logical
      * multi-cameras and cameras close to the main one's field of view (macro) are left out.
@@ -139,6 +156,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     private fun use(id: String?) {
         cameraId = id
         characteristics = id?.let(manager::getCameraCharacteristics)
+        mutableCropZoom.value = 1f
         mutableSelected.value = id
     }
 

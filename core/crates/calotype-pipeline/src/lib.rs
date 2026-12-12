@@ -266,6 +266,25 @@ pub struct Settings {
     pub backend: BackendChoice,
     /// Clockwise rotation (0, 90, 180, 270) that makes the photo upright; lossless.
     pub rotation_degrees: u16,
+    /// Viewfinder zoom on this camera: the photo is the centre 1/`crop_zoom` of the frame, kept
+    /// at its own pixel count (never upscaled, ADR-0008). 1 or less (the default 0 too) keeps the
+    /// whole frame; clamped to [`MAX_CROP_ZOOM`].
+    pub crop_zoom: f32,
+}
+
+/// The most the viewfinder zooms: a 12 MP frame cropped 5× keeps 0.48 MP.
+pub const MAX_CROP_ZOOM: f32 = 5.0;
+
+/// The centre window, `(x, y, width, height)` in pixels, that a `zoom`× crop of a
+/// `width` × `height` image keeps; `None` when `zoom` keeps the whole image.
+pub fn crop_rect(width: usize, height: usize, zoom: f32) -> Option<(usize, usize, usize, usize)> {
+    if zoom.is_nan() || zoom <= 1.0 {
+        return None;
+    }
+    let zoom = zoom.min(MAX_CROP_ZOOM);
+    let side = |n: usize| ((n as f32 / zoom).round() as usize).clamp(1, n);
+    let (w, h) = (side(width), side(height));
+    ((w, h) != (width, height)).then_some(((width - w) / 2, (height - h) / 2, w, h))
 }
 
 static AUTO: OnceLock<(Box<dyn Backend>, GpuReport)> = OnceLock::new();
@@ -602,6 +621,26 @@ pub fn develop_late(
         })
     };
 
+    // Last, on the upright photo: the viewfinder's zoom is a centre crop of what it showed.
+    let image = match crop_rect(image.width, image.height, settings.crop_zoom) {
+        Some((x, y, w, h)) => rec.step("crop", move || {
+            let source = [image.width, image.height];
+            (
+                image.cropped(x, y, w, h),
+                json!({
+                    "zoom": settings.crop_zoom.min(MAX_CROP_ZOOM),
+                    "rect": [x, y, w, h],
+                    "source_px": source,
+                    "output_px": [w, h],
+                    "output_megapixels": (w * h) as f64 / 1e6,
+                    "upscaled": false,
+                    "rule": "viewfinder zoom on one camera: the centre of the developed photo, kept at its own pixel count; nothing is added",
+                }),
+            )
+        }),
+        None => image,
+    };
+
     debug_assert!(!rec.generative);
     Ok(Developed { image, record: rec })
 }
@@ -729,6 +768,60 @@ mod tests {
             ]
         );
         assert_eq!(d.record.frames_merged, 3);
+    }
+
+    /// ADR-0008: a zoomed photo is the centre of the frame at its own pixel count, recorded.
+    #[test]
+    fn zoom_crops_the_centre_without_upscaling_and_records_it() {
+        let mut f = frame(80);
+        // A bright centre pixel block marks the middle of the 16 × 12 frame.
+        f.data = Plane::from_vec(
+            16,
+            12,
+            (0..16 * 12)
+                .map(|i| {
+                    if (6..10).contains(&(i % 16)) && (4..8).contains(&(i / 16)) {
+                        900
+                    } else {
+                        80
+                    }
+                })
+                .collect(),
+        );
+        let settings = Settings {
+            crop_zoom: 2.0,
+            ..Settings::default()
+        };
+        let d = develop(&[f.clone()], &AuxInputs::default(), &settings).unwrap();
+        assert_eq!(
+            (d.image.width, d.image.height),
+            (8, 6),
+            "half each side, not upscaled"
+        );
+        let crop = d.record.steps.last().unwrap();
+        assert_eq!(crop.name, "crop");
+        assert_eq!(crop.params["rect"], json!([4, 3, 8, 6]));
+        assert_eq!(crop.params["output_px"], json!([8, 6]));
+        assert_eq!(crop.params["upscaled"], Value::Bool(false));
+        assert!(!d.record.generative);
+        // The crop is the whole photo's centre, pixel for pixel.
+        let full = develop(&[f], &AuxInputs::default(), &Settings::default()).unwrap();
+        assert!(full.record.steps.iter().all(|s| s.name != "crop"));
+        assert_eq!(d.image, full.image.cropped(4, 3, 8, 6));
+    }
+
+    #[test]
+    fn crop_rect_keeps_the_aspect_and_ignores_no_zoom() {
+        assert_eq!(crop_rect(4000, 3000, 1.0), None);
+        assert_eq!(crop_rect(4000, 3000, 0.0), None, "the default setting");
+        assert_eq!(crop_rect(4000, 3000, f32::NAN), None);
+        assert_eq!(crop_rect(4000, 3000, 2.0), Some((1000, 750, 2000, 1500)));
+        assert_eq!(crop_rect(3000, 4000, 2.6), Some((923, 1231, 1154, 1538)));
+        assert_eq!(
+            crop_rect(4000, 3000, 50.0),
+            Some((1600, 1200, 800, 600)),
+            "clamped to 5×"
+        );
     }
 
     #[test]

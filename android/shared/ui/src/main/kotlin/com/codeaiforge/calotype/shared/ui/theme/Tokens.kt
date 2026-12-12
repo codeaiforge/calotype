@@ -105,6 +105,12 @@ object CalotypeColor {
     /** color/scrim/80 */
     val Scrim80 = Color(0xCC0B0B0C)
 
+    /** color/scrim/85 */
+    val Scrim85 = Color(0xD90B0B0C)
+
+    /** color/status/warning */
+    val StatusWarning = Color(0xFFFDBA74)
+
     /** color/white/20 */
     val White20 = Color(0x33FFFFFF)
 

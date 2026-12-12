@@ -24,7 +24,9 @@ data class RecordSummary(
     /** The frame the others were aligned to, for the single-frame comparison. */
     val referenceIndex: Int,
     /** Content Credentials attached (ADR-0010); null if the photo was saved unsigned. */
-    val credentials: Credentials? = null
+    val credentials: Credentials? = null,
+    /** The viewfinder zoom the photo was cropped to ("crop" step); 1 for the whole frame. */
+    val cropZoom: Float = 1f
 ) {
     /** [strongBox]: the signing key lives in a dedicated security chip. */
     data class Credentials(val strongBox: Boolean)
@@ -46,7 +48,8 @@ data class RecordSummary(
                 globalTone = "tone_global" in byName,
                 generative = o.getBoolean("generative"),
                 referenceIndex = params("reference_selection")?.optInt("reference_index") ?: 0,
-                credentials = o.optJSONObject("content_credentials")?.let { Credentials(it.getBoolean("strong_box")) }
+                credentials = o.optJSONObject("content_credentials")?.let { Credentials(it.getBoolean("strong_box")) },
+                cropZoom = params("crop")?.optDouble("zoom", 1.0)?.toFloat() ?: 1f
             )
         }.getOrNull()
     }

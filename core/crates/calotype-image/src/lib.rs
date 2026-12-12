@@ -76,6 +76,23 @@ impl<T: Copy> Plane<T> {
         }
     }
 
+    /// The `w` × `h` window whose top-left pixel is (`x`, `y`), copied as is (no resampling).
+    /// Panics if the window does not fit.
+    pub fn cropped(&self, x: usize, y: usize, w: usize, h: usize) -> Plane<T> {
+        assert!(
+            x + w <= self.width && y + h <= self.height,
+            "crop outside the plane"
+        );
+        Plane::from_vec(
+            w,
+            h,
+            (y..y + h)
+                .flat_map(|r| &self.data[r * self.width + x..r * self.width + x + w])
+                .copied()
+                .collect(),
+        )
+    }
+
     pub fn map<U: Copy>(&self, f: impl Fn(T) -> U) -> Plane<U> {
         Plane {
             width: self.width,
@@ -296,6 +313,17 @@ mod tests {
         );
         assert_eq!(p.rotated(90).rotated(270), p);
         assert_eq!(p.rotated(0), p);
+    }
+
+    #[test]
+    fn crop_copies_the_window_unchanged() {
+        // 4×3 plane, values = index.
+        let p = Plane::from_vec(4, 3, (0..12).collect());
+        assert_eq!(
+            p.cropped(1, 1, 2, 2),
+            Plane::from_vec(2, 2, vec![5, 6, 9, 10])
+        );
+        assert_eq!(p.cropped(0, 0, 4, 3), p);
     }
 
     #[test]

@@ -108,6 +108,9 @@ object CalotypeType {
     /** Readout/11 Semibold (Figma style uses Space Grotesk Bold 700) */
     val Readout11Semibold = style(SpaceGrotesk, 11, FontWeight.Bold)
 
+    /** Readout/11 Regular (zoom ruler labels, Figma screen 31) */
+    val Readout11Regular = style(SpaceGrotesk, 11, FontWeight.Normal)
+
     /** Readout/12 Semibold (Figma style uses Space Grotesk Bold 700) */
     val Readout12Semibold = style(SpaceGrotesk, 12, FontWeight.Bold)
 

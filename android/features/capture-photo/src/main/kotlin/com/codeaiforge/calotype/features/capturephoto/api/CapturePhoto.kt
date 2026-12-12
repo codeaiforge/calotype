@@ -137,11 +137,13 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         val shutterAt = SystemClock.elapsedRealtime()
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
-        worker.launch { process(taken, shutterAt, place) }
+        // The zoom shown at the shutter: the photo is that crop of the frame (recorded, #71).
+        val zoom = camera.cropZoom.value
+        worker.launch { process(taken, shutterAt, place, zoom) }
         return true
     }
 
-    private fun process(taken: TakenFrames, shutterAt: Long, place: GeoFix?) {
+    private fun process(taken: TakenFrames, shutterAt: Long, place: GeoFix?, zoom: Float) {
         try {
             val t0 = SystemClock.elapsedRealtime()
             val copied = taken.use(::ingest)
@@ -157,7 +159,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             mutableStatus.value = CaptureStatus.Working("Developing", pending.get(), quick, t1)
             copied.use { frames ->
                 val ml = FrameModels.analyseLater(appContext, frames, rotation)
-                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value)) }
+                val (result, peakHeap) = withPeakNativeHeap { frames.develop(rotation, ml, lensCorrection(camera.selected.value), zoom) }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
                 // The place goes into the EXIF before signing, so the signature covers it (ADR-0023).
@@ -167,7 +169,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 report(result.recordJson, copiedAt - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
                 pending.decrementAndGet()
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
-                saveBefore(frames, photo, result.recordJson, rotation)
+                saveBefore(frames, photo, result.recordJson, rotation, zoom)
                 keepBurst(frames, photo, rotation, JSONObject(result.recordJson))
             }
         } catch (
@@ -185,10 +187,11 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
      * The review screen's "before": the reference frame developed alone, small. Runs after the
      * photo is saved; if it fails, only the comparison is missing.
      */
-    private fun saveBefore(frames: CopiedFrames, photo: Photo, recordJson: String, rotation: UShort) {
+    private fun saveBefore(frames: CopiedFrames, photo: Photo, recordJson: String, rotation: UShort, zoom: Float) {
         try {
             val reference = RecordSummary.parse(recordJson)?.referenceIndex ?: 0
-            library.addBefore(photo, frames.developSingle(reference.toUInt(), rotation, BEFORE_MAX_SIDE).jpeg)
+            // Cropped like the photo, so the comparison lines up.
+            library.addBefore(photo, frames.developSingle(reference.toUInt(), rotation, zoom, BEFORE_MAX_SIDE).jpeg)
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception
         ) {

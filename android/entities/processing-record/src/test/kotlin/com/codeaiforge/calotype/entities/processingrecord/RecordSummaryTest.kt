@@ -47,6 +47,18 @@ class RecordSummaryTest {
         assertEquals(RecordSummary.Credentials(strongBox = true), RecordSummary.parse(signed)!!.credentials)
     }
 
+    /** Re-develop crops again by the recorded zoom (#71); whole-frame photos read as 1×. */
+    @Test
+    fun the_recorded_crop_zoom_is_read() {
+        assertEquals(1f, RecordSummary.parse(record)!!.cropZoom)
+        val crop =
+            org.json.JSONObject(
+                """{"name":"crop","duration_ms":3.0,"params":{"zoom":2.6,"rect":[923,1231,1154,1538],"upscaled":false}}"""
+            )
+        val zoomed = org.json.JSONObject(record).apply { getJSONArray("steps").put(crop) }.toString()
+        assertEquals(2.6f, RecordSummary.parse(zoomed)!!.cropZoom)
+    }
+
     @Test
     fun anything_else_is_not_a_record() {
         assertNull(RecordSummary.parse("{}"))

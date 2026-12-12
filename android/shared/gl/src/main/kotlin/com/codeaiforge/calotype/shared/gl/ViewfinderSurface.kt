@@ -42,7 +42,8 @@ private class ViewfinderView(context: Context, onSurfaceTexture: (SurfaceTexture
 /**
  * The live preview with overlays, drawn by the GPU. [onSurfaceTexture] delivers a new texture
  * every time the view (re)starts: give it to the camera. [onFirstFrame] fires once a camera frame
- * is on screen. Pauses with the lifecycle.
+ * is on screen. [zoom] shows the centre 1/zoom of the camera image (a crop, nothing more).
+ * Pauses with the lifecycle.
  */
 @Composable
 fun ViewfinderSurface(
@@ -51,7 +52,8 @@ fun ViewfinderSurface(
     contentAspect: Float,
     onSurfaceTexture: (SurfaceTexture) -> Unit,
     onFirstFrame: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    zoom: Float = 1f
 ) {
     val density = LocalDensity.current.density
     val view = remember { AtomicReference<ViewfinderView?>(null) }
@@ -75,6 +77,7 @@ fun ViewfinderSurface(
             it.renderer.roll = roll
             it.renderer.contentAspect = contentAspect
             it.renderer.density = density
+            it.renderer.zoom = zoom
             it.requestRender()
         },
         onRelease = { it.onPause() },

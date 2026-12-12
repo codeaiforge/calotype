@@ -27,6 +27,9 @@ enum Cmd {
         /// Write the processing record as JSON.
         #[arg(long)]
         record: Option<PathBuf>,
+        /// Viewfinder zoom: keep the centre 1/zoom of the photo at its own pixel count.
+        #[arg(long, default_value_t = 1.0)]
+        zoom: f32,
     },
     /// Compare two images (same size); prints one line per metric.
     Compare {
@@ -56,7 +59,8 @@ fn main() -> Result<()> {
             inputs,
             output,
             record,
-        } => develop(&inputs, &output, record.as_deref()),
+            zoom,
+        } => develop(&inputs, &output, record.as_deref(), zoom),
         Cmd::Compare { a, b, metrics } => compare(&a, &b, &metrics),
         Cmd::Bench {
             frames,
@@ -71,12 +75,17 @@ fn develop(
     inputs: &[PathBuf],
     output: &std::path::Path,
     record: Option<&std::path::Path>,
+    zoom: f32,
 ) -> Result<()> {
     let burst = inputs
         .iter()
         .map(|p| calotype_dng::read_dng(p).with_context(|| format!("reading {}", p.display())))
         .collect::<Result<Vec<_>>>()?;
-    let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &Settings::default())?;
+    let settings = Settings {
+        crop_zoom: zoom,
+        ..Settings::default()
+    };
+    let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &settings)?;
     write_image(&dev.image, output)?;
     if let Some(r) = record {
         std::fs::write(r, serde_json::to_string_pretty(&dev.record)?)

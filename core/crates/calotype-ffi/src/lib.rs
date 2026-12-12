@@ -228,9 +228,16 @@ fn develop_frames(
     burst: &[RawFrame],
     aux: &AuxInputs,
     rotation_degrees: u16,
+    crop_zoom: f32,
     max_side: Option<u32>,
 ) -> Result<DevelopResult, FfiError> {
-    develop_frames_late(burst, || Ok(aux.clone()), rotation_degrees, max_side)
+    develop_frames_late(
+        burst,
+        || Ok(aux.clone()),
+        rotation_degrees,
+        crop_zoom,
+        max_side,
+    )
 }
 
 /// [`develop_frames`] with the models' findings asked for after merge.
@@ -238,10 +245,12 @@ fn develop_frames_late(
     burst: &[RawFrame],
     aux: impl FnOnce() -> Result<AuxInputs, FfiError>,
     rotation_degrees: u16,
+    crop_zoom: f32,
     max_side: Option<u32>,
 ) -> Result<DevelopResult, FfiError> {
     let settings = Settings {
         rotation_degrees,
+        crop_zoom,
         ..Settings::default()
     };
     // A malformed mask from the app is an error; it is reported after the develop.
@@ -430,11 +439,15 @@ impl CopiedFrames {
     /// `ml` gives what the on-device models found in [`Self::preview`], or None to develop
     /// without it; it is called after merge, so the models can run while the frames are aligned.
     /// `lens` straightens the photo with the camera's calibration (#36); None leaves it as drawn.
+    /// `crop_zoom` is the viewfinder's zoom on this camera: above 1 the photo is the centre
+    /// 1/`crop_zoom` of the frame at its own pixel count (never upscaled), recorded as "crop".
+    /// Re-developing passes the zoom the photo's record names.
     pub fn develop(
         &self,
         rotation_degrees: u16,
         ml: Arc<dyn MlSource>,
         lens: Option<LensCorrection>,
+        crop_zoom: f32,
     ) -> Result<DevelopResult, FfiError> {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
@@ -445,6 +458,7 @@ impl CopiedFrames {
                 Ok(aux)
             },
             rotation_degrees,
+            crop_zoom,
             None,
         )
     }
@@ -502,11 +516,12 @@ impl CopiedFrames {
     }
 
     /// The "before" of the review screen's comparison: frame `reference` developed on its own
-    /// (no merge), at most `max_side` pixels on its longer side.
+    /// (no merge), at most `max_side` pixels on its longer side, cropped like the photo.
     pub fn develop_single(
         &self,
         reference: u32,
         rotation_degrees: u16,
+        crop_zoom: f32,
         max_side: u32,
     ) -> Result<DevelopResult, FfiError> {
         let frame = self
@@ -517,6 +532,7 @@ impl CopiedFrames {
             std::slice::from_ref(frame),
             &AuxInputs::default(),
             rotation_degrees,
+            crop_zoom,
             Some(max_side),
         )
     }
@@ -944,7 +960,7 @@ mod tests {
             moving_square: false,
         };
         let (frames, _) = synth::burst(&Waves::new(2), &spec);
-        let r = develop_frames(&frames, &AuxInputs::default(), 90, None).unwrap();
+        let r = develop_frames(&frames, &AuxInputs::default(), 90, 1.0, None).unwrap();
         assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
         assert_eq!((r.width, r.height), (64, 96), "rotated to portrait");
         let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
@@ -984,7 +1000,7 @@ mod tests {
         };
         let rec: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, ready(Some(ml.clone())), None)
+                .develop(90, ready(Some(ml.clone())), None, 1.0)
                 .unwrap()
                 .record_json,
         )
@@ -1003,7 +1019,7 @@ mod tests {
         let lens = Some(LensCorrection { k1: -0.1, k2: 0.0 });
         let straight: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, ready(Some(ml.clone())), lens)
+                .develop(90, ready(Some(ml.clone())), lens, 1.0)
                 .unwrap()
                 .record_json,
         )
@@ -1020,12 +1036,30 @@ mod tests {
             skin: vec![0.0; 3],
             ..ml
         };
-        assert!(copied.develop(90, ready(Some(bad)), None).is_err());
-        let b = copied.develop_single(1, 90, 40).unwrap();
+        assert!(copied.develop(90, ready(Some(bad)), None, 1.0).is_err());
+        let b = copied.develop_single(1, 90, 1.0, 40).unwrap();
         assert_eq!((b.width, b.height), (21, 32), "96 px / 3, rotated");
         let rec: serde_json::Value = serde_json::from_str(&b.record_json).unwrap();
         assert_eq!(rec["frames_merged"], 1);
-        assert!(copied.develop_single(3, 90, 40).is_err());
+        assert!(copied.develop_single(3, 90, 1.0, 40).is_err());
+        // Zoom: the JPEG is the centre crop at its own size, and the record says so.
+        let full = copied.develop(90, ready(None), None, 1.0).unwrap();
+        let zoomed = copied.develop(90, ready(None), None, 2.0).unwrap();
+        assert_eq!(
+            (zoomed.width * 2, zoomed.height * 2),
+            (full.width, full.height)
+        );
+        let rec: serde_json::Value = serde_json::from_str(&zoomed.record_json).unwrap();
+        let crop = rec["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "crop")
+            .unwrap();
+        assert_eq!(crop["params"]["zoom"], 2.0);
+        assert_eq!(crop["params"]["upscaled"], false);
+        let before = copied.develop_single(1, 90, 2.0, 400).unwrap();
+        assert_eq!((before.width, before.height), (zoomed.width, zoomed.height));
     }
 
     #[test]

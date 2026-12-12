@@ -28,13 +28,15 @@ No crate depends on a crate to its right.
 1. **Reference frame selection.** Pick the sharpest frame (gradient energy; gyro when the host provides it). All other frames align to it.
 2. **Alignment.** Build a 4-level Gaussian pyramid of each frame's luma (2×2 Bayer quads averaged). At each level search tile offsets around the upsampled estimate from the coarser level; 16 px tiles at the finest level, 32 px above. Sub-pixel refinement fits a parabola to the error surface.
 3. **Merge.** For each tile, accumulate aligned frames with weights that fall off with the per-tile difference to the reference relative to the expected noise (shot + read noise). Large differences (motion, occlusion) get weight ≈ 0: this is ghost rejection. The output is a merged Bayer mosaic with the reference's geometry.
-4. **Super-resolution** (only when zoom > 1.4×). Accumulate frames on a finer grid using their sub-pixel offsets instead of demosaicing.
+4. **Super-resolution: not used.** Measured on the reference phone's binned 12 MP RAW, merging onto a finer grid adds no real detail (#98); zoom is a crop instead (stage 11).
 5. **Demosaic.** Bilinear first (reference implementation); better kernels replace it behind the same signature.
 6. **White balance + colour matrix.** From DNG `AsShotNeutral` and `ColorMatrix`, or the on-device ML illuminant when present.
 7. **Local tone mapping.** Exposure fusion of synthetic exposures; segmentation masks bias it.
 8. **Face-aware denoise + sharpen.** Never smooths skin texture.
 9. **Lens corrections.** Distortion and shading from the lens profile (in-app calibration for the ultra-wide).
-10. **Output.** sRGB 8-bit JPEG (desktop) or the app's HEIC/JPEG encoder, plus the record.
+10. **Orient.** Lossless rotation to upright.
+11. **Crop** (only when the viewfinder was zoomed, `Settings::crop_zoom` > 1). The centre 1/zoom of the upright photo, kept at its own pixel count: never upscaled ([ADR-0025](../adr/0025-zoom-is-a-recorded-crop.md)). The `crop` step records the zoom, the rectangle and the output size; re-develop crops by the recorded zoom. `calotype develop --zoom 2.6` does the same on desktop.
+12. **Output.** sRGB 8-bit JPEG (desktop) or the app's HEIC/JPEG encoder, plus the record.
 
 ## ProcessingRecord: the single source of truth for honesty
 

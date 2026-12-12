@@ -10,6 +10,7 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.photo.api.PhotoVersion
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
+import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.lib.withGpsOf
 import com.codeaiforge.calotype.shared.ml.FrameModels
@@ -82,6 +83,10 @@ class Redevelop private constructor(context: Context) {
         set(burst, JobStatus.Working)
         try {
             val rotation = burst.rotation.toUShort()
+            val name = burst.photo
+            val oldRecord = library.recordJson(Photo(name))
+            // The photo keeps the crop it was taken with (#71): the same zoom, from its record.
+            val zoom = oldRecord?.let(RecordSummary::parse)?.cropZoom ?: 1f
             val result =
                 CalotypeCore.loadKept(burst.dir.path, burst.device).use { frames ->
                     frames.develop(
@@ -89,13 +94,13 @@ class Redevelop private constructor(context: Context) {
                         FrameModels.analyseLater(appContext, frames, rotation),
                         lenses.get(burst.cameraId)?.let {
                             LensCorrection(it.k1, it.k2)
-                        }
+                        },
+                        zoom
                     )
                 }
             pending.mkdirs()
-            val name = burst.photo
             // The new record keeps how the photo was taken (gallery filters).
-            val mode = library.recordJson(Photo(name))?.let(CaptureMode::of) ?: CaptureMode.Photo
+            val mode = oldRecord?.let(CaptureMode::of) ?: CaptureMode.Photo
             // The photo keeps its place (EXIF only), written before signing (ADR-0023).
             val placed = library.current(Photo(name))?.jpeg?.let { withGpsOf(it, result.jpeg, appContext.cacheDir) }
             val (signed, recordJson) = credentials.attach(placed ?: result.jpeg, mode.writeInto(result.recordJson))
