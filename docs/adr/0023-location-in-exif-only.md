@@ -43,8 +43,11 @@ user chooses.
 - Without Play services the first fix can be slow on some phones; early shots may have no place.
 - Removing the place re-signs the copy with the phone's key, so the copy's manifest is a new one
   (same record, new signature time).
-- Whether ACCESS_MEDIA_LOCATION is granted silently or with a prompt varies by Android version;
-  without it, "Remove location" off cannot keep the place (it is removed).
+- ACCESS_MEDIA_LOCATION is only granted alongside photo-library access, which the app does not
+  ask for. On the reference phone (2026-12-12) it stayed denied with no prompt. So the app cannot
+  read the place back from its own photos: "Remove location" off still removes it from shared
+  copies, and a re-developed version has no place. Accepted: nothing leaks, and asking for the
+  whole photo library just to keep the place is not worth it.
 
 ## Alternatives considered
 - **Fused Location Provider (Play services):** faster fixes, but a proprietary dependency that talks
