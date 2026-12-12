@@ -66,6 +66,9 @@ private const val HALF_TURN_DEGREES = 180
 
 private const val HALF = 0.5f
 
+/** After a disconnect, time for our own close to show up as "available" before deciding busy or failed. */
+private const val DISCONNECT_SETTLE_MS = 500L
+
 /** Back cameras at most this zoom of the main one count as ultra-wides. */
 private const val ULTRA_WIDE_MAX_ZOOM = 0.9f
 
@@ -437,8 +440,13 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
                         override fun onDisconnected(camera: CameraDevice) {
                             closeOnCameraThread()
-                            // Busy only if someone else now holds it (screen 36); otherwise a failure.
-                            setState(stateAfterDisconnect(camera.id in unavailable))
+                            // Busy only if someone else now holds it (screen 36); otherwise a failure. The
+                            // manager counts this app's own open as "unavailable" too, and its "available"
+                            // for our close comes shortly after: decide once that has had time to arrive.
+                            val id = camera.id
+                            handler.postDelayed({
+                                if (device == null) setState(stateAfterDisconnect(id in unavailable))
+                            }, DISCONNECT_SETTLE_MS)
                         }
 
                         override fun onError(camera: CameraDevice, error: Int) {

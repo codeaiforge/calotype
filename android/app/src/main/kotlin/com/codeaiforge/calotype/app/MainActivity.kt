@@ -68,7 +68,7 @@ class MainActivity : ComponentActivity() {
                             onOpenPhotos = { nav.navigate(PHOTOS) },
                             onOpenSettings = { nav.navigate(SETTINGS) },
                             onOpenAssist = { nav.navigate(ASSIST) },
-                            onCameraBusy = { nav.replaceWith(CAMERA_BUSY) }
+                            onCameraBusy = { nav.showCameraBusy() }
                         )
                     }
                     assist(nav)
@@ -112,12 +112,15 @@ class MainActivity : ComponentActivity() {
         }
         if (debug) composable(HARDWARE) { HardwarePage(onBack = { nav.popBackStack() }) }
         composable(HELP) { HelpPage(onBack = { nav.popBackStack() }) }
-        composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }, onCameraBusy = { nav.replaceWith(CAMERA_BUSY) }) }
+        composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }, onCameraBusy = { nav.showCameraBusy() }) }
         composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
     }
 
     /** Onboarding screens leave the back stack: they are answered, not returned to. */
     private fun NavHostController.replaceWith(route: String) = navigate(route) { popUpTo(0) }
+
+    /** Screen 36 over the page that met the busy camera, once; Try again returns to that page. */
+    private fun NavHostController.showCameraBusy() = navigate(CAMERA_BUSY) { launchSingleTop = true }
 
     /**
      * First launch (screen 6), camera access off (11), no RAW (38, once, on the way to the
@@ -136,7 +139,8 @@ class MainActivity : ComponentActivity() {
         }
         composable(NO_RAW) { NoRawPage(onContinue = { nav.replaceWith(VIEWFINDER) }) }
         composable(CAMERA_BUSY) {
-            CameraBusyPage(onRetry = { nav.replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
+            // Back to the page that met the busy camera (viewfinder, Assist or Calibration); it retries.
+            CameraBusyPage(onRetry = { nav.popBackStack() }, onViewPhotos = { nav.navigate(PHOTOS) })
         }
     }
 
@@ -176,7 +180,7 @@ class MainActivity : ComponentActivity() {
     private fun NavGraphBuilder.assist(nav: NavHostController) {
         composable(ASSIST) {
             BackHandler(enabled = nav.previousBackStackEntry == null) { nav.navigate(VIEWFINDER) { popUpTo(0) } }
-            AssistPage(onSaved = { nav.navigate("$ASSIST_RESULT/${it.name}") }, onCameraBusy = { nav.replaceWith(CAMERA_BUSY) })
+            AssistPage(onSaved = { nav.navigate("$ASSIST_RESULT/${it.name}") }, onCameraBusy = { nav.showCameraBusy() })
         }
         composable("$ASSIST_RESULT/{$NAME}") { entry ->
             val photo = Photo(checkNotNull(entry.arguments?.getString(NAME)))
