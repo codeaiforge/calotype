@@ -44,6 +44,20 @@ pub struct ModelUse {
     pub purpose: String,
 }
 
+/// How warm the phone was when the burst was developed (#109), read by the app just before.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Thermal {
+    /// `PowerManager.getThermalHeadroom`: 1.0 = severe throttling; `None` when the phone does not
+    /// say (NaN).
+    pub headroom: Option<f32>,
+    /// How many seconds ahead [`Self::headroom`] forecasts.
+    pub forecast_s: u8,
+    /// `PowerManager.getCurrentThermalStatus`: "none", "light", "moderate", "severe", …
+    pub status: String,
+    /// Whether a performance hint session covered the develop threads (ADR-0028).
+    pub hint_session: bool,
+}
+
 /// What was done to a photo. Single source of truth for the UI's record sheet and C2PA.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ProcessingRecord {
@@ -67,6 +81,9 @@ pub struct ProcessingRecord {
     /// top-left in sensor orientation; `None` when the camera chose (whole-frame metering).
     #[serde(default)]
     pub metering_point: Option<[f32; 2]>,
+    /// The phone's thermal state at develop; `None` when unknown (desktop, older records).
+    #[serde(default)]
+    pub thermal: Option<Thermal>,
     pub steps: Vec<Step>,
     pub ml_models: Vec<ModelUse>,
     /// MUST be false: the pipeline never generates image content (ADR-0008).
@@ -368,6 +385,7 @@ pub fn develop_late(
         ois_frames: ois_frames(std::slice::from_ref(first)),
         exposure_compensation_ev: first.exposure_compensation_ev,
         metering_point: first.metering_point,
+        thermal: None,
         steps: Vec::new(),
         ml_models: Vec::new(),
         generative: false,

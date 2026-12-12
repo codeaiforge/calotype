@@ -120,7 +120,10 @@ class FsdRulesTest {
     private val probesNotYetMigrated =
         listOf(
             // Gravity readings for the level, not a capability probe; may stay once reviewed.
-            "shared/lib/src/main/kotlin/com/codeaiforge/calotype/shared/lib/DeviceRoll.kt"
+            "shared/lib/src/main/kotlin/com/codeaiforge/calotype/shared/lib/DeviceRoll.kt",
+            // Uses a hint session and reads live thermal headroom per develop (#109), not a capability
+            // probe; whether hints are supported at all is in the Hardware snapshot.
+            "shared/native/src/main/kotlin/com/codeaiforge/calotype/shared/nativebridge/DevelopPerformance.kt"
         )
 
     @Test

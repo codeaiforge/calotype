@@ -32,6 +32,7 @@ import com.codeaiforge.calotype.shared.gl.rgbImage
 import com.codeaiforge.calotype.shared.lib.GeoFix
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
+import com.codeaiforge.calotype.shared.nativebridge.DevelopPerformance
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
@@ -162,9 +163,13 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             mutableStatus.value = CaptureStatus.Working("Developing", pending.get(), quick, t1)
             copied.use { frames ->
                 val ml = FrameModels.analyseLater(appContext, frames, rotation)
-                val (result, peakHeap) = withPeakNativeHeap {
-                    frames.develop(rotation, ml, lensCorrection(camera.selected.value), framing.zoom, framing.aspect)
-                }
+                val lens = lensCorrection(camera.selected.value)
+                val (result, peakHeap) =
+                    withPeakNativeHeap {
+                        DevelopPerformance.run(appContext) { thermal ->
+                            frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal)
+                        }
+                    }
                 val t2 = SystemClock.elapsedRealtime()
                 val photo = Photo.takenNow()
                 // The place goes into the EXIF before signing, so the signature covers it (ADR-0023).

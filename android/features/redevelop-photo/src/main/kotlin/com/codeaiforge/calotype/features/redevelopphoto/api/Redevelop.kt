@@ -16,6 +16,7 @@ import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.lib.withGpsOf
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
+import com.codeaiforge.calotype.shared.nativebridge.DevelopPerformance
 import java.io.File
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -93,15 +94,18 @@ class Redevelop private constructor(context: Context) {
             val aspect = oldRecord?.let(PhotoAspect::ofRecord)?.let { CoreAspect(it.long.toUInt(), it.short.toUInt()) }
             val result =
                 CalotypeCore.loadKept(burst.dir.path, burst.device).use { frames ->
-                    frames.develop(
-                        rotation,
-                        FrameModels.analyseLater(appContext, frames, rotation),
-                        lenses.get(burst.cameraId)?.let {
-                            LensCorrection(it.k1, it.k2)
-                        },
-                        zoom,
-                        aspect
-                    )
+                    DevelopPerformance.run(appContext) { thermal ->
+                        frames.develop(
+                            rotation,
+                            FrameModels.analyseLater(appContext, frames, rotation),
+                            lenses.get(burst.cameraId)?.let {
+                                LensCorrection(it.k1, it.k2)
+                            },
+                            zoom,
+                            aspect,
+                            thermal
+                        )
+                    }
                 }
             pending.mkdirs()
             // The new record keeps how the photo was taken (gallery filters).

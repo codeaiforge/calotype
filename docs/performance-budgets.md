@@ -292,3 +292,11 @@ the CPU from the half-size lumas before the GPU merge ([sharp-tile-merge](tests/
 `calotype bench`, 12 × 12 MP, GPU merge, on a desktop shared with other builds: align + merge
 1.11 → 1.35 s (medians of four alternating runs), the weights 7–11 % of the CPU align in the same
 run. Expected on the Redmi: +0.1–0.15 s in the `merge` step for 12 frames; not yet measured there.
+
+### Performance hints and thermal state (#109)
+Each develop runs inside an Android performance hint session (ADPF) with the 4.5 s develop budget
+as its target, and each record's `thermal` gives the headroom (forecast 5 s), the thermal status
+and whether the session was on ([ADR-0028](adr/0028-performance-hints-for-develop.md)). The log
+line `CalotypeDevelop: develop: … ms; headroom …, thermal status …, hint session on|off` gives the
+same per develop. Six back-to-back shots with and without hints: [tests/thermal-hints.md](tests/thermal-hints.md)
+(to be measured on the phone).

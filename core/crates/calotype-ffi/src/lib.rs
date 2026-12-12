@@ -92,6 +92,35 @@ pub struct FrameMeta {
     pub metering_point: Option<Vec<f32>>,
 }
 
+/// The phone's thermal state just before a develop, for the record (#109).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ThermalReading {
+    /// `PowerManager.getThermalHeadroom(forecast_s)`; None or NaN when the phone does not say.
+    pub headroom: Option<f32>,
+    pub forecast_s: u8,
+    /// `PowerManager.getCurrentThermalStatus` by name: "none", "light", "moderate", …
+    pub status: String,
+    /// Whether a performance hint session covers the develop threads (ADR-0028).
+    pub hint_session: bool,
+}
+
+/// Kernel thread ids of the threads that develop runs on (rayon's pool), for Android's
+/// performance hint session (ADR-0028). Read from `/proc/thread-self`; empty where it is missing.
+#[uniffi::export]
+pub fn develop_thread_ids() -> Vec<i32> {
+    let mut ids: Vec<i32> = rayon::broadcast(|_| {
+        std::fs::read_link("/proc/thread-self")
+            .ok()
+            .and_then(|p| p.file_name()?.to_str()?.parse().ok())
+    })
+    .into_iter()
+    .flatten()
+    .collect();
+    ids.sort_unstable();
+    ids.dedup();
+    ids
+}
+
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DevelopResult {
     pub width: u32,
@@ -251,6 +280,7 @@ fn develop_frames(
         crop_zoom,
         max_side,
         aspect,
+        None,
     )
 }
 
@@ -262,6 +292,7 @@ fn develop_frames_late(
     crop_zoom: f32,
     max_side: Option<u32>,
     aspect: Option<PhotoAspect>,
+    thermal: Option<ThermalReading>,
 ) -> Result<DevelopResult, FfiError> {
     let settings = Settings {
         rotation_degrees,
@@ -285,6 +316,12 @@ fn develop_frames_late(
     if let Some(e) = late_error {
         return Err(e);
     }
+    dev.record.thermal = thermal.map(|t| calotype_pipeline::Thermal {
+        headroom: t.headroom.filter(|h| h.is_finite()),
+        forecast_s: t.forecast_s,
+        status: t.status,
+        hint_session: t.hint_session,
+    });
     // Downscaling and JPEG encoding are a step too: the record's times add up to the develop.
     let started = std::time::Instant::now();
     let longer = dev.image.width.max(dev.image.height);
@@ -459,7 +496,8 @@ impl CopiedFrames {
     /// 1/`crop_zoom` of the frame at its own pixel count (never upscaled), recorded as "crop".
     /// Re-developing passes the zoom the photo's record names.
     /// `aspect` crops the upright photo to the user's shape (#73); None keeps the sensor's.
-    #[uniffi::method(default(aspect))]
+    /// `thermal` is the phone's thermal state, written into the record as is (#109).
+    #[uniffi::method(default(aspect = None, thermal = None))]
     pub fn develop(
         &self,
         rotation_degrees: u16,
@@ -467,6 +505,7 @@ impl CopiedFrames {
         lens: Option<LensCorrection>,
         crop_zoom: f32,
         aspect: Option<PhotoAspect>,
+        thermal: Option<ThermalReading>,
     ) -> Result<DevelopResult, FfiError> {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
@@ -480,6 +519,7 @@ impl CopiedFrames {
             crop_zoom,
             None,
             aspect,
+            thermal,
         )
     }
 
@@ -987,6 +1027,15 @@ mod tests {
     }
 
     #[test]
+    fn develop_threads_are_named_by_kernel_id() {
+        let ids = develop_thread_ids();
+        if cfg!(target_os = "linux") {
+            assert_eq!(ids.len(), rayon::current_num_threads(), "one per worker");
+            assert!(ids.iter().all(|&t| t > 0));
+        }
+    }
+
+    #[test]
     fn develops_to_a_jpeg_and_a_non_generative_record() {
         let spec = BurstSpec {
             width: 96,
@@ -1040,12 +1089,13 @@ mod tests {
         };
         let rec: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, ready(Some(ml.clone())), None, 1.0, None)
+                .develop(90, ready(Some(ml.clone())), None, 1.0, None, None)
                 .unwrap()
                 .record_json,
         )
         .unwrap();
         assert_eq!(rec["ml_models"][0]["version"], "v1");
+        assert!(rec["thermal"].is_null(), "no reading, none recorded");
         let names = |r: &serde_json::Value| -> Vec<String> {
             r["steps"]
                 .as_array()
@@ -1059,7 +1109,19 @@ mod tests {
         let lens = Some(LensCorrection { k1: -0.1, k2: 0.0 });
         let straight: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, ready(Some(ml.clone())), lens, 1.0, None)
+                .develop(
+                    90,
+                    ready(Some(ml.clone())),
+                    lens,
+                    1.0,
+                    None,
+                    Some(ThermalReading {
+                        headroom: Some(f32::NAN),
+                        forecast_s: 5,
+                        status: "light".into(),
+                        hint_session: true,
+                    }),
+                )
                 .unwrap()
                 .record_json,
         )
@@ -1071,6 +1133,17 @@ mod tests {
             .find(|s| s["name"] == "lens_correct")
             .unwrap();
         assert!((step["params"]["k1"].as_f64().unwrap() + 0.1).abs() < 1e-6);
+        // The thermal reading is recorded as given; a NaN headroom is recorded as unknown.
+        let thermal = &straight["thermal"];
+        assert!(thermal["headroom"].is_null());
+        assert_eq!(
+            (
+                &thermal["status"],
+                &thermal["forecast_s"],
+                &thermal["hint_session"]
+            ),
+            (&"light".into(), &5.into(), &true.into())
+        );
         assert_eq!(rec["generative"], false);
         let bad = MlInputs {
             skin: vec![0.0; 3],
@@ -1078,7 +1151,7 @@ mod tests {
         };
         assert!(
             copied
-                .develop(90, ready(Some(bad)), None, 1.0, None)
+                .develop(90, ready(Some(bad)), None, 1.0, None, None)
                 .is_err()
         );
         let b = copied.develop_single(1, 90, 1.0, 40, None).unwrap();
@@ -1087,8 +1160,12 @@ mod tests {
         assert_eq!(rec["frames_merged"], 1);
         assert!(copied.develop_single(3, 90, 1.0, 40, None).is_err());
         // Zoom: the JPEG is the centre crop at its own size, and the record says so.
-        let full = copied.develop(90, ready(None), None, 1.0, None).unwrap();
-        let zoomed = copied.develop(90, ready(None), None, 2.0, None).unwrap();
+        let full = copied
+            .develop(90, ready(None), None, 1.0, None, None)
+            .unwrap();
+        let zoomed = copied
+            .develop(90, ready(None), None, 2.0, None, None)
+            .unwrap();
         assert_eq!(
             (zoomed.width * 2, zoomed.height * 2),
             (full.width, full.height)
@@ -1107,7 +1184,9 @@ mod tests {
         // #73: the chosen shape is cropped from the upright photo and recorded; the "before"
         // gets the same shape, so the review's comparison lines up.
         let square = Some(PhotoAspect { long: 1, short: 1 });
-        let sq = copied.develop(90, ready(None), None, 1.0, square).unwrap();
+        let sq = copied
+            .develop(90, ready(None), None, 1.0, square, None)
+            .unwrap();
         assert_eq!((sq.width, sq.height), (64, 64));
         let rec: serde_json::Value = serde_json::from_str(&sq.record_json).unwrap();
         let crop = rec["steps"]
@@ -1123,7 +1202,7 @@ mod tests {
         let bad_shape = Some(PhotoAspect { long: 0, short: 9 });
         assert!(
             copied
-                .develop(90, ready(None), None, 1.0, bad_shape)
+                .develop(90, ready(None), None, 1.0, bad_shape, None)
                 .is_err()
         );
     }
