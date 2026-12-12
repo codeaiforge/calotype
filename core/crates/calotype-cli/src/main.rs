@@ -198,11 +198,14 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
         let t = Instant::now();
         let offsets = b.align_burst(&lumas, 0, &calotype_align::AlignParams::default());
         let align_ms = t.elapsed().as_secs_f64() * 1e3;
+        // Merge time includes the sharpness weights (CPU), as in the pipeline's merge step.
         let t = Instant::now();
-        let m = b.merge(&burst, 0, &offsets, &params);
+        let sharp = calotype_merge::sharpness_weights(&lumas, 0, &offsets, &params);
+        let sharp_ms = t.elapsed().as_secs_f64() * 1e3;
+        let m = b.merge(&burst, 0, &offsets, &sharp, &params);
         let merge_ms = t.elapsed().as_secs_f64() * 1e3;
         println!(
-            "{:<48} align {align_ms:>8.0} ms   merge {merge_ms:>8.0} ms   total {:>8.0} ms   effective frames {:.2}",
+            "{:<48} align {align_ms:>8.0} ms   merge {merge_ms:>8.0} ms (sharpness weights {sharp_ms:.0} ms)   total {:>8.0} ms   effective frames {:.2}",
             b.name(),
             align_ms + merge_ms,
             m.effective_frames

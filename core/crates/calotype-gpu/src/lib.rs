@@ -36,6 +36,7 @@ pub trait Backend: Send + Sync {
         frames: &[RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
+        sharp: &[Vec<f32>],
         params: &MergeParams,
     ) -> MergedRaw;
 }
@@ -60,11 +61,12 @@ impl Backend for CpuBackend {
         frames: &[RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
+        sharp: &[Vec<f32>],
         params: &MergeParams,
     ) -> MergedRaw {
         // One normalised frame at a time.
         let frame = |i: usize| Cow::Owned(frames[i].normalized());
-        calotype_merge::merge(&frame, reference, offsets, params)
+        calotype_merge::merge(&frame, reference, offsets, sharp, params)
     }
 }
 
@@ -162,7 +164,16 @@ pub fn select() -> (Box<dyn Backend>, GpuReport) {
 }
 
 /// A small fixed burst used by the self-test and the parity test.
-pub fn self_test_burst() -> (Vec<RawFrame>, Vec<TileOffsets>, MergeParams) {
+pub struct SelfTestBurst {
+    pub frames: Vec<RawFrame>,
+    pub offsets: Vec<TileOffsets>,
+    /// Per-tile sharpness weights; one frame is blurred so they are not all 1.
+    pub sharp: Vec<Vec<f32>>,
+    pub params: MergeParams,
+}
+
+/// See [`SelfTestBurst`].
+pub fn self_test_burst() -> SelfTestBurst {
     use calotype_image::Cfa;
     use calotype_image::synth::{self, BurstSpec, Waves};
     let spec = BurstSpec {
@@ -176,10 +187,34 @@ pub fn self_test_burst() -> (Vec<RawFrame>, Vec<TileOffsets>, MergeParams) {
         seed: 42,
         moving_square: true,
     };
-    let (frames, _) = synth::burst(&Waves::new(4), &spec);
+    let (mut frames, _) = synth::burst(&Waves::new(4), &spec);
+    blur_box3(&mut frames[2]);
     let lumas: Vec<_> = frames.iter().map(RawFrame::luma_half).collect();
     let offsets = calotype_align::align_burst(&lumas, 0, &AlignParams::default());
-    (frames, offsets, MergeParams::with_noise(spec.noise))
+    let params = MergeParams::with_noise(spec.noise);
+    let sharp = calotype_merge::sharpness_weights(&lumas, 0, &offsets, &params);
+    SelfTestBurst {
+        frames,
+        offsets,
+        sharp,
+        params,
+    }
+}
+
+/// Softens a frame (3×3 box over same-colour sites), standing in for a blurred burst frame.
+fn blur_box3(f: &mut RawFrame) {
+    let src = f.data.clone();
+    for y in 0..src.height {
+        for x in 0..src.width {
+            let mut s = 0u32;
+            for j in [-2isize, 0, 2] {
+                for i in [-2isize, 0, 2] {
+                    s += u32::from(src.get_clamped(x as isize + i, y as isize + j));
+                }
+            }
+            f.data.data[y * src.width + x] = (s / 9) as u16;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -204,9 +239,13 @@ mod tests {
                 return;
             }
         };
-        let (burst, offsets, params) = self_test_burst();
-        let cpu = CpuBackend.merge(&burst, 0, &offsets, &params);
-        let g = gpu.merge(&burst, 0, &offsets, &params);
+        let b = self_test_burst();
+        assert!(
+            b.sharp[2].iter().any(|&w| w < 0.9),
+            "the blurred frame should lose weight somewhere"
+        );
+        let cpu = CpuBackend.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params);
+        let g = gpu.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params);
         let err = max_rel_error(&g.data.data, &cpu.data.data);
         eprintln!("{}: max rel. error {err:.2e}", gpu.name());
         assert!(err < MAX_REL_ERROR, "GPU differs from CPU: {err:.2e}");
@@ -220,8 +259,9 @@ mod tests {
             eprintln!("SKIPPED: no GPU adapter");
             return;
         };
-        let (burst, cpu, _) = self_test_burst();
-        let lumas: Vec<_> = burst.iter().map(RawFrame::luma_half).collect();
+        let b = self_test_burst();
+        let cpu = b.offsets;
+        let lumas: Vec<_> = b.frames.iter().map(RawFrame::luma_half).collect();
         let g = gpu.align_burst(&lumas, 0, &AlignParams::default());
         let px = max_offset_diff(&g, &cpu);
         eprintln!("{}: max offset difference {px:.2e} px", gpu.name());

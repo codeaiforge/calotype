@@ -285,3 +285,10 @@ fills the thumbnail slot with a progress ring (Figma screen 7) while the photo d
 | After | 390–499 ms, median 404 ms: budget ≤ 500 ms, met |
 
 Copying the frames out of the camera buffers is most of it (~350 ms); the preview takes tens of ms.
+
+### Desktop, 2026-12-12 (#101, sharpness weights in the merge)
+The merge now weights each frame's tiles by their sharpness relative to the reference, computed on
+the CPU from the half-size lumas before the GPU merge ([sharp-tile-merge](tests/sharp-tile-merge.md)).
+`calotype bench`, 12 × 12 MP, GPU merge, on a desktop shared with other builds: align + merge
+1.11 → 1.35 s (medians of four alternating runs), the weights 7–11 % of the CPU align in the same
+run. Expected on the Redmi: +0.1–0.15 s in the `merge` step for 12 frames; not yet measured there.

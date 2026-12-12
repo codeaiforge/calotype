@@ -28,7 +28,8 @@ struct Params {
 @group(0) @binding(1) var<storage, read> ref_q: array<vec4<f32>>;
 // The frame as uploaded: RAW16, two samples per u32, a raw row is 2 * w samples.
 @group(0) @binding(2) var<storage, read> frame_raw: array<u32>;
-@group(0) @binding(3) var<storage, read> offsets: array<vec2<f32>>;
+// Per tile: the offset (xy) and the frame's sharpness weight (z), calotype_merge::sharpness_weights.
+@group(0) @binding(3) var<storage, read> offsets: array<vec4<f32>>;
 @group(0) @binding(4) var<storage, read_write> warped: array<vec4<f32>>;
 @group(0) @binding(5) var<storage, read_write> acc: array<vec4<f32>>;
 @group(0) @binding(6) var<storage, read_write> wsum: array<f32>;
@@ -37,14 +38,14 @@ struct Params {
 @group(0) @binding(7) var<storage, read_write> ref_l: array<f32>;
 @group(0) @binding(8) var<storage, read_write> warped_l: array<f32>;
 
-fn tile_at(tx: i32, ty: i32) -> vec2<f32> {
+fn tile_at(tx: i32, ty: i32) -> vec4<f32> {
     let x = clamp(tx, 0, i32(P.tiles_x) - 1);
     let y = clamp(ty, 0, i32(P.tiles_y) - 1);
     return offsets[u32(y) * P.tiles_x + u32(x)];
 }
 
-// calotype_align::TileOffsets::at
-fn offset_at(x: f32, y: f32) -> vec2<f32> {
+// calotype_align::TileOffsets::at (xy) and calotype_merge::tile_value_at (z)
+fn offset_at(x: f32, y: f32) -> vec4<f32> {
     let t = f32(P.tile);
     let gx = (x + 0.5) / t - 0.5;
     let gy = (y + 0.5) / t - 0.5;
@@ -127,13 +128,13 @@ fn warp(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     let x = f32(id.x);
     let y = f32(id.y);
-    let o = offset_at(x, y);
+    let o = offset_at(x, y).xy;
     let v = bilinear(x + o.x, y + o.y);
     warped[id.y * P.w + id.x] = v;
     warped_l[id.y * P.w + id.x] = luma(v);
 }
 
-// calotype_merge::robust_weights + accumulation
+// calotype_merge::robust_weights (times the sharpness weight) + accumulation
 @compute @workgroup_size(8, 8)
 fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
     if (id.x >= P.w || id.y >= P.h) {
@@ -152,7 +153,8 @@ fn accumulate(@builtin(global_invocation_id) id: vec3<u32>) {
     let level = max(ref_l[k], 0.0);
     let v = max((P.noise_s * level + P.noise_o) * 0.5, 1e-10);
     let r = sq / 9.0 / v;
-    let wt = clamp((P.zero_above - r) / (P.zero_above - P.full_below), 0.0, 1.0);
+    let robust = clamp((P.zero_above - r) / (P.zero_above - P.full_below), 0.0, 1.0);
+    let wt = robust * offset_at(f32(id.x), f32(id.y)).z;
     acc[k] += wt * warped[k];
     wsum[k] += wt;
 }

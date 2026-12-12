@@ -266,10 +266,10 @@ impl WgpuBackend {
     /// Runs the merge on a fixed small burst on both backends. Ok(max relative error) when
     /// the GPU matches; Err((error if measured, reason)) otherwise.
     pub fn self_test(&self) -> Result<f32, (Option<f32>, String)> {
-        let (burst, offsets, params) = self_test_burst();
-        let cpu = CpuBackend.merge(&burst, 0, &offsets, &params);
+        let b = self_test_burst();
+        let cpu = CpuBackend.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params);
         let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            self.merge(&burst, 0, &offsets, &params)
+            self.merge(&b.frames, 0, &b.offsets, &b.sharp, &b.params)
         }))
         .map_err(|_| (None, "GPU merge panicked".to_string()))?;
         let err = max_rel_error(&gpu.data.data, &cpu.data.data);
@@ -535,8 +535,23 @@ impl Backend for WgpuBackend {
         frames: &[RawFrame],
         reference: usize,
         offsets: &[TileOffsets],
+        sharp: &[Vec<f32>],
         params: &MergeParams,
     ) -> MergedRaw {
+        assert_eq!(
+            sharp.len(),
+            offsets.len(),
+            "one set of sharpness weights per frame"
+        );
+        // Per tile: offset and sharpness weight, as one vec4 (merge.wgsl `offsets`).
+        let tiles = |i: usize| -> Vec<[f32; 4]> {
+            offsets[i]
+                .offsets
+                .iter()
+                .zip(&sharp[i])
+                .map(|(&[dx, dy], &s)| [dx, dy, s, 0.0])
+                .collect()
+        };
         let (w, h) = (
             frames[reference].data.width / 2,
             frames[reference].data.height / 2,
@@ -655,7 +670,7 @@ impl Backend for WgpuBackend {
         let ubuf = params_buf(&offsets[reference], &frames[reference]);
         let ob = self.storage(
             "offsets",
-            bytemuck::cast_slice(&offsets[reference].offsets),
+            bytemuck::cast_slice(&tiles(reference)),
             wgpu::BufferUsages::empty(),
         );
         let bg_ref = bind(&ubuf, &ref_buf, &ob);
@@ -669,7 +684,7 @@ impl Backend for WgpuBackend {
             let raw = upload(&frames[i]);
             let ob = self.storage(
                 "offsets",
-                bytemuck::cast_slice(&o.offsets),
+                bytemuck::cast_slice(&tiles(i)),
                 wgpu::BufferUsages::empty(),
             );
             let bg = bind(&ubuf, &raw, &ob);

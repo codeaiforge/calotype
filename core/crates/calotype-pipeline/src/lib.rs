@@ -432,15 +432,23 @@ pub fn develop_late(
                     }),
                 )
             });
-            // Only alignment needs the lumas; free them before merge allocates.
-            drop(lumas);
-            let merged = rec.step("merge", || {
-                let m = be.merge(burst, r, &offsets, &MergeParams::with_noise(noise));
+            let merged = rec.step("merge", move || {
+                let params = MergeParams::with_noise(noise);
+                let sharp = calotype_merge::sharpness_weights(&lumas, r, &offsets, &params);
+                // Only alignment and the sharpness weights need the lumas; free them before
+                // merge allocates.
+                drop(lumas);
+                let m = be.merge(burst, r, &offsets, &sharp, &params);
                 let p = json!({
-                    "method": "robust spatial weights",
+                    "method": "robust spatial weights × per-tile sharpness relative to the reference",
                     "backend": be.name(),
                     "noise_model": noise,
                     "noise_source": if burst[r].noise.is_some() { "dng_noise_profile" } else { "estimated" },
+                    "sharpness_power": params.sharpness_power,
+                    "sharpness_weights": calotype_merge::mean_weights(&sharp)
+                        .iter()
+                        .map(|&w| (f64::from(w) * 1000.0).round() / 1000.0)
+                        .collect::<Vec<_>>(),
                     "effective_frames": m.effective_frames,
                 });
                 (m, p)
@@ -832,6 +840,11 @@ mod tests {
             ]
         );
         assert_eq!(d.record.frames_merged, 3);
+        // #101: one sharpness weight per merged frame, the reference's 1.
+        let merge = &d.record.steps[3].params;
+        let weights = merge["sharpness_weights"].as_array().expect("weights");
+        assert_eq!(weights.len(), 3);
+        assert!(weights.iter().any(|w| w.as_f64() == Some(1.0)));
     }
 
     /// ADR-0008: a zoomed photo is the centre of the frame at its own pixel count, recorded.

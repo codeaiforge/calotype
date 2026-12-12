@@ -21,11 +21,15 @@ fn bench(c: &mut Criterion) {
     group.sample_size(10);
     for b in &backends {
         let offsets = b.align_burst(&lumas, 0, &AlignParams::default());
+        let sharp = calotype_merge::sharpness_weights(&lumas, 0, &offsets, &params);
+        group.bench_function(format!("sharpness_weights/{}", b.name()), |bn| {
+            bn.iter(|| calotype_merge::sharpness_weights(&lumas, 0, &offsets, &params))
+        });
         group.bench_function(format!("align/{}", b.name()), |bn| {
             bn.iter(|| b.align_burst(&lumas, 0, &AlignParams::default()))
         });
         group.bench_function(format!("merge/{}", b.name()), |bn| {
-            bn.iter(|| b.merge(&frames, 0, &offsets, &params))
+            bn.iter(|| b.merge(&frames, 0, &offsets, &sharp, &params))
         });
     }
     group.finish();
