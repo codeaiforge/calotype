@@ -9,7 +9,7 @@ Measured with CamProbe (`tools/camprobe`), 2026-12-08.
 | Ultra-wide (id 2, hidden) | Opens directly; 8 MP; 1.65 mm on a 3.66 × 2.74 mm sensor (16 mm equivalent, 0.66× the main 24 mm); RAW + burst; lens distortion metadata all zeros → needs in-app calibration. Missing from `cameraIdList` and from every logical camera's physical ids: the app finds it by probing ids 0–9 |
 | Macro (id 3, hidden) | 2 MP fixed focus → replace with main-camera crop + super-resolution |
 | Logical (id 4) | main + ultra-wide; not needed |
-| 108 MP | Only via Xiaomi vendor stream config (JPEG/YUV, not RAW); not exposed to apps |
+| 108 MP | Only via Xiaomi vendor stream config (JPEG/YUV, not RAW); not exposed to apps. Rechecked 2026-12-12: no ULTRA_HIGH_RESOLUTION_SENSOR capability, no maximum-resolution pixel mode or 12000×9000 size in `dumpsys media.camera`; `vendor.camera.aux.packagelist` allows only Xiaomi test apps (cameratest, factory.mmi, runin), so the HAL gates by package name. Not reachable without root |
 | Known stock-app weaknesses | Soft 3× crop zoom, smeared faces indoors (long ~70 ms exposure + heavy NR + face smoothing) |
 
 ## Consequences for Calotype
