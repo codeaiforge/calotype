@@ -28,7 +28,7 @@ The Screens page also holds the designer's [Decisions — library, interactions,
 | 7 | [After the shutter](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-80) | viewfinder (after shutter) |
 | 7b | [Next shot waits for memory](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=63-510) | viewfinder (after shutter, ADR-0031) |
 | 8 | [Photos](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-104) | gallery |
-| 9 | [Settings (390×960)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-166) | settings |
+| 9 | [Settings (390×1051)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=6-166) | settings |
 | 10 | [Heat + storage](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=7-95) | viewfinder (alerts) |
 | 11 | [Camera access off](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=7-117) | onboarding (camera denied) |
 | 12 | [Re-develop kept photos](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=7-130) | redevelop |
@@ -62,7 +62,7 @@ The Screens page also holds the designer's [Decisions — library, interactions,
 | 40 | [Calotype Pro (one-time unlock)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=39-686) | pro |
 | 41 | [Video recording (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-454) | viewfinder (video) |
 | 42 | [Quick Settings tile + home widget (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-559) | system |
-| 43 | [How Calotype works (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-598) | help |
+| 43 | [How Calotype works](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-598) | help |
 | 44 | [Assist voice & haptics (later)](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=40-619) | assist (voice settings) |
 
 ## Components

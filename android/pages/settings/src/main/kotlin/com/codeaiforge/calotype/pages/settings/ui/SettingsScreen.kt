@@ -34,7 +34,7 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * Capture, "Keep raw frames for re-developing" shows the chosen period and opens Storage (screen 28);
  * "Save RAW with every photo" and "Processing" arrive with their features, as do the Content
  * Credentials switch and "Online features". "Location in photos" shows On or Off: off, it opens the
- * explanation (screen 18); on, a tap turns it off.
+ * explanation (screen 18); on, a tap turns it off. Help opens How Calotype works (screen 43).
  */
 @Composable
 fun SettingsScreen(
@@ -48,6 +48,7 @@ fun SettingsScreen(
     accessibility: Accessibility? = null,
     onAccessibilityChange: (Accessibility) -> Unit = {},
     location: LocationRow = LocationRow(on = false) {},
+    onHelp: () -> Unit = {},
     onHardware: (() -> Unit)? = null
 ) {
     Column(
@@ -92,6 +93,7 @@ fun SettingsScreen(
             HorizontalDivider(color = CalotypeColor.Surface5)
             LinkRow("Location in photos", null, if (location.on) "On" else "Off", location.onClick)
         }
+        Section("Help") { LinkRow("How Calotype works", "Plain answers about your photos", "Open", onHelp) }
         // Debug builds only (ADR-0029); not in Figma.
         onHardware?.let { Section("Developer") { LinkRow("Hardware", "What this phone offers", "Open", it) } }
     }

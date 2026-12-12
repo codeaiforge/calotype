@@ -7,7 +7,7 @@ FSD organises code by **layers** (how broad a responsibility is), **slices** (bu
 | Layer | Gradle path | Holds | Example slices |
 |---|---|---|---|
 | **app** | `:app` | Application, DI graph, navigation host, theme, global providers | — |
-| **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, trash, storage, settings, onboarding, legal, calibration, redevelop, assist, hardware (debug only) |
+| **pages** | `:pages:<slice>` | One screen = one slice; composes widgets & features | viewfinder, review, gallery, trash, storage, settings, onboarding, legal, calibration, redevelop, assist, help, hardware (debug only) |
 | **widgets** | `:widgets:<slice>` | Large self-contained UI blocks reused across pages | shutter-bar, lens-switcher, mode-strip, exposure-readout, frame-meter, processing-card, photo-record, compare-slider |
 | **features** | `:features:<slice>` | One user action with business value | capture-photo, switch-lens, toggle-overlays, manual-exposure, redevelop-photo, calibrate-lens, share-with-credentials, edit-in-another-app, describe-scene, manage-storage, grant-permissions |
 | **entities** | `:entities:<slice>` | Business objects + their state & small UI | photo, burst, lens, camera-session, processing-record, overlay-settings, consent |
@@ -65,3 +65,4 @@ Everything outside `api/` is `internal`. Module visibility plus the Konsist rule
 | 39 Edit in another app | review, viewer (sheet) | — | edit-in-another-app | photo |
 | 32 Self-timer countdown | viewfinder (timer) | shutter-bar | capture-photo | camera-session |
 | 33 Photo options | viewfinder (sheet) | — | capture-photo, redevelop-photo | camera-session, processing-record |
+| 43 How Calotype works | help (from Settings › Help) | — | — | — |

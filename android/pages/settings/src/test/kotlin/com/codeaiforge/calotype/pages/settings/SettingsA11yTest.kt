@@ -78,6 +78,15 @@ class SettingsA11yTest {
     }
 
     @Test
+    fun help_opens_how_calotype_works() {
+        var opened = false
+        compose.setContent { CalotypeTheme { SettingsScreen(true, {}, onBack = {}, onHelp = { opened = true }) } }
+        compose.onNodeWithText("How Calotype works").performScrollTo().assertHasClickAction()
+            .assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(opened)
+    }
+
+    @Test
     fun hardware_row_only_in_debug_builds() {
         var debug by mutableStateOf(false)
         var opened = false

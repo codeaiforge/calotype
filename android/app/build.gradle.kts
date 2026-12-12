@@ -23,6 +23,7 @@ dependencies {
     implementation(project(":pages:redevelop"))
     implementation(project(":pages:assist"))
     implementation(project(":pages:hardware"))
+    implementation(project(":pages:help"))
     implementation(project(":features:describe-scene"))
     implementation(project(":shared:config"))
     implementation(project(":shared:ui"))

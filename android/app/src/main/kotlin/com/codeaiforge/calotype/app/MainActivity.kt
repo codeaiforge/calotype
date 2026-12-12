@@ -20,6 +20,7 @@ import com.codeaiforge.calotype.pages.assist.api.AssistResultPage
 import com.codeaiforge.calotype.pages.calibration.api.CalibrationPage
 import com.codeaiforge.calotype.pages.gallery.api.GalleryPage
 import com.codeaiforge.calotype.pages.hardware.api.HardwarePage
+import com.codeaiforge.calotype.pages.help.api.HelpPage
 import com.codeaiforge.calotype.pages.legal.api.LegalPage
 import com.codeaiforge.calotype.pages.legal.api.LicencesPage
 import com.codeaiforge.calotype.pages.legal.api.LocationPage
@@ -80,18 +81,7 @@ class MainActivity : ComponentActivity() {
                     }
                     assist(nav)
                     library(nav)
-                    composable(SETTINGS) {
-                        SettingsPage(
-                            onBack = { nav.popBackStack() },
-                            onPrivacy = { nav.navigate(LEGAL) },
-                            onCalibrate = { nav.navigate(CALIBRATION) },
-                            onKeepRawFrames = { nav.navigate(STORAGE) },
-                            onLocation = { nav.navigate(LOCATION) },
-                            onHardware = if (debug) ({ nav.navigate(HARDWARE) }) else null
-                        )
-                    }
-                    if (debug) composable(HARDWARE) { HardwarePage(onBack = { nav.popBackStack() }) }
-                    composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
+                    settings(nav, debug)
                     composable(CALIBRATION) { CalibrationPage(onDone = { nav.popBackStack() }) }
                     composable(LEGAL) {
                         LegalPage(
@@ -114,6 +104,24 @@ class MainActivity : ComponentActivity() {
         StartScreen.Viewfinder -> if (readFlag(this, AssistSettings.START_IN_ASSIST, false)) ASSIST else VIEWFINDER
         StartScreen.FirstLaunch -> FIRST_LAUNCH
         StartScreen.CameraOff -> CAMERA_OFF
+    }
+
+    /** Settings (screen 9) and the pages it opens that nothing else does: Help (43), Location (18), Hardware. */
+    private fun NavGraphBuilder.settings(nav: NavHostController, debug: Boolean) {
+        composable(SETTINGS) {
+            SettingsPage(
+                onBack = { nav.popBackStack() },
+                onPrivacy = { nav.navigate(LEGAL) },
+                onCalibrate = { nav.navigate(CALIBRATION) },
+                onKeepRawFrames = { nav.navigate(STORAGE) },
+                onLocation = { nav.navigate(LOCATION) },
+                onHelp = { nav.navigate(HELP) },
+                onHardware = if (debug) ({ nav.navigate(HARDWARE) }) else null
+            )
+        }
+        if (debug) composable(HARDWARE) { HardwarePage(onBack = { nav.popBackStack() }) }
+        composable(HELP) { HelpPage(onBack = { nav.popBackStack() }) }
+        composable(LOCATION) { LocationPage(onDone = { nav.popBackStack() }) }
     }
 
     /** The library: Photos (screen 8), Recently deleted (27) and Storage (28). */
@@ -179,6 +187,7 @@ class MainActivity : ComponentActivity() {
         const val ASSIST_RESULT = "assist-result"
         const val NAME = "name"
         const val HARDWARE = "hardware"
+        const val HELP = "help"
         const val TAG = "CalotypeHardware"
     }
 }

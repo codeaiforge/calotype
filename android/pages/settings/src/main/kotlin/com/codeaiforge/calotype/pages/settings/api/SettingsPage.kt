@@ -28,6 +28,7 @@ fun SettingsPage(
     onCalibrate: () -> Unit = {},
     onKeepRawFrames: () -> Unit = {},
     onLocation: () -> Unit = {},
+    onHelp: () -> Unit = {},
     /** Debug builds pass it to show Developer › Hardware (ADR-0029). */
     onHardware: (() -> Unit)? = null
 ) {
@@ -67,6 +68,7 @@ fun SettingsPage(
                 onLocation()
             }
         },
+        onHelp = onHelp,
         onHardware = onHardware
     )
 }
