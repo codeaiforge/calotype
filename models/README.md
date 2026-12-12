@@ -13,7 +13,9 @@ Every model Calotype ships lives here, one folder per model, each with a **model
 | Version | the string written into `ProcessingRecord.ml_models` |
 
 Rules:
-- Inference runs on device through the LiteRT GPU delegate. NNAPI is deprecated and not used.
+- Inference runs on device through LiteRT: on the GPU by default, with an NPU → GPU → CPU fallback
+  ([ADR-0027](../docs/adr/0027-model-accelerator-npu-gpu-cpu.md)); the record's `purpose` names where
+  each model ran ("faces on gpu"). NNAPI is deprecated and not used.
 - No model may generate image content (ADR-0008). Models produce masks, illuminants, boxes, points and scores only.
 - Weights are stored in Git LFS.
 

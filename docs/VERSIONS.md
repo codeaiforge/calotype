@@ -14,7 +14,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 - **ABI: arm64-v8a only.** No 32-bit builds.
 - **Rust** stable, pinned in `core/rust-toolchain.toml`, targets `aarch64-linux-android` and the host. cargo-ndk builds `.so` files into `android/shared/native/src/main/jniLibs/arm64-v8a`; UniFFI generates the Kotlin bindings into `android/shared/native`.
 - **wgpu** backends Vulkan, then GLES; the CPU fallback is mandatory (ADR-0004).
-- **LiteRT** with the GPU delegate. NNAPI is deprecated: do not use it.
+- **LiteRT** on the GPU by default, NPU → GPU → CPU fallback (ADR-0027). NNAPI is deprecated: do not use it.
 - **Static analysis in CI:** ktlint, detekt, Konsist (FSD rules), clippy, rustfmt, cargo-deny.
 - When a pin cannot be met as written (renamed plugin, deprecated API), use the current equivalent and record why in an ADR.
 
@@ -70,6 +70,7 @@ services.gradle.org, Android SDK `repository2-3.xml`, GitHub releases API.
 | JUnit 4 | 4.13.2 | 2026-12-09 |
 | androidx.test.ext:junit | 1.3.0 | 2026-12-09 |
 | LiteRT (com.google.ai.edge.litert) | 2.4.1 | 2026-12-09 |
+| LiteRT NPU runtime for MediaTek (litert-npu-runtime-mediatek, same version as LiteRT; ADR-0027) | 2.4.1 | 2026-12-12 |
 | androidx.heifwriter:heifwriter (HEIC copies in Share options) | 1.2.0 | 2026-12-11 |
 | OSS licenses plugin | 0.13.0 | 2026-12-09 |
 | androidx.baselineprofile plugin | 1.5.0 | 2026-12-09 |

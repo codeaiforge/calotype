@@ -2,9 +2,6 @@
 package com.codeaiforge.calotype.shared.ml
 
 import android.content.Context
-import com.google.ai.edge.litert.Accelerator
-import com.google.ai.edge.litert.CompiledModel
-import com.google.ai.edge.litert.Environment
 
 /** What the models found: a skin probability mask covering the whole image, and faces. */
 class Analysis(val skinWidth: Int, val skinHeight: Int, val skin: FloatArray, val faces: List<Face>)
@@ -12,48 +9,47 @@ class Analysis(val skinWidth: Int, val skinHeight: Int, val skin: FloatArray, va
 /** A model as its card in models/ names it, for the processing record. */
 data class ModelCard(val name: String, val version: String, val purpose: String)
 
+internal const val SEGMENTER_FILE = "selfie_multiclass_256x256.tflite"
+internal const val DETECTOR_FILE = "blaze_face_short_range.tflite"
+internal const val SEGMENTER_INPUT = 256
+
+/** The segmenter's skin mask for [image], [SEGMENTER_INPUT]² (stretched, not letterboxed). */
+internal fun segment(model: LoadedModel, image: RgbImage): FloatArray =
+    skinProbability(model.run(toTensor(image, SEGMENTER_INPUT, letterbox = false).first)[0].readFloat())
+
+/** The faces BlazeFace finds in [image]. */
+internal fun detectFaces(model: LoadedModel, image: RgbImage): List<Face> {
+    val (tensor, placement) = toTensor(image, BlazeFaceShortRange.INPUT, letterbox = true)
+    val out = model.run(tensor)
+    // Outputs: regressors [1, 896, 16], then classificators [1, 896, 1].
+    return decodeFaces(out[0].readFloat(), out[1].readFloat(), placement)
+}
+
 /**
- * The on-device models (models/README.md), run through LiteRT on the GPU with a CPU fallback;
- * NNAPI is not used. Masks and boxes only (ADR-0008). Compiled once, then reused: create it on a
- * background thread and call [analyse] from that same thread.
+ * The on-device models (models/README.md), run through LiteRT on [PREFERRED_ACCELERATOR] with
+ * the fallbacks of [fallbackChain] (ADR-0027); NNAPI is not used. Masks and boxes only
+ * (ADR-0008). Compiled once, then reused: create it on a background thread and call [analyse]
+ * from that same thread.
  */
 class OnDeviceModels(context: Context) : AutoCloseable {
-    private val env = Environment.create()
-    private val options = CompiledModel.Options(Accelerator.GPU, Accelerator.CPU)
-    private val segmenter = CompiledModel.create(context.assets, SEGMENTER_FILE, options, env)
-    private val detector = CompiledModel.create(context.assets, DETECTOR_FILE, options, env)
-    private val segIn = segmenter.createInputBuffers()
-    private val segOut = segmenter.createOutputBuffers()
-    private val detIn = detector.createInputBuffers()
-    private val detOut = detector.createOutputBuffers()
+    private val runtime = ModelRuntime(context)
+    private val segmenter = runtime.load(SEGMENTER_FILE)
+    private val detector = runtime.load(DETECTOR_FILE)
 
-    fun analyse(image: RgbImage): Analysis {
-        val (segTensor, _) = toTensor(image, SEGMENTER_INPUT, letterbox = false)
-        segIn[0].writeFloat(segTensor)
-        segmenter.run(segIn, segOut)
-        val skin = skinProbability(segOut[0].readFloat())
+    /** The models' cards with where each one runs, for the processing record. */
+    val used: List<Pair<ModelCard, ModelAccelerator>> = cards.zip(listOf(segmenter.accelerator, detector.accelerator))
 
-        val (detTensor, placement) = toTensor(image, BlazeFaceShortRange.INPUT, letterbox = true)
-        detIn[0].writeFloat(detTensor)
-        detector.run(detIn, detOut)
-        // Outputs: regressors [1, 896, 16], then classificators [1, 896, 1].
-        val faces = decodeFaces(detOut[0].readFloat(), detOut[1].readFloat(), placement)
-        return Analysis(SEGMENTER_INPUT, SEGMENTER_INPUT, skin, faces)
-    }
+    fun analyse(image: RgbImage): Analysis =
+        Analysis(SEGMENTER_INPUT, SEGMENTER_INPUT, segment(segmenter, image), detectFaces(detector, image))
 
     override fun close() {
-        (segIn + segOut + detIn + detOut).forEach { it.close() }
         segmenter.close()
         detector.close()
-        env.close()
+        runtime.close()
     }
 
     companion object {
-        private const val SEGMENTER_FILE = "selfie_multiclass_256x256.tflite"
-        private const val DETECTOR_FILE = "blaze_face_short_range.tflite"
-        private const val SEGMENTER_INPUT = 256
-
-        /** Version strings from the model cards (models/…/README.md). */
+        /** Version strings from the model cards (models/…/README.md), in the order of [used]. */
         val cards =
             listOf(
                 ModelCard("mediapipe-selfie-multiclass-256", "mediapipe-selfie-multiclass-256-2023-05-10", "segmentation"),

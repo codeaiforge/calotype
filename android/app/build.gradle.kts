@@ -3,6 +3,12 @@ plugins {
     alias(libs.plugins.calotype.android.application)
 }
 
+android {
+    // LiteRT finds the MediaTek NPU dispatch by listing the app's native library folder, which
+    // holds files only when native libraries are extracted on install (ADR-0027).
+    packaging.jniLibs.useLegacyPackaging = true
+}
+
 dependencies {
     implementation(project(":pages:viewfinder"))
     implementation(project(":pages:review"))

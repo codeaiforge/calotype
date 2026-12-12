@@ -36,4 +36,7 @@ dependencies {
     implementation(project(":shared:native"))
     implementation(libs.litert)
     implementation(libs.litert.gpu)
+    // MediaTek NPU: LiteRT's dispatch and on-device compiler plugin (Apache-2.0, about 0.5 MB);
+    // they load the phone's own NeuroPilot libraries at run time (ADR-0027).
+    implementation(libs.litert.npu.mediatek)
 }

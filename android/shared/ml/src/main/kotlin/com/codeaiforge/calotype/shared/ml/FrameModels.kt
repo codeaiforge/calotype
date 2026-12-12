@@ -66,21 +66,27 @@ object FrameModels {
         val start = SystemClock.elapsedRealtime()
         val preview = frames.preview(PREVIEW_SIDE, rotation)
         val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
-        val found = synchronized(lock) { models(context).analyse(image) }
+        val (found, used) = synchronized(lock) { models(context).let { it.analyse(image) to it.used } }
         Log.i(
             TAG,
             "models found ${found.faces.size} faces (scores ${found.faces.map { "%.2f".format(it.score) }}) in " +
-                "${SystemClock.elapsedRealtime() - start} ms; skin max %.2f, share > 0.5 %.3f".format(
-                    found.skin.max(),
-                    found.skin.count { it > HALF }.toFloat() / found.skin.size
-                )
+                "${SystemClock.elapsedRealtime() - start} ms on ${used.map { it.second.label }}; " +
+                "skin max %.2f, share > 0.5 %.3f".format(found.skin.max(), found.skin.count { it > HALF }.toFloat() / found.skin.size)
         )
+        // Debug builds with the marker file only: after this photo, compare the accelerators (ADR-0027).
+        if (ModelBench.wanted(context)) {
+            CompletableFuture.runAsync {
+                synchronized(lock) {
+                    runCatching { ModelBench.run(context.applicationContext, image) }.onFailure { Log.w(TAG, "model bench failed", it) }
+                }
+            }
+        }
         MlInputs(
             skinWidth = found.skinWidth.toUInt(),
             skinHeight = found.skinHeight.toUInt(),
             skin = found.skin.toList(),
             faces = found.faces.map { FaceRect(it.x0, it.y0, it.x1, it.y1, it.score) },
-            models = OnDeviceModels.cards.map { ModelInfo(it.name, it.version, it.purpose) }
+            models = used.map { (card, accelerator) -> ModelInfo(card.name, card.version, recordedPurpose(card.purpose, accelerator)) }
         )
     } catch (
         @Suppress("TooGenericExceptionCaught") e: Exception

@@ -2,9 +2,6 @@
 package com.codeaiforge.calotype.shared.ml
 
 import android.content.Context
-import com.google.ai.edge.litert.Accelerator
-import com.google.ai.edge.litert.CompiledModel
-import com.google.ai.edge.litert.Environment
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.exp
@@ -101,38 +98,48 @@ private fun bilinear(image: RgbImage, fx: Float, fy: Float, ch: Int): Float {
     return top + (bottom - top) * (y - y0)
 }
 
+internal const val LANDMARKS_FILE = "face_landmarks_detector.tflite"
+internal const val BLENDSHAPES_FILE = "face_blendshapes.tflite"
+
+/** The 478 landmarks (x, y, z; x and y in crop pixels), or null if the model sees no face. */
+internal fun landmarks(model: LoadedModel, image: RgbImage, crop: FaceCrop): FloatArray? {
+    val out = model.run(cropTensor(image, crop))
+    val presence = 1f / (1f + exp(-out[1].readFloat()[0]))
+    return if (presence < MIN_PRESENCE) null else out[0].readFloat()
+}
+
+/** The expression model's input: the [SUBSET] of [points], in image pixels. */
+internal fun landmarkSubset(points: FloatArray, crop: FaceCrop): FloatArray {
+    val subset = FloatArray(SUBSET.size * 2)
+    SUBSET.forEachIndexed { i, k ->
+        val (x, y) = crop.toImage(points[k * XYZ], points[k * XYZ + 1])
+        subset[2 * i] = x
+        subset[2 * i + 1] = y
+    }
+    return subset
+}
+
+/** The 52 blendshape scores for a [landmarkSubset]. */
+internal fun blendshapeScores(model: LoadedModel, subset: FloatArray): FloatArray = model.run(subset)[0].readFloat()
+
 /**
  * Smiling and closed eyes for the faces BlazeFace found (models/face-landmarks and
  * models/face-expressions), for Assist's descriptions only: points and scores, nothing about
  * who someone is. Create and use it on one background thread.
  */
 class FaceExpressions(context: Context) : AutoCloseable {
-    private val env = Environment.create()
-    private val options = CompiledModel.Options(Accelerator.GPU, Accelerator.CPU)
-    private val landmarker = CompiledModel.create(context.assets, LANDMARKS_FILE, options, env)
-    private val blendshapes = CompiledModel.create(context.assets, BLENDSHAPES_FILE, options, env)
-    private val lmIn = landmarker.createInputBuffers()
-    private val lmOut = landmarker.createOutputBuffers()
-    private val bsIn = blendshapes.createInputBuffers()
-    private val bsOut = blendshapes.createOutputBuffers()
+    private val runtime = ModelRuntime(context)
+    private val landmarker = runtime.load(LANDMARKS_FILE)
+    private val blendshapes = runtime.load(BLENDSHAPES_FILE)
+
+    /** The models' cards with where each one runs. */
+    val used: List<Pair<ModelCard, ModelAccelerator>> = cards.zip(listOf(landmarker.accelerator, blendshapes.accelerator))
 
     /** The face's expression, or null if the landmark model sees no face in the crop. */
     fun of(image: RgbImage, face: Face): Expression? {
         val crop = FaceCrop.of(face, image.width, image.height)
-        lmIn[0].writeFloat(cropTensor(image, crop))
-        landmarker.run(lmIn, lmOut)
-        val presence = 1f / (1f + exp(-lmOut[1].readFloat()[0]))
-        if (presence < MIN_PRESENCE) return null
-        val points = lmOut[0].readFloat()
-        val subset = FloatArray(SUBSET.size * 2)
-        SUBSET.forEachIndexed { i, k ->
-            val (x, y) = crop.toImage(points[k * XYZ], points[k * XYZ + 1])
-            subset[2 * i] = x
-            subset[2 * i + 1] = y
-        }
-        bsIn[0].writeFloat(subset)
-        blendshapes.run(bsIn, bsOut)
-        val scores = bsOut[0].readFloat()
+        val points = landmarks(landmarker, image, crop) ?: return null
+        val scores = blendshapeScores(blendshapes, landmarkSubset(points, crop))
         return Expression(
             smile = (scores[MOUTH_SMILE_LEFT] + scores[MOUTH_SMILE_RIGHT]) * CENTRE,
             eyesClosed = minOf(scores[EYE_BLINK_LEFT], scores[EYE_BLINK_RIGHT])
@@ -140,17 +147,13 @@ class FaceExpressions(context: Context) : AutoCloseable {
     }
 
     override fun close() {
-        (lmIn + lmOut + bsIn + bsOut).forEach { it.close() }
         landmarker.close()
         blendshapes.close()
-        env.close()
+        runtime.close()
     }
 
     companion object {
-        private const val LANDMARKS_FILE = "face_landmarks_detector.tflite"
-        private const val BLENDSHAPES_FILE = "face_blendshapes.tflite"
-
-        /** Version strings from the model cards (models/…/README.md). */
+        /** Version strings from the model cards (models/…/README.md), in the order of [used]. */
         val cards =
             listOf(
                 ModelCard("mediapipe-face-mesh-v2", "mediapipe-face-mesh-v2-2022-09-15", "face landmarks (Assist)"),

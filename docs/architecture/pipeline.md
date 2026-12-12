@@ -47,7 +47,7 @@ pub struct ProcessingRecord {
     pub frames_merged: u8,
     pub exposure_ns: u64, pub iso: u32,
     pub steps: Vec<Step>,              // ordered, each with name, params, duration_ms
-    pub ml_models: Vec<ModelUse>,      // name, version, purpose (segmentation/wb/faces)
+    pub ml_models: Vec<ModelUse>,      // name, version, purpose + accelerator ("faces on gpu", ADR-0027)
     pub generative: bool,              // MUST be false; enforced by a test
     pub device: String,                // "Xiaomi 24094RAD4G"
 }
