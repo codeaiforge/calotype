@@ -42,7 +42,8 @@ enum Cmd {
         #[arg(long, default_value = "psnr,ssim", value_delimiter = ',')]
         metrics: Vec<String>,
     },
-    /// Time align + merge on a synthetic burst (default 12 × 12 MP) for each backend.
+    /// Time align (median of three runs) + merge on a synthetic burst (default 12 × 12 MP)
+    /// for each backend.
     Bench {
         #[arg(long, default_value_t = 12)]
         frames: usize,
@@ -220,9 +221,32 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
         }
     }
     for b in &backends {
-        let t = Instant::now();
-        let offsets = b.align_burst(&lumas, 0, &calotype_align::AlignParams::default());
-        let align_ms = t.elapsed().as_secs_f64() * 1e3;
+        // Align three times: the first run's time, and the median (the GPU's first run pays
+        // for its allocations), with the backend's own split of the last run.
+        let mut times = Vec::new();
+        let mut run = None;
+        for _ in 0..3 {
+            let t = Instant::now();
+            run = Some(b.align(&lumas, 0, &calotype_align::AlignParams::default()));
+            times.push(t.elapsed().as_secs_f64() * 1e3);
+        }
+        let run = run.expect("three runs");
+        let first_ms = times[0];
+        times.sort_by(f64::total_cmp);
+        let align_ms = times[1];
+        let split: Vec<String> = run
+            .timings_ms
+            .iter()
+            .map(|(k, v)| format!("{k} {v:.0}"))
+            .collect();
+        eprintln!(
+            "{}: aligned by {}, first run {first_ms:.0} ms{}{}",
+            b.name(),
+            run.backend,
+            if split.is_empty() { "" } else { "; last run: " },
+            split.join(", "),
+        );
+        let offsets = run.offsets;
         // Merge time includes the sharpness weights (CPU), as in the pipeline's merge step.
         let t = Instant::now();
         let sharp = calotype_merge::sharpness_weights(&lumas, 0, &offsets, &params);

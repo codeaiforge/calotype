@@ -3,8 +3,8 @@
 //!
 //! [`CpuBackend`] is the reference implementation (Rayon). [`WgpuBackend`] runs align and merge
 //! on the GPU (RAW16 uploaded and normalised there) and is only used after a start-up
-//! self-test shows its merge matches the CPU. The pipeline still aligns on the CPU: on the
-//! PowerVR BXM-8-256 the GPU kernels are slower (docs/performance-budgets.md, M6.1).
+//! self-test shows its merge matches the CPU; it aligns on the GPU too ([`ALIGN_ON_GPU`]) when a
+//! second self-test shows its alignment matches the CPU's (ADR-0033).
 //!
 //! NEON intrinsics are not hand-written: the CPU code relies on auto-vectorisation, so `unsafe`
 //! stays forbidden.
@@ -19,17 +19,33 @@ use calotype_merge::{MergeParams, MergedRaw};
 mod wgpu_backend;
 pub use wgpu_backend::WgpuBackend;
 
+/// An alignment, with what ran it.
+#[derive(Clone, Debug)]
+pub struct AlignRun {
+    pub offsets: Vec<TileOffsets>,
+    /// Which backend aligned ("cpu", "wgpu/Vulkan/<adapter>"): a GPU backend can align on the
+    /// CPU (see [`WgpuBackend`]).
+    pub backend: String,
+    /// Parts of the time, in ms, for the processing record (empty on the CPU).
+    pub timings_ms: Vec<(&'static str, f64)>,
+}
+
 /// The compute kernels the pipeline needs.
 pub trait Backend: Send + Sync {
     /// Short name for the processing record ("cpu", "wgpu/Vulkan/<adapter>").
     fn name(&self) -> String;
-    /// Aligns every luma plane of a burst to `lumas[reference]` (see [`calotype_align::align`]).
+    /// Aligns every luma plane of a burst to `lumas[reference]` (see
+    /// [`calotype_align::align_burst`]).
+    fn align(&self, lumas: &[Plane<f32>], reference: usize, params: &AlignParams) -> AlignRun;
+    /// [`Backend::align`]'s offsets.
     fn align_burst(
         &self,
         lumas: &[Plane<f32>],
         reference: usize,
         params: &AlignParams,
-    ) -> Vec<TileOffsets>;
+    ) -> Vec<TileOffsets> {
+        self.align(lumas, reference, params).offsets
+    }
     /// See [`calotype_merge::merge`], on [`RawFrame::normalized`] frames. By reference, so a
     /// caller can merge a subset of a burst without copying it.
     fn merge(
@@ -49,13 +65,12 @@ impl Backend for CpuBackend {
     fn name(&self) -> String {
         "cpu".into()
     }
-    fn align_burst(
-        &self,
-        lumas: &[Plane<f32>],
-        reference: usize,
-        params: &AlignParams,
-    ) -> Vec<TileOffsets> {
-        calotype_align::align_burst(lumas, reference, params)
+    fn align(&self, lumas: &[Plane<f32>], reference: usize, params: &AlignParams) -> AlignRun {
+        AlignRun {
+            offsets: calotype_align::align_burst(lumas, reference, params),
+            backend: self.name(),
+            timings_ms: Vec::new(),
+        }
     }
     fn merge(
         &self,
@@ -79,8 +94,12 @@ pub struct GpuReport {
     pub self_test_passed: bool,
     /// Largest relative difference GPU vs CPU in the self-test.
     pub max_rel_error: Option<f32>,
-    /// Why the GPU is not used, when it is not.
+    /// Why the GPU, or alignment on the GPU, is not used, when it is not.
     pub reason: Option<String>,
+    /// Whether alignment runs on the GPU too.
+    pub align_on_gpu: bool,
+    /// Largest offset difference GPU vs CPU in the alignment self-test, px.
+    pub align_max_diff_px: Option<f32>,
 }
 
 impl fmt::Display for GpuReport {
@@ -91,6 +110,11 @@ impl fmt::Display for GpuReport {
         }
         if let Some(e) = self.max_rel_error {
             write!(f, ", self-test max rel. error {e:.2e}")?;
+        }
+        let align = if self.align_on_gpu { "GPU" } else { "CPU" };
+        write!(f, ", align on the {align}")?;
+        if let Some(d) = self.align_max_diff_px {
+            write!(f, " (self-test {d:.1e} px)")?;
         }
         if let Some(r) = &self.reason {
             write!(f, " ({r})")?;
@@ -116,6 +140,10 @@ pub fn max_rel_error(a: &[f32], b: &[f32]) -> f32 {
 /// (sums are reduced in a different order, so they can differ by float rounding).
 pub const MAX_ALIGN_DIFF_PX: f32 = 0.05;
 
+/// Test threshold for alignment parity in the photo: a burst merged with the GPU's offsets
+/// against the same burst merged with the CPU's, PSNR in dB.
+pub const MIN_ALIGN_PARITY_PSNR_DB: f32 = 60.0;
+
 /// Largest per-tile offset difference between two alignments of the same burst.
 pub fn max_offset_diff(a: &[TileOffsets], b: &[TileOffsets]) -> f32 {
     a.iter()
@@ -126,17 +154,39 @@ pub fn max_offset_diff(a: &[TileOffsets], b: &[TileOffsets]) -> f32 {
         })
 }
 
-/// Picks the GPU when it initialises and passes the self-test, otherwise the CPU.
+/// Whether a GPU backend aligns on the GPU (after its alignment self-test passes). The
+/// environment variable `CALOTYPE_ALIGN` (`cpu` or `gpu`) overrides it, for A/B timing on a
+/// device. ADR-0033: on where the GPU aligns faster than the CPU on the reference phone.
+pub const ALIGN_ON_GPU: bool = true;
+
+/// Picks the GPU when it initialises and passes the self-test, otherwise the CPU. The GPU
+/// aligns too when [`ALIGN_ON_GPU`] (or `CALOTYPE_ALIGN`) asks for it and its alignment matches
+/// the CPU's on the self-test burst.
 pub fn select() -> (Box<dyn Backend>, GpuReport) {
     match WgpuBackend::new() {
-        Ok(gpu) => match gpu.self_test() {
+        Ok(mut gpu) => match gpu.self_test() {
             Ok(err) => {
+                let wanted = match std::env::var("CALOTYPE_ALIGN").as_deref() {
+                    Ok("cpu") => false,
+                    Ok("gpu") => true,
+                    _ => ALIGN_ON_GPU,
+                };
+                let (align_on_gpu, diff, why) = match gpu.align_self_test() {
+                    Ok(px) if !wanted => {
+                        (false, Some(px), Some("alignment kept on the CPU".into()))
+                    }
+                    Ok(px) => (true, Some(px), None),
+                    Err((px, why)) => (false, px, Some(why)),
+                };
+                gpu.align_on_gpu = align_on_gpu;
                 let report = GpuReport {
                     backend: gpu.name(),
                     adapter: Some(gpu.adapter_name().to_string()),
                     self_test_passed: true,
                     max_rel_error: Some(err),
-                    reason: None,
+                    reason: why,
+                    align_on_gpu,
+                    align_max_diff_px: diff,
                 };
                 (Box::new(gpu), report)
             }
@@ -147,6 +197,8 @@ pub fn select() -> (Box<dyn Backend>, GpuReport) {
                     self_test_passed: false,
                     max_rel_error: err,
                     reason: Some(why),
+                    align_on_gpu: false,
+                    align_max_diff_px: None,
                 };
                 (Box::new(CpuBackend), report)
             }
@@ -159,6 +211,8 @@ pub fn select() -> (Box<dyn Backend>, GpuReport) {
                 self_test_passed: false,
                 max_rel_error: None,
                 reason: Some(why),
+                align_on_gpu: false,
+                align_max_diff_px: None,
             },
         ),
     }
@@ -279,6 +333,56 @@ mod tests {
         let px = max_offset_diff(&g, &cpu);
         eprintln!("{}: max offset difference {px:.2e} px", gpu.name());
         assert!(px <= MAX_ALIGN_DIFF_PX, "GPU alignment differs by {px} px");
+    }
+
+    /// #111 parity on a larger handheld burst (hand shake, a moving square, noise; four pyramid
+    /// levels, border tiles, both search paths): the GPU's offsets match the CPU's within
+    /// [`MAX_ALIGN_DIFF_PX`], and the photo merged with them matches the CPU-aligned one.
+    #[test]
+    fn gpu_align_parity_on_a_burst() {
+        use calotype_image::synth::{self, BurstSpec, Waves};
+        use calotype_image::{Cfa, metrics};
+        let Ok(gpu) = WgpuBackend::new() else {
+            eprintln!("SKIPPED: no GPU adapter");
+            return;
+        };
+        let spec = BurstSpec {
+            width: 1000,
+            height: 760,
+            frames: 6,
+            cfa: Cfa::Rggb,
+            max_shift: 10.0,
+            exposure: 0.6,
+            noise: [0.002, 0.0004],
+            seed: 7,
+            moving_square: true,
+        };
+        let (frames, _) = synth::burst(&Waves::new(11), &spec);
+        let lumas: Vec<_> = frames.iter().map(RawFrame::luma_half).collect();
+        let params = AlignParams::default();
+        let reference = 2;
+        let cpu = CpuBackend.align(&lumas, reference, &params);
+        let g = gpu.align(&lumas, reference, &params);
+        assert_eq!(g.backend, gpu.name(), "aligned on the GPU");
+        let px = max_offset_diff(&g.offsets, &cpu.offsets);
+        let mp = MergeParams::with_noise(spec.noise);
+        let merged = |o: &[TileOffsets]| {
+            let sharp = calotype_merge::sharpness_weights(&lumas, reference, o, &mp);
+            CpuBackend.merge(
+                &frames.iter().collect::<Vec<_>>(),
+                reference,
+                o,
+                &sharp,
+                &mp,
+            )
+        };
+        let db = metrics::psnr(&merged(&g.offsets).data, &merged(&cpu.offsets).data);
+        eprintln!(
+            "{}: max offset difference {px:.2e} px, merged PSNR {db:.1} dB",
+            gpu.name()
+        );
+        assert!(px <= MAX_ALIGN_DIFF_PX, "GPU alignment differs by {px} px");
+        assert!(db >= MIN_ALIGN_PARITY_PSNR_DB, "merged PSNR {db} dB");
     }
 }
 

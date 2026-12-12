@@ -358,3 +358,45 @@ photos are pending); the first shot is always taken. Queued shots do not stack t
 at a time, frames copied only when their turn comes), so the per-develop peak is the number that
 matters ([ADR-0031](adr/0031-next-shot-when-memory-allows.md)). A wait logs
 `CalotypeCapture: capture: next shot waits for memory (N MB to spare, a develop needs 700 MB)`.
+
+### Desktop, 2026-12-12 (#111, align on the GPU)
+The alignment kernels were rebuilt for a GPU that reads storage buffers slowly
+([ADR-0033](adr/0033-align-on-the-gpu.md)): one workgroup per tile reads each sample once into
+workgroup memory (~1.2–1.7 k buffer reads per finest-level tile instead of ~22 k), the coarser
+level's median is found on the GPU, each frame is one submission, and the offsets are read back
+once per burst. `calotype bench` (release, synthetic 4000×3000 burst, align = median of three runs),
+on a desktop shared with other builds (load 8–16 on 20 threads); the adapter picked with
+`VK_DRIVER_FILES`.
+
+| Align, 12 frames | Before (M6.1 kernels) | After | CPU, same run |
+|---|---|---|---|
+| GTX 1060 (Vulkan) | 534 ms | 69 ms | 220–435 ms |
+| UHD 630 iGPU (Vulkan, Mesa) | 1,792 ms | 427 ms | 186–252 ms |
+
+| Align, 3 frames | GPU | CPU, same run |
+|---|---|---|
+| GTX 1060 | 21 ms | 53 ms |
+| UHD 630 iGPU | 98 ms | 56 ms |
+
+Criterion `align_merge` (2 MP synthetic burst, GTX 1060): align 3 frames 12.9 ms CPU, 3.1 ms GPU;
+12 frames 44.9 ms CPU, 11.7 ms GPU.
+
+What the iGPU taught, kept in the kernels: workgroup memory 8 → 10.6 KB nearly doubled the time
+(fewer workgroups resident), so pixel counts are worked out rather than summed (~6.6 KB now);
+serial picks and 64-term sums per invocation in the refinement cost more than the work itself
+(two-level sums: refinement 300 → ~100 ms); a radius-2 fast path with five frame samples held in
+registers cut the level-0 search by a quarter. Parity: within 2.2e-5 px of the CPU, merged photo
+149–150 dB PSNR against the CPU-aligned one (`gpu_align_parity_on_a_burst`, lavapipe in CI).
+
+The `align` record step now names the backend that aligned and, on the GPU, splits its time:
+`upload` (lumas into GPU memory), `encode_submit` (some drivers run the work inside submit),
+`gpu_wait` and `total`, in ms.
+
+**To measure on the Redmi** (GPU alignment is on by default, behind its self-test; the constant
+`calotype_gpu::ALIGN_ON_GPU` turns it off if the phone does not show a win):
+- `align` step and develop total for 3- and 12-frame bursts against today's CPU numbers (align
+  1.5–1.7 s, develop 4.3–5.7 s for 12 frames), and the `models` step: the models (LiteRT, GPU)
+  now share the GPU with align.
+- `calotype bench --frames 12` and `--frames 3` built for arm64 and run over adb (as in M6.1): the
+  CPU and GPU lines come from the same run, the GPU line with its time split.
+- The capability report's `align on the GPU (self-test … px)`.

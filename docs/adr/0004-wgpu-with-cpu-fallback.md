@@ -28,3 +28,5 @@ _None recorded._
 - Running the GPU is decided per kernel by measurement. The GPU alignment kernels match the CPU
   but are about 4× slower on this GPU, so alignment stays on the CPU there
   (docs/performance-budgets.md, M6.1).
+- #111 rebuilt the alignment kernels around workgroup memory and gates them with their own
+  self-test ([ADR-0033](0033-align-on-the-gpu.md)).

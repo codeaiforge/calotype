@@ -5,9 +5,13 @@ use calotype_align::{AlignParams, TileOffsets};
 use calotype_image::{BayerPlane, Plane, RawFrame};
 use calotype_merge::{MergeParams, MergedRaw};
 use rayon::prelude::*;
+use std::time::Instant;
 use wgpu::util::DeviceExt;
 
-use crate::{Backend, CpuBackend, MAX_REL_ERROR, max_rel_error, self_test_burst};
+use crate::{
+    AlignRun, Backend, CpuBackend, MAX_ALIGN_DIFF_PX, MAX_REL_ERROR, max_offset_diff,
+    max_rel_error, self_test_burst,
+};
 
 pub struct WgpuBackend {
     device: wgpu::Device,
@@ -21,20 +25,21 @@ pub struct WgpuBackend {
     unpack: wgpu::ComputePipeline,
     /// Uploads map storage buffers directly (MAPPABLE_PRIMARY_BUFFERS on shared memory).
     direct_upload: bool,
-    down_h: wgpu::ComputePipeline,
-    down_v: wgpu::ComputePipeline,
-    guess_strips: wgpu::ComputePipeline,
-    guess_pick: wgpu::ComputePipeline,
-    search_strips: wgpu::ComputePipeline,
-    search_pick: wgpu::ComputePipeline,
-    refine: wgpu::ComputePipeline,
+    down: wgpu::ComputePipeline,
+    level: wgpu::ComputePipeline,
+    median: wgpu::ComputePipeline,
+    /// Align on the GPU; otherwise [`Backend::align`] runs the CPU's. Set by [`crate::select`].
+    pub(crate) align_on_gpu: bool,
 }
 
-/// Tile size the alignment kernels are built for, the strips each tile is summed in, and
-/// the guesses per tile (align.wgsl).
+/// What the alignment kernels are built for (align.wgsl): 16 × 16 tiles at every level, search
+/// radii up to `PAD` (4) at the coarsest level and 2 at the finer ones (the finest level's
+/// window also holds the ±2 px refinement), at least two levels.
 const ALIGN_TILE: usize = 16;
-const STRIPS: usize = 4;
-const GUESSES: usize = 10;
+const MAX_COARSE_RADIUS: i32 = 4;
+const MAX_FINE_RADIUS: i32 = 2;
+/// The median kernel's histogram holds whole-pixel offsets within ±128.
+const MEDIAN_RANGE: i32 = 127;
 
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
@@ -60,23 +65,42 @@ struct DownParams {
 struct LevelParams {
     w: u32,
     h: u32,
-    tile: u32,
     tiles_x: u32,
-    prev_tile: u32,
+    tiles_y: u32,
     prev_tiles_x: u32,
     prev_tiles_y: u32,
     has_prev: u32,
     radius: i32,
     refine: u32,
-    med_x: i32,
-    med_y: i32,
+    prev_n: u32,
+    _pad: [u32; 2],
 }
 
-/// One pyramid level on the GPU.
-struct GpuPlane {
-    buf: wgpu::Buffer,
-    width: usize,
-    height: usize,
+/// Plane sizes of a pyramid, finest first (calotype_align's downsample: halved, at least 1).
+fn level_sizes(width: usize, height: usize, levels: usize) -> Vec<(usize, usize)> {
+    let mut v = vec![(width, height)];
+    for _ in 1..levels {
+        let (w, h) = *v.last().expect("level 0");
+        v.push(((w / 2).max(1), (h / 2).max(1)));
+    }
+    v
+}
+
+/// Whether the kernels cover these parameters, and the coarse offsets stay within the median's
+/// histogram: a level's offsets are at most twice the coarser level's plus its search radius.
+fn gpu_align_supports(p: &AlignParams) -> bool {
+    let levels = p.levels.max(1);
+    let mut bound = p.coarse_radius;
+    // Up to level 1, the finest level whose median is taken.
+    for _ in 2..levels {
+        bound = 2 * bound + p.fine_radius;
+    }
+    p.tile == ALIGN_TILE
+        && p.coarse_tile == ALIGN_TILE
+        && levels >= 2
+        && (0..=MAX_COARSE_RADIUS).contains(&p.coarse_radius)
+        && (0..=MAX_FINE_RADIUS).contains(&p.fine_radius)
+        && bound <= MEDIAN_RANGE
 }
 
 #[repr(C)]
@@ -225,7 +249,7 @@ impl WgpuBackend {
                 cache: None,
             })
         };
-        let (down_h, down_v) = (auto("down_h"), auto("down_v"));
+        let (down, level, median) = (auto("down"), auto("level"), auto("median"));
         let unpack_module = device.create_shader_module(wgpu::include_wgsl!("unpack.wgsl"));
         let unpack = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
             label: Some("unpack"),
@@ -235,9 +259,6 @@ impl WgpuBackend {
             compilation_options: wgpu::PipelineCompilationOptions::default(),
             cache: None,
         });
-        let (guess_strips, guess_pick) = (auto("guess_strips"), auto("guess_pick"));
-        let (search_strips, search_pick) = (auto("search_strips"), auto("search_pick"));
-        let refine = auto("refine");
         Ok(Self {
             device,
             queue,
@@ -249,13 +270,10 @@ impl WgpuBackend {
             prepare,
             unpack,
             direct_upload: !direct_features.is_empty(),
-            down_h,
-            down_v,
-            guess_strips,
-            guess_pick,
-            search_strips,
-            search_pick,
-            refine,
+            down,
+            level,
+            median,
+            align_on_gpu: true,
         })
     }
 
@@ -292,6 +310,26 @@ impl WgpuBackend {
             ));
         }
         Ok(err)
+    }
+
+    /// Aligns the self-test burst on the GPU. Ok(largest offset difference from the CPU, px)
+    /// within [`MAX_ALIGN_DIFF_PX`]; Err((difference if measured, reason)) otherwise.
+    pub fn align_self_test(&self) -> Result<f32, (Option<f32>, String)> {
+        let b = self_test_burst();
+        let lumas: Vec<_> = b.frames.iter().map(RawFrame::luma_half).collect();
+        let params = AlignParams::default();
+        if !gpu_align_supports(&params) {
+            return Err((None, "alignment parameters not supported on the GPU".into()));
+        }
+        let gpu = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            self.align_gpu(&lumas, 0, &params)
+        }))
+        .map_err(|_| (None, "GPU alignment panicked".to_string()))?;
+        let px = max_offset_diff(&gpu.offsets, &b.offsets);
+        if !(px.is_finite() && px <= MAX_ALIGN_DIFF_PX) {
+            return Err((Some(px), format!("alignment self-test failed: {px:.2e} px")));
+        }
+        Ok(px)
     }
 
     fn uniform<T: bytemuck::Pod>(&self, value: &T) -> wgpu::Buffer {
@@ -331,6 +369,39 @@ impl WgpuBackend {
         })
     }
 
+    fn storage(&self, label: &str, contents: &[u8], extra: wgpu::BufferUsages) -> wgpu::Buffer {
+        self.device
+            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some(label),
+                contents,
+                usage: wgpu::BufferUsages::STORAGE | extra,
+            })
+    }
+
+    /// A storage buffer holding `src`. On shared memory it is written in place, split across
+    /// cores (uncached GPU-visible memory: one core writes ~400 MB/s).
+    fn upload(&self, label: &str, src: &[u8]) -> wgpu::Buffer {
+        if !self.direct_upload {
+            return self.storage(label, src, wgpu::BufferUsages::empty());
+        }
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: src.len().max(4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::MAP_WRITE,
+            mapped_at_creation: true,
+        });
+        const CHUNK: usize = 1 << 20;
+        src.par_chunks(CHUNK).enumerate().for_each(|(k, s)| {
+            let at = (k * CHUNK) as u64;
+            buf.slice(at..at + s.len() as u64)
+                .get_mapped_range_mut()
+                .expect("mapped")
+                .copy_from_slice(s);
+        });
+        buf.unmap();
+        buf
+    }
+
     fn run(&self, pipeline: &wgpu::ComputePipeline, bind: &wgpu::BindGroup, groups: (u32, u32)) {
         let mut enc = self
             .device
@@ -347,172 +418,219 @@ impl WgpuBackend {
         self.queue.submit([enc.finish()]);
     }
 
-    fn read_back<T: bytemuck::Pod>(&self, buf: &wgpu::Buffer, len: usize) -> Vec<T> {
-        let bytes = (len * std::mem::size_of::<T>()) as u64;
-        let read = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("read back"),
-            size: bytes,
+    /// Encodes the pyramid above `base` (the plane at `sizes[0]`) into `levels[1..]`.
+    fn encode_pyramid(
+        &self,
+        pass: &mut wgpu::ComputePass,
+        base: &wgpu::Buffer,
+        levels: &[wgpu::Buffer],
+        sizes: &[(usize, usize)],
+        down: &[wgpu::Buffer],
+    ) {
+        pass.set_pipeline(&self.down);
+        for l in 1..sizes.len() {
+            let src = if l == 1 { base } else { &levels[l - 1] };
+            let bg = self.bind(&self.down, &[(12, &down[l - 1]), (6, src), (7, &levels[l])]);
+            pass.set_bind_group(0, &bg, &[]);
+            let (dw, dh) = sizes[l];
+            pass.dispatch_workgroups((dw as u32).div_ceil(16), (dh as u32).div_ceil(16), 1);
+        }
+    }
+
+    /// calotype_align::align_burst on the GPU. Per frame: upload its luma, build its pyramid and
+    /// align it coarse to fine, in one submission; the offsets of every frame are read back once
+    /// at the end. At most two frames are in flight, so at most two lumas are uploaded at once.
+    fn align_gpu(&self, lumas: &[Plane<f32>], reference: usize, params: &AlignParams) -> AlignRun {
+        let t0 = Instant::now();
+        let r = &lumas[reference];
+        let sizes = level_sizes(r.width, r.height, params.levels.max(1));
+        let levels = sizes.len();
+        let tiles = |(w, h): (usize, usize)| (w.div_ceil(ALIGN_TILE), h.div_ceil(ALIGN_TILE));
+        let none = wgpu::BufferUsages::empty();
+        let down: Vec<_> = (1..levels)
+            .map(|l| {
+                self.uniform(&DownParams {
+                    sw: sizes[l - 1].0 as u32,
+                    sh: sizes[l - 1].1 as u32,
+                    dw: sizes[l].0 as u32,
+                    dh: sizes[l].1 as u32,
+                })
+            })
+            .collect();
+        let level_params: Vec<_> = (0..levels)
+            .map(|l| {
+                let (tx, ty) = tiles(sizes[l]);
+                let coarsest = l + 1 == levels;
+                let (px, py) = if coarsest {
+                    (1, 1)
+                } else {
+                    tiles(sizes[l + 1])
+                };
+                self.uniform(&LevelParams {
+                    w: sizes[l].0 as u32,
+                    h: sizes[l].1 as u32,
+                    tiles_x: tx as u32,
+                    tiles_y: ty as u32,
+                    prev_tiles_x: px as u32,
+                    prev_tiles_y: py as u32,
+                    has_prev: u32::from(!coarsest),
+                    radius: if coarsest {
+                        params.coarse_radius
+                    } else {
+                        params.fine_radius
+                    },
+                    refine: u32::from(l == 0),
+                    prev_n: if coarsest { 0 } else { (px * py) as u32 },
+                    _pad: [0; 2],
+                })
+            })
+            .collect();
+        // Level 0 of each pyramid is the uploaded luma itself: `*_pyr[0]` stays unused.
+        let pyramid = |label| -> Vec<_> {
+            sizes
+                .iter()
+                .enumerate()
+                .map(|(l, &(w, h))| self.scratch(label, if l == 0 { 4 } else { w * h * 4 }, none))
+                .collect()
+        };
+        let (ref_pyr, frame_pyr) = (pyramid("ref pyramid"), pyramid("frame pyramid"));
+        let offs: Vec<_> = sizes
+            .iter()
+            .map(|&s| {
+                let (tx, ty) = tiles(s);
+                self.scratch("offsets", tx * ty * 8, wgpu::BufferUsages::COPY_SRC)
+            })
+            .collect();
+        let meds: Vec<_> = sizes
+            .iter()
+            .map(|_| self.scratch("median", 8, none))
+            .collect();
+        let n0 = {
+            let (tx, ty) = tiles(sizes[0]);
+            tx * ty
+        };
+        let others: Vec<usize> = (0..lumas.len()).filter(|&i| i != reference).collect();
+        let result = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("all offsets"),
+            size: (others.len().max(1) * n0 * 8) as u64,
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
-        let mut enc = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
-        enc.copy_buffer_to_buffer(buf, 0, &read, 0, bytes);
-        self.queue.submit([enc.finish()]);
-        read.slice(..).map_async(wgpu::MapMode::Read, |_| {});
+
+        let mut upload_ms = 0.0;
+        let mut wait_ms = 0.0;
+        let mut submit_ms = 0.0;
+        let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+        let t = Instant::now();
+        let ref_base = self.upload("ref luma", bytemuck::cast_slice(&r.data));
+        upload_ms += ms(t);
+        let mut submitted: Vec<Option<wgpu::SubmissionIndex>> = Vec::new();
+        for (k, &i) in others.iter().enumerate() {
+            let f = &lumas[i];
+            assert_eq!((r.width, r.height), (f.width, f.height), "size mismatch");
+            if k >= 2 {
+                let t = Instant::now();
+                self.device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: submitted[k - 2].clone(),
+                        timeout: None,
+                    })
+                    .expect("GPU poll failed");
+                wait_ms += ms(t);
+            }
+            let t = Instant::now();
+            let base = self.upload("frame luma", bytemuck::cast_slice(&f.data));
+            upload_ms += ms(t);
+            let te = Instant::now();
+            let mut enc = self
+                .device
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("align"),
+                });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("align"),
+                    timestamp_writes: None,
+                });
+                if k == 0 {
+                    self.encode_pyramid(&mut pass, &ref_base, &ref_pyr, &sizes, &down);
+                }
+                self.encode_pyramid(&mut pass, &base, &frame_pyr, &sizes, &down);
+                for l in (0..levels).rev() {
+                    let coarsest = l + 1 == levels;
+                    // The coarsest level has no coarser one: any buffer stands in.
+                    let prev = if coarsest { &offs[l] } else { &offs[l + 1] };
+                    if !coarsest {
+                        let bg = self.bind(
+                            &self.median,
+                            &[(0, &level_params[l]), (3, prev), (10, &meds[l])],
+                        );
+                        pass.set_pipeline(&self.median);
+                        pass.set_bind_group(0, &bg, &[]);
+                        pass.dispatch_workgroups(1, 1, 1);
+                    }
+                    let (rb, fb) = if l == 0 {
+                        (&ref_base, &base)
+                    } else {
+                        (&ref_pyr[l], &frame_pyr[l])
+                    };
+                    let prev = if coarsest { &meds[l] } else { prev };
+                    let bg = self.bind(
+                        &self.level,
+                        &[
+                            (0, &level_params[l]),
+                            (1, rb),
+                            (2, fb),
+                            (3, prev),
+                            (4, &offs[l]),
+                            (5, &meds[l]),
+                        ],
+                    );
+                    let (tx, ty) = tiles(sizes[l]);
+                    pass.set_pipeline(&self.level);
+                    pass.set_bind_group(0, &bg, &[]);
+                    pass.dispatch_workgroups(tx as u32, ty as u32, 1);
+                }
+            }
+            enc.copy_buffer_to_buffer(&offs[0], 0, &result, (k * n0 * 8) as u64, (n0 * 8) as u64);
+            submitted.push(self.queue.submit([enc.finish()]));
+            // Some drivers (Mesa on the desktop) run the work inside submit.
+            submit_ms += ms(te);
+        }
+        let t = Instant::now();
+        result.slice(..).map_async(wgpu::MapMode::Read, |_| {});
         self.device
             .poll(wgpu::PollType::wait_indefinitely())
             .expect("GPU poll failed");
-        bytemuck::cast_slice(&read.slice(..).get_mapped_range().expect("mapped")).to_vec()
-    }
-
-    /// Gaussian pyramid of `p` (calotype_align's), built and kept on the GPU.
-    fn pyramid(&self, p: &Plane<f32>, levels: usize) -> Vec<GpuPlane> {
-        let mut v = vec![GpuPlane {
-            buf: self.storage(
-                "luma",
-                bytemuck::cast_slice(&p.data),
-                wgpu::BufferUsages::empty(),
-            ),
-            width: p.width,
-            height: p.height,
-        }];
-        for _ in 1..levels {
-            let s = v.last().expect("level 0");
-            let (dw, dh) = ((s.width / 2).max(1), (s.height / 2).max(1));
-            let u = self.uniform(&DownParams {
-                sw: s.width as u32,
-                sh: s.height as u32,
-                dw: dw as u32,
-                dh: dh as u32,
-            });
-            let tmp = self.scratch(
-                "pyramid tmp",
-                dw * s.height * 4,
-                wgpu::BufferUsages::empty(),
-            );
-            let dst = self.scratch("pyramid level", dw * dh * 4, wgpu::BufferUsages::empty());
-            let bh = self.bind(&self.down_h, &[(5, &u), (6, &s.buf), (7, &tmp)]);
-            self.run(
-                &self.down_h,
-                &bh,
-                ((dw as u32).div_ceil(8), (s.height as u32).div_ceil(8)),
-            );
-            let bv = self.bind(&self.down_v, &[(5, &u), (6, &tmp), (7, &dst)]);
-            self.run(
-                &self.down_v,
-                &bv,
-                ((dw as u32).div_ceil(8), (dh as u32).div_ceil(8)),
-            );
-            v.push(GpuPlane {
-                buf: dst,
-                width: dw,
-                height: dh,
-            });
-        }
-        v
-    }
-
-    /// calotype_align::align on GPU pyramids, coarse to fine. Each level's offsets are read
-    /// back for the median candidate of the next level.
-    fn align_pyramids(
-        &self,
-        rp: &[GpuPlane],
-        fp: &[GpuPlane],
-        params: &AlignParams,
-    ) -> TileOffsets {
-        let mut prev: Option<(TileOffsets, wgpu::Buffer)> = None;
-        for lvl in (0..rp.len()).rev() {
-            let (r, f) = (&rp[lvl], &fp[lvl]);
-            let mut out = TileOffsets::zero(r.width, r.height, ALIGN_TILE);
-            let (med, prev_dims) = match &prev {
-                None => ((0, 0), (1, 1, 1)),
-                Some((p, _)) => {
-                    let med = |k: usize| {
-                        let mut v: Vec<f32> = p.offsets.iter().map(|o| o[k]).collect();
-                        let m = v.len() / 2;
-                        (*v.select_nth_unstable_by(m, f32::total_cmp).1 * 2.0).round() as i32
-                    };
-                    ((med(0), med(1)), (p.tile, p.tiles_x, p.tiles_y))
+        wait_ms += ms(t);
+        let all: Vec<[f32; 2]> =
+            bytemuck::cast_slice(&result.slice(..).get_mapped_range().expect("mapped")).to_vec();
+        let (tx, ty) = tiles(sizes[0]);
+        let mut sets = all.chunks(n0);
+        let offsets = (0..lumas.len())
+            .map(|i| {
+                if i == reference {
+                    TileOffsets::zero(r.width, r.height, ALIGN_TILE)
+                } else {
+                    TileOffsets {
+                        tile: ALIGN_TILE,
+                        tiles_x: tx,
+                        tiles_y: ty,
+                        offsets: sets.next().expect("one set per frame").to_vec(),
+                    }
                 }
-            };
-            let radius = if prev.is_none() {
-                params.coarse_radius
-            } else {
-                params.fine_radius
-            };
-            let u = self.uniform(&LevelParams {
-                w: r.width as u32,
-                h: r.height as u32,
-                tile: ALIGN_TILE as u32,
-                tiles_x: out.tiles_x as u32,
-                prev_tile: prev_dims.0 as u32,
-                prev_tiles_x: prev_dims.1 as u32,
-                prev_tiles_y: prev_dims.2 as u32,
-                has_prev: prev.is_some() as u32,
-                radius,
-                refine: (lvl == 0) as u32,
-                med_x: med.0,
-                med_y: med.1,
-            });
-            let n = out.offsets.len();
-            let out_buf = self.scratch("offsets", n * 8, wgpu::BufferUsages::COPY_SRC);
-            let none = self.scratch("no offsets", 8, wgpu::BufferUsages::empty());
-            let prev_buf = prev.as_ref().map_or(&none, |(_, b)| b);
-            // Zero-initialised: the coarsest level searches around (0, 0).
-            let guess = self.scratch("guesses", n * 8, wgpu::BufferUsages::empty());
-            let side = 2 * radius as usize + 1;
-            let parts = self.scratch(
-                "partial sums",
-                n * STRIPS * 8 * (side * side).max(GUESSES),
-                wgpu::BufferUsages::empty(),
-            );
-            let strips = (n * STRIPS).div_ceil(64) as u32;
-            let tiles = n.div_ceil(64) as u32;
-            if prev.is_some() {
-                let b = (0, &u);
-                let bg = self.bind(
-                    &self.guess_strips,
-                    &[b, (1, &r.buf), (2, &f.buf), (3, prev_buf), (8, &parts)],
-                );
-                self.run(&self.guess_strips, &bg, (strips, GUESSES as u32));
-                let bg = self.bind(
-                    &self.guess_pick,
-                    &[b, (3, prev_buf), (8, &parts), (9, &guess)],
-                );
-                self.run(&self.guess_pick, &bg, (tiles, 1));
-            }
-            let bg = self.bind(
-                &self.search_strips,
-                &[(0, &u), (1, &r.buf), (2, &f.buf), (8, &parts), (9, &guess)],
-            );
-            self.run(&self.search_strips, &bg, (strips, (side * side) as u32));
-            let bg = self.bind(
-                &self.search_pick,
-                &[(0, &u), (4, &out_buf), (8, &parts), (9, &guess)],
-            );
-            self.run(&self.search_pick, &bg, (tiles, 1));
-            if lvl == 0 {
-                let bg = self.bind(
-                    &self.refine,
-                    &[(0, &u), (1, &r.buf), (2, &f.buf), (4, &out_buf)],
-                );
-                self.run(&self.refine, &bg, (out.tiles_x as u32, out.tiles_y as u32));
-            }
-            out.offsets = self.read_back(&out_buf, n);
-            prev = Some((out, out_buf));
-        }
-        prev.expect("at least one level").0
-    }
-
-    fn storage(&self, label: &str, contents: &[u8], extra: wgpu::BufferUsages) -> wgpu::Buffer {
-        self.device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some(label),
-                contents,
-                usage: wgpu::BufferUsages::STORAGE | extra,
             })
+            .collect();
+        AlignRun {
+            offsets,
+            backend: self.name(),
+            timings_ms: vec![
+                ("upload", upload_ms),
+                ("encode_submit", submit_ms),
+                ("gpu_wait", wait_ms),
+                ("total", ms(t0)),
+            ],
+        }
     }
 }
 
@@ -521,25 +639,12 @@ impl Backend for WgpuBackend {
         format!("wgpu/{:?}/{}", self.info.backend, self.info.name)
     }
 
-    fn align_burst(
-        &self,
-        lumas: &[Plane<f32>],
-        reference: usize,
-        params: &AlignParams,
-    ) -> Vec<TileOffsets> {
-        // The kernels are built for 16×16 tiles; other tile sizes stay on the CPU.
-        if params.tile != ALIGN_TILE || params.coarse_tile != ALIGN_TILE {
-            return CpuBackend.align_burst(lumas, reference, params);
+    fn align(&self, lumas: &[Plane<f32>], reference: usize, params: &AlignParams) -> AlignRun {
+        // Parameters the kernels are not built for stay on the CPU, as does a single frame.
+        if !self.align_on_gpu || !gpu_align_supports(params) || lumas.len() < 2 {
+            return CpuBackend.align(lumas, reference, params);
         }
-        let levels = params.levels.max(1);
-        let ref_pyr = self.pyramid(&lumas[reference], levels);
-        lumas
-            .iter()
-            .map(|l| {
-                let frame_pyr = self.pyramid(l, levels);
-                self.align_pyramids(&ref_pyr, &frame_pyr, params)
-            })
-            .collect()
+        self.align_gpu(lumas, reference, params)
     }
 
     fn merge(
@@ -577,27 +682,7 @@ impl Backend for WgpuBackend {
                 (2 * w, 2 * h),
                 "size mismatch"
             );
-            let src: &[u8] = bytemuck::cast_slice(&f.data.data);
-            if !self.direct_upload {
-                return self.storage("raw16", src, wgpu::BufferUsages::empty());
-            }
-            let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("raw16 mapped"),
-                size: src.len() as u64,
-                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::MAP_WRITE,
-                mapped_at_creation: true,
-            });
-            // Uncached GPU-visible memory: one core writes ~400 MB/s, so split the copy.
-            const CHUNK: usize = 1 << 20;
-            src.par_chunks(CHUNK).enumerate().for_each(|(k, s)| {
-                let at = (k * CHUNK) as u64;
-                buf.slice(at..at + s.len() as u64)
-                    .get_mapped_range_mut()
-                    .expect("mapped")
-                    .copy_from_slice(s);
-            });
-            buf.unmap();
-            buf
+            self.upload("raw16", bytemuck::cast_slice(&f.data.data))
         };
         let ref_buf = self.scratch("ref", n * 16, wgpu::BufferUsages::empty());
         {

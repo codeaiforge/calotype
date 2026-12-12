@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Align + merge throughput per backend. CI runs it with `--quick` on a 2 MP burst and
 //! uploads target/criterion; full 12 × 12 MP numbers come from `calotype bench` (docs/performance-budgets.md).
+//! Align is timed on 3 and 12 frames (the fewest and most a photo merges, #96).
 
 use calotype_align::AlignParams;
 use calotype_gpu::{Backend, CpuBackend, WgpuBackend};
@@ -18,6 +19,14 @@ fn bench(c: &mut Criterion) {
     if let Ok(g) = WgpuBackend::new() {
         backends.push(Box::new(g));
     }
+    let mut group = c.benchmark_group("3x2MP");
+    group.sample_size(10);
+    for b in &backends {
+        group.bench_function(format!("align/{}", b.name()), |bn| {
+            bn.iter(|| b.align_burst(&lumas[..3], 0, &AlignParams::default()))
+        });
+    }
+    group.finish();
     let mut group = c.benchmark_group("12x2MP");
     group.sample_size(10);
     for b in &backends {

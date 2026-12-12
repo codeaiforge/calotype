@@ -427,7 +427,7 @@ pub fn develop(
 }
 
 /// [`develop`], asking for the models' findings only after merge, when they are first needed:
-/// the app runs the models on the GPU while align runs on the CPU (#93).
+/// the app runs the models while the frames are aligned and merged (#93).
 pub fn develop_late(
     burst: &[RawFrame],
     aux: impl FnOnce() -> AuxInputs,
@@ -540,17 +540,23 @@ pub fn develop_late(
                 .position(|&i| i == r)
                 .expect("reference is used");
             let params = AlignParams::default();
-            // ponytail: align stays on the CPU; the GPU kernels are ~4× slower on the PowerVR
-            // BXM-8-256 (load-bound). Route through `be` once a GPU kernel beats the CPU.
+            // The GPU backend aligns on the GPU when its alignment self-test passed, on the CPU
+            // otherwise (ADR-0033); the record says which ran, and the GPU's time split.
             let offsets: Vec<_> = rec.step("align", || {
-                let o = CpuBackend.align_burst(&lumas, r, &params);
+                let run = be.align(&lumas, r, &params);
+                let split: Map<String, Value> = run
+                    .timings_ms
+                    .iter()
+                    .map(|&(k, v)| (k.to_string(), json!((v * 10.0).round() / 10.0)))
+                    .collect();
                 (
-                    o,
+                    run.offsets,
                     json!({
                         "levels": params.levels,
                         "tile_px": params.tile * 2,
                         "domain": "half-resolution luma",
-                        "backend": CpuBackend.name(),
+                        "backend": run.backend,
+                        "timings_ms": split,
                     }),
                 )
             });
@@ -1088,6 +1094,26 @@ mod tests {
         let weights = merge["sharpness_weights"].as_array().expect("weights");
         assert_eq!(weights.len(), 3);
         assert!(weights.iter().any(|w| w.as_f64() == Some(1.0)));
+        // #111: the align step says which backend aligned, and the GPU's time split.
+        let align = &d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "align")
+            .expect("align")
+            .params;
+        let by = align["backend"].as_str().expect("backend");
+        let report = gpu_report();
+        let expected = if report.align_on_gpu {
+            report.backend.as_str()
+        } else {
+            "cpu"
+        };
+        assert_eq!(by, expected);
+        assert_eq!(
+            align["timings_ms"].as_object().map(|m| m.is_empty()),
+            Some(by == "cpu")
+        );
     }
 
     #[test]
