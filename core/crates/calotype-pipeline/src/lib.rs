@@ -878,15 +878,18 @@ pub fn develop_late(
 
     // Last, after any zoom crop: the shape the user chose. The window follows the image's long
     // side, so a portrait 9:16 is the same crop before or after a quarter turn.
+    // A shape the photo already has (4:3 on a 4:3 sensor) is no crop: skipped, not copied (it
+    // cost 130-150 ms on the Redmi for nothing).
     let image = match settings.aspect {
-        Some(a) => rec.step("aspect_crop", || {
-            if let Some(m) = gain_map.as_mut() {
-                let window = a.window(image.width, image.height);
-                m.image = crop_scaled(&m.image, window, (image.width, image.height));
-            }
-            aspect::aspect_crop(&image, a)
-        }),
-        None => image,
+        Some(a) if a.window(image.width, image.height) != (0, 0, image.width, image.height) => rec
+            .step("aspect_crop", || {
+                if let Some(m) = gain_map.as_mut() {
+                    let window = a.window(image.width, image.height);
+                    m.image = crop_scaled(&m.image, window, (image.width, image.height));
+                }
+                aspect::aspect_crop(&image, a)
+            }),
+        _ => image,
     };
 
     debug_assert!(!rec.generative);

@@ -1,5 +1,5 @@
 # ADR-0033: Align on the GPU, one workgroup per tile from workgroup memory
-- Status: proposed (desktop evidence below; the Redmi Note 14 5G measurement decides)
+- Status: rejected as the default (measured on the Redmi Note 14 5G, 2026-12-12); the GPU path stays behind `CALOTYPE_ALIGN=gpu`
 - Date: 2026-12-12
 - Deciders: Dimitris Sofianos
 
@@ -69,3 +69,11 @@ submitted every dispatch on its own.
 - **Timing CPU against GPU alignment at start-up and picking the faster:** noisy (the start-up runs
   alongside the model compile) and costs time on every cold start; the phone measurement and a
   constant are simpler.
+
+
+## Measured on the Redmi Note 14 5G (2026-12-12)
+
+Four settled 12-frame indoor shots, debug build 8a76f51, PowerVR BXM-8-256: align 6081, 7547, 7511,
+7401 ms on the GPU against 1.5-1.7 s on the CPU the same day; develop 9.5-11.2 s. The GPU path is
+4-5× slower on this GPU, so `ALIGN_ON_GPU` is false and alignment stays on the CPU. The kernels,
+parity tests and the `CALOTYPE_ALIGN=gpu` override stay for other phones (#106).

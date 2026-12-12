@@ -156,8 +156,9 @@ pub fn max_offset_diff(a: &[TileOffsets], b: &[TileOffsets]) -> f32 {
 
 /// Whether a GPU backend aligns on the GPU (after its alignment self-test passes). The
 /// environment variable `CALOTYPE_ALIGN` (`cpu` or `gpu`) overrides it, for A/B timing on a
-/// device. ADR-0033: on where the GPU aligns faster than the CPU on the reference phone.
-pub const ALIGN_ON_GPU: bool = true;
+/// device. ADR-0033: off. On the Redmi Note 14 5G (PowerVR BXM-8-256) GPU align took 6.1-7.5 s
+/// for 12 frames against 1.5-1.7 s on the CPU.
+pub const ALIGN_ON_GPU: bool = false;
 
 /// Picks the GPU when it initialises and passes the self-test, otherwise the CPU. The GPU
 /// aligns too when [`ALIGN_ON_GPU`] (or `CALOTYPE_ALIGN`) asks for it and its alignment matches
