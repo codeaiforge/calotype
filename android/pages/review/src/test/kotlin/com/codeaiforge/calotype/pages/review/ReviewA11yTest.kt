@@ -105,7 +105,8 @@ class ReviewA11yTest {
             CalotypeTheme {
                 ReviewScreen(
                     "Today, 21:52",
-                    flat(Color(0xFF1A1A1E)),
+                    // A kept-one-frame photo has no "before" (#83): the frame is the photo.
+                    null,
                     flat(Color(0xFF2E2E34)),
                     fallback,
                     onBack = {},
@@ -120,10 +121,10 @@ class ReviewA11yTest {
             .assertTextContains("We kept the sharpest single frame.")
             .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
         compose.onNodeWithText("1 of 9 (merge failed)").assertIsDisplayed()
-        // The banner sits above the comparison: both of its labels stay visible.
+        // The banner sits above the photo: its label stays visible, and there is no comparison.
         compose.onNodeWithText("Not merged").assertIsDisplayed()
-        compose.onNodeWithText("Single frame").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Compare single frame and photo, not merged").assertIsDisplayed()
+        compose.onNodeWithText("The single-frame comparison is not available for this photo").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Compare single frame and photo, not merged").assertDoesNotExist()
         compose.onRoot().captureRoboImage("src/test/screenshots/review-merge-failed.png")
         for (label in listOf("Edit", "Delete", "Full record ›")) {
             compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)

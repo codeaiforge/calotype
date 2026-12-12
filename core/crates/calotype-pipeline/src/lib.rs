@@ -971,6 +971,17 @@ fn crop_scaled<T: Copy>(
 
 #[cfg(test)]
 mod tests {
+    /// The app classes this failure by its text (capture-photo lib/DevelopFallback.kt, #83):
+    /// changing the wording must change both.
+    #[test]
+    fn mismatched_frames_text_is_what_the_app_matches() {
+        assert!(
+            DevelopError::MismatchedFrames
+                .to_string()
+                .contains("differ in size or CFA")
+        );
+    }
+
     use super::*;
     use calotype_image::{Cfa, Plane};
 

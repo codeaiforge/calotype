@@ -8,6 +8,7 @@ import uniffi.calotype_ffi.FfiException
  * fixed word, never the core's raw text (that stays in the log).
  */
 internal fun fallbackReason(e: Exception): String = when {
+    // The core's DevelopError::MismatchedFrames text; a core test keeps it from changing silently.
     e is FfiException.Develop && "differ in size or CFA" in e.msg -> MISMATCHED_FRAMES
     // The only invalid input a develop gets after capture is a malformed mask from the models.
     e is FfiException.InvalidInput -> MODELS
