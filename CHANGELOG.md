@@ -3,9 +3,52 @@
 All notable changes to Calotype are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0, each minor version is one
-milestone (M1 → 0.1.0 … M9 → 0.9.0).
+milestone (M1 → 0.1.0 … M10 → 0.10.0).
 
 ## [Unreleased]
+
+## [0.10.0] — 2026-12-12
+
+Your library (milestone M10): a full-screen viewer, selecting several photos, a Recently deleted
+page, control over kept RAW frames, share options, editing in another app, and an optional place
+in each photo.
+
+### Added
+
+- **Viewer** (#62, screen 25): swipe between photos, pinch or double-tap to 100 % (one photo
+  pixel per screen pixel), with the record line and Before and after.
+- **Select several photos** (#63, screen 26): long-press to select, then share, delete or free
+  their RAW frames.
+- **Recently deleted** (#64, screen 27): photos in the system trash with the days left. Restore
+  with no confirmation; Delete for good asks once and also removes the kept frames.
+- **Filters** (#68): All, RAW (frames still kept) and Assist. The record now says how a photo
+  was taken (`capture_mode`). Night waits for night mode (M12).
+- **Storage** (#65, screen 28): space used, keep period (1, 7 or 30 days, or until deleted), the
+  largest bursts, and Free all. Replaces the fixed 7 days (ADR-0011).
+- **Share options** (#66, screen 29): JPEG or HEIC, include the RAW frame as DNG, attach the photo
+  record (Content Credentials). The copy is made in the app's cache; the original is only read.
+- **Edit in another app** (#67, screen 39): hands the photo to an editor that saves its own
+  copy, so the original and its record stay.
+- **Location in photos** (#58, screen 18): off by default. When on, a fix at most 2 minutes old
+  goes into the JPEG's EXIF only, never into the record, logs or app files. Shared copies leave
+  the place out by default (ADR-0023).
+- **Focus position in the record**: tells a photo that is out of focus from one that processing
+  softened.
+- **Optical stabilisation** (#99) is on for every burst frame where the lens offers it, and the
+  record counts the frames that had it. Its gain is still being measured.
+
+### Changed
+
+- Viewfinder: the same 16 dp gap above and below the live view.
+- CI: benchmarks run in their own workflow, so the CI result arrives in about 5 minutes.
+
+### Known limits
+
+- The app cannot read the place back from its own photos: Android grants that permission only
+  with access to the whole photo library, which Calotype does not ask for. A re-developed version
+  has no place, and shared copies never carry one (ADR-0023).
+- Place names (for example a city) are not shown, because they would need a network lookup.
+- Develop under sustained shooting can exceed the 4.5 s budget (#93, M11).
 
 ## [0.9.0] — 2026-12-12
 

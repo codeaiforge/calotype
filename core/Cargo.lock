@@ -633,7 +633,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-align"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-image",
  "proptest",
@@ -642,7 +642,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-c2pa"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "c2pa",
  "image",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-calib"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-finish",
  "calotype-image",
@@ -663,7 +663,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-cli"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "anyhow",
  "calotype-align",
@@ -679,7 +679,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-dng"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-image",
  "thiserror 2.0.21",
@@ -687,7 +687,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-ffi"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-c2pa",
  "calotype-calib",
@@ -707,7 +707,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-finish"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-image",
  "rayon",
@@ -715,7 +715,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-gpu"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "bytemuck",
  "calotype-align",
@@ -731,7 +731,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-image"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "rayon",
  "serde",
@@ -739,7 +739,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-merge"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-align",
  "calotype-image",
@@ -748,7 +748,7 @@ dependencies = [
 
 [[package]]
 name = "calotype-pipeline"
-version = "0.9.0"
+version = "0.10.0"
 dependencies = [
  "calotype-align",
  "calotype-finish",
