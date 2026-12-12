@@ -72,7 +72,9 @@ fun ReviewPage(photo: Photo, onBack: () -> Unit, onDeleted: () -> Unit) {
             }
         },
         onTrashSettled = onDeleted,
-        message = message
+        message = message,
+        // Said even with the record hidden: the photo is one frame, not a merge.
+        mergeFailed = loaded.summary?.mergeFailed != null
     )
     editing?.let { EditFlow(it, onDone = { editing = null }, onFailed = { m -> message = m }) }
 }

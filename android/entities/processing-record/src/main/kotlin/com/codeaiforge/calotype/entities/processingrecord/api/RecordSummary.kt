@@ -26,7 +26,12 @@ data class RecordSummary(
     /** Content Credentials attached (ADR-0010); null if the photo was saved unsigned. */
     val credentials: Credentials? = null,
     /** The viewfinder zoom the photo was cropped to ("crop" step); 1 for the whole frame. */
-    val cropZoom: Float = 1f
+    val cropZoom: Float = 1f,
+    /**
+     * Why the frames could not be combined ("merge_fallback" step, #83): the photo is the
+     * sharpest single frame. Null when the burst was developed together.
+     */
+    val mergeFailed: String? = null
 ) {
     /** [strongBox]: the signing key lives in a dedicated security chip. */
     data class Credentials(val strongBox: Boolean)
@@ -47,9 +52,10 @@ data class RecordSummary(
                 learnedWhiteBalance = params("white_balance_ccm")?.optString("illuminant_source") == "ml",
                 globalTone = "tone_global" in byName,
                 generative = o.getBoolean("generative"),
-                referenceIndex = params("reference_selection")?.optInt("reference_index") ?: 0,
+                referenceIndex = (params("reference_selection") ?: params("merge_fallback"))?.optInt("reference_index") ?: 0,
                 credentials = o.optJSONObject("content_credentials")?.let { Credentials(it.getBoolean("strong_box")) },
-                cropZoom = params("crop")?.optDouble("zoom", 1.0)?.toFloat() ?: 1f
+                cropZoom = params("crop")?.optDouble("zoom", 1.0)?.toFloat() ?: 1f,
+                mergeFailed = params("merge_fallback")?.optString("reason")
             )
         }.getOrNull()
     }
@@ -65,6 +71,10 @@ fun RecordSummary.shutterText(): String {
     val s = exposureNs / NS_PER_S
     return if (s >= LONG_EXPOSURE_S || s <= 0.0) "%.1f s".format(s) else "1/${Math.round(1 / s)} s"
 }
+
+/** "12 RAW", or "1 of 9 (merge failed)" when the frames could not be combined (#83). */
+fun RecordSummary.framesMergedText(): String =
+    if (mergeFailed != null) "$framesMerged of $framesCaptured (merge failed)" else "$framesMerged RAW"
 
 /** "4.2 s on device" */
 fun RecordSummary.processingText(): String = "%.1f s on device".format(processingMs / MS_PER_S)

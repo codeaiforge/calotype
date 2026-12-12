@@ -55,9 +55,11 @@ private const val PERCENT = 100
  * with the single frame shown left of an amber divider. Drag or tap anywhere to move the divider;
  * TalkBack adjusts it as a slider. Both images are cropped the same way, so they line up.
  * Without a single frame (e.g. it failed to develop) only the merged photo is shown.
+ * [merged] false: the photo is itself one frame, the frames could not be combined (screen 37,
+ * node 39:528: "Not merged").
  */
 @Composable
-fun CompareSlider(before: ImageBitmap?, after: ImageBitmap?, modifier: Modifier = Modifier) {
+fun CompareSlider(before: ImageBitmap?, after: ImageBitmap?, modifier: Modifier = Modifier, merged: Boolean = true) {
     var split by remember { mutableFloatStateOf(0.5f) }
     BoxWithConstraints(
         modifier
@@ -72,7 +74,7 @@ fun CompareSlider(before: ImageBitmap?, after: ImageBitmap?, modifier: Modifier 
                         .pointerInput(Unit) {
                             detectHorizontalDragGestures { change, _ -> split = (change.position.x / size.width).coerceIn(0f, 1f) }
                         }.semantics {
-                            contentDescription = "Compare single frame and merged photo"
+                            contentDescription = compareDescription(merged)
                             stateDescription = "${(split * PERCENT).toInt()} percent single frame"
                             progressBarRangeInfo = ProgressBarRangeInfo(split, 0f..1f)
                             setProgress {
@@ -113,9 +115,14 @@ fun CompareSlider(before: ImageBitmap?, after: ImageBitmap?, modifier: Modifier 
             }
             Label("Single frame", CalotypeType.Text12Regular.copy(color = CalotypeColor.TextPrimary), Modifier.align(Alignment.TopStart))
         }
-        Label("Merged", CalotypeType.Text12Regular.copy(color = CalotypeColor.AccentDefault), Modifier.align(Alignment.TopEnd))
+        Label(afterLabel(merged), CalotypeType.Text12Regular.copy(color = CalotypeColor.AccentDefault), Modifier.align(Alignment.TopEnd))
     }
 }
+
+private fun afterLabel(merged: Boolean) = if (merged) "Merged" else "Not merged"
+
+private fun compareDescription(merged: Boolean) =
+    if (merged) "Compare single frame and merged photo" else "Compare single frame and photo, not merged"
 
 @Composable
 private fun Label(text: String, style: TextStyle, modifier: Modifier) {

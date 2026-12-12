@@ -285,7 +285,7 @@ fn develop_frames(
     aspect: Option<PhotoAspect>,
 ) -> Result<DevelopResult, FfiError> {
     develop_frames_late(
-        burst,
+        Burst::together(burst),
         || Ok(aux.clone()),
         rotation_degrees,
         crop_zoom,
@@ -295,9 +295,25 @@ fn develop_frames(
     )
 }
 
+/// The frames to develop, and whether to merge them or keep only the sharpest (#83).
+struct Burst<'a> {
+    frames: &'a [RawFrame],
+    /// Why the frames could not be developed together: then only the sharpest is developed.
+    fallback: Option<&'a str>,
+}
+
+impl<'a> Burst<'a> {
+    fn together(frames: &'a [RawFrame]) -> Self {
+        Self {
+            frames,
+            fallback: None,
+        }
+    }
+}
+
 /// [`develop_frames`] with the models' findings asked for after merge.
 fn develop_frames_late(
-    burst: &[RawFrame],
+    burst: Burst<'_>,
     aux: impl FnOnce() -> Result<AuxInputs, FfiError>,
     rotation_degrees: u16,
     crop_zoom: f32,
@@ -316,17 +332,22 @@ fn develop_frames_late(
     };
     // A malformed mask from the app is an error; it is reported after the develop.
     let mut late_error = None;
-    let mut dev = calotype_pipeline::develop_late(
-        burst,
-        || {
-            aux().unwrap_or_else(|e| {
-                late_error = Some(e);
-                AuxInputs::default()
-            })
-        },
-        &settings,
-    )
-    .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    let dev = match burst.fallback {
+        None => calotype_pipeline::develop_late(
+            burst.frames,
+            || {
+                aux().unwrap_or_else(|e| {
+                    late_error = Some(e);
+                    AuxInputs::default()
+                })
+            },
+            &settings,
+        ),
+        Some(reason) => {
+            calotype_pipeline::develop_sharpest(burst.frames, &aux()?, &settings, reason)
+        }
+    };
+    let mut dev = dev.map_err(|e| FfiError::Develop { msg: e.to_string() })?;
     if let Some(e) = late_error {
         return Err(e);
     }
@@ -599,12 +620,43 @@ impl CopiedFrames {
     ) -> Result<DevelopResult, FfiError> {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
-            &self.frames,
+            Burst::together(&self.frames),
             || {
                 let mut aux = ml.get().map(aux_from).transpose()?.unwrap_or_default();
                 aux.lens = lens;
                 Ok(aux)
             },
+            rotation_degrees,
+            crop_zoom,
+            None,
+            aspect,
+            thermal,
+        )
+    }
+
+    /// When [`Self::develop`] failed with `reason` (#83, ADR-0037): the sharpest frame developed
+    /// on its own, full size, so the shot still gives a photo. Without the models' findings (they
+    /// may be what failed); the record's "merge_fallback" step says why it was not merged.
+    #[uniffi::method(default(aspect = None, thermal = None))]
+    pub fn develop_fallback(
+        &self,
+        reason: String,
+        rotation_degrees: u16,
+        lens: Option<LensCorrection>,
+        crop_zoom: f32,
+        aspect: Option<PhotoAspect>,
+        thermal: Option<ThermalReading>,
+    ) -> Result<DevelopResult, FfiError> {
+        let aux = AuxInputs {
+            lens: lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 }),
+            ..AuxInputs::default()
+        };
+        develop_frames_late(
+            Burst {
+                frames: &self.frames,
+                fallback: Some(&reason),
+            },
+            || Ok(aux),
             rotation_degrees,
             crop_zoom,
             None,
@@ -1158,6 +1210,49 @@ mod tests {
             assert_eq!(ids.len(), rayon::current_num_threads(), "one per worker");
             assert!(ids.iter().all(|&t| t > 0));
         }
+    }
+
+    /// #83: a burst that cannot be merged (the sensor mode changed mid-burst) fails to develop;
+    /// the fallback still gives a full photo from one frame, and its record says why.
+    #[test]
+    fn develop_fallback_keeps_one_frame_and_says_why() {
+        let spec = |width| BurstSpec {
+            width,
+            height: 64,
+            frames: 2,
+            cfa: Cfa::Rggb,
+            max_shift: 2.0,
+            exposure: 0.5,
+            noise: [0.002, 0.0004],
+            seed: 3,
+            moving_square: false,
+        };
+        let (mut frames, _) = synth::burst(&Waves::new(2), &spec(96));
+        frames.extend(synth::burst(&Waves::new(2), &spec(128)).0);
+        let copied = CopiedFrames { frames };
+        let err = copied.develop(0, ready(None), None, 1.0, None, None).err();
+        let Some(FfiError::Develop { msg }) = err else {
+            panic!("mismatched frames must not develop together")
+        };
+        let r = copied
+            .develop_fallback(msg.clone(), 0, None, 1.0, None, None)
+            .unwrap();
+        assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
+        let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
+        assert_eq!(rec["generative"], false);
+        assert_eq!(
+            (
+                rec["frames_captured"].as_u64(),
+                rec["frames_merged"].as_u64()
+            ),
+            (Some(4), Some(1))
+        );
+        let fallback = &rec["steps"][0];
+        assert_eq!(fallback["name"], "merge_fallback");
+        assert_eq!(fallback["params"]["reason"], msg);
+        let steps = rec["steps"].as_array().unwrap();
+        assert_eq!(steps.last().unwrap()["name"], "jpeg");
+        assert!(steps.iter().all(|s| s["name"] != "merge"));
     }
 
     #[test]

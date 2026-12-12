@@ -111,6 +111,14 @@ object CalotypeColor {
     /** color/status/warning */
     val StatusWarning = Color(0xFFFDBA74)
 
+    /** color/status/warning-subtle */
+    val StatusWarningSubtle = Color(0xFFFFE4CC)
+
+    /** "Frames could not be combined" banner (Figma node 39:556; raw values): fill, border, body. */
+    val WarningSurface = Color(0xFF3A1D0A)
+    val WarningBorder = Color(0xFF8A4A12)
+    val WarningBody = Color(0xFFF5CBA7)
+
     /** color/white/20 */
     val White20 = Color(0x33FFFFFF)
 

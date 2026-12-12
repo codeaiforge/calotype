@@ -51,10 +51,13 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.calotype_ffi.CopiedFrames
+import uniffi.calotype_ffi.DevelopResult
+import uniffi.calotype_ffi.FfiException
 import uniffi.calotype_ffi.LensCorrection
 import uniffi.calotype_ffi.MlInputs
 import uniffi.calotype_ffi.MlSource
 import uniffi.calotype_ffi.PhotoAspect as CoreAspect
+import uniffi.calotype_ffi.ThermalReading
 
 private const val TAG = "CalotypeCapture"
 
@@ -234,7 +237,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val (result, peakHeap) =
                     withPeakNativeHeap {
                         DevelopPerformance.run(appContext) { thermal ->
-                            frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal)
+                            developOrKeepOne(frames, rotation, ml, lens, framing, thermal)
                         }
                     }
                 val t2 = SystemClock.elapsedRealtime()
@@ -261,6 +264,30 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             pending.decrementAndGet()
             mutableStatus.value = CaptureStatus.Failed("Could not save the photo: ${e.message}")
         }
+    }
+
+    /**
+     * The merged photo or, when the frames could not be developed together (the core's error, a
+     * panic), the sharpest frame alone, so the shot is never lost (#83, ADR-0037). The record's
+     * "merge_fallback" step says why; if that fails too, the caller reports the failure.
+     */
+    @Suppress("LongParameterList")
+    private fun developOrKeepOne(
+        frames: CopiedFrames,
+        rotation: UShort,
+        ml: MlSource,
+        lens: LensCorrection?,
+        framing: Framing,
+        thermal: ThermalReading
+    ): DevelopResult = try {
+        frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal)
+    } catch (
+        // Any failure of the merged develop, a Rust panic (InternalException) included.
+        @Suppress("TooGenericExceptionCaught") e: Exception
+    ) {
+        Log.w(TAG, "develop failed; keeping the sharpest frame", e)
+        val reason = (e as? FfiException.Develop)?.msg ?: e.message ?: e.javaClass.simpleName
+        frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal)
     }
 
     /**

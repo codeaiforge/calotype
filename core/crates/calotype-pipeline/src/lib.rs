@@ -426,6 +426,57 @@ pub fn develop(
     develop_late(burst, || aux.clone(), settings)
 }
 
+/// When the burst could not be developed together (#83, ADR-0037), for `reason` (the failed
+/// develop's error): the sharpest single frame, chosen by the reference rule
+/// ([`select_reference`]: least gyro-predicted blur, then gradient energy), developed on its own.
+/// Frames of another size or CFA layout count too, so a burst whose sensor mode changed still
+/// gives a photo. The record's first step, "merge_fallback", says so and why; it keeps the
+/// burst's frame count, with one frame merged.
+pub fn develop_sharpest(
+    burst: &[RawFrame],
+    aux: &AuxInputs,
+    settings: &Settings,
+    reason: &str,
+) -> Result<Developed, DevelopError> {
+    let started = Instant::now();
+    let first = burst.first().ok_or(DevelopError::EmptyBurst)?;
+    let floor = first
+        .noise
+        .unwrap_or_else(|| calotype_merge::estimate_noise(&first.normalized()));
+    let scores: Vec<f32> = burst
+        .iter()
+        .map(|f| calotype_align::sharpness(&f.luma_half(), floor))
+        .collect();
+    let blur: Vec<Option<f32>> = burst.iter().map(|f| f.predicted_blur_px).collect();
+    let (r, _) = select_reference(&scores, &blur);
+    let chosen_ms = started.elapsed().as_secs_f64() * 1e3;
+    let mut dev = develop(std::slice::from_ref(&burst[r]), aux, settings)?;
+    let best = scores.iter().copied().fold(f32::MIN_POSITIVE, f32::max);
+    let round = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+    dev.record.frames_captured = burst.len().min(u8::MAX as usize) as u8;
+    let params = json!({
+        "merged": false,
+        "reason": reason,
+        "reference_index": r,
+        // Relative to the sharpest frame, as in "reference_selection".
+        "sharpness": scores.iter().map(|&v| round(v / best)).collect::<Vec<_>>(),
+        "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
+        "rule": "the burst could not be developed together: the sharpest frame (least gyro-predicted blur, then gradient energy) developed alone",
+    });
+    let Value::Object(params) = params else {
+        unreachable!("json! of an object")
+    };
+    dev.record.steps.insert(
+        0,
+        Step {
+            name: "merge_fallback".into(),
+            params,
+            duration_ms: chosen_ms,
+        },
+    );
+    Ok(dev)
+}
+
 /// [`develop`], asking for the models' findings only after merge, when they are first needed:
 /// the app runs the models while the frames are aligned and merged (#93).
 pub fn develop_late(
@@ -959,6 +1010,42 @@ mod tests {
                 assert_eq!(json["generative"], Value::Bool(false));
             }
         }
+    }
+
+    /// #83: a burst that cannot be developed together (here: the sensor mode changed mid-burst)
+    /// still gives a photo, from its sharpest frame, and the record says it was not merged.
+    #[test]
+    fn burst_that_cannot_be_combined_keeps_the_sharpest_frame() {
+        let mut sharp = frame(0);
+        sharp.data = Plane::from_vec(
+            16,
+            12,
+            (0..16 * 12)
+                .map(|k| if k % 16 < 8 { 200 } else { 900 })
+                .collect(),
+        );
+        let mut other_mode = frame(500);
+        other_mode.data = Plane::new(32, 24, 500);
+        let burst = [frame(500), sharp, frame(510), other_mode];
+        let err = develop(&burst, &AuxInputs::default(), &Settings::default()).err();
+        assert!(matches!(err, Some(DevelopError::MismatchedFrames)));
+        let reason = DevelopError::MismatchedFrames.to_string();
+        let d =
+            develop_sharpest(&burst, &AuxInputs::default(), &Settings::default(), &reason).unwrap();
+        assert_eq!((d.record.frames_captured, d.record.frames_merged), (4, 1));
+        assert!(!d.record.generative);
+        let first = &d.record.steps[0];
+        assert_eq!(first.name, "merge_fallback");
+        assert_eq!(first.params["merged"], Value::Bool(false));
+        assert_eq!(first.params["reason"], json!(reason));
+        assert_eq!(
+            first.params["reference_index"],
+            json!(1),
+            "the textured frame"
+        );
+        assert_eq!((d.image.width, d.image.height), (16, 12));
+        assert!(d.record.steps.iter().all(|s| s.name != "merge"));
+        assert!(develop_sharpest(&[], &AuxInputs::default(), &Settings::default(), "").is_err());
     }
 
     #[test]

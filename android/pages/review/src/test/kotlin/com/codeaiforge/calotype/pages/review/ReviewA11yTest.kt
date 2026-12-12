@@ -9,6 +9,7 @@ import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -83,6 +84,45 @@ class ReviewA11yTest {
         assertTrue(back)
         compose.onNodeWithText("Edit").performClick()
         assertTrue(edited)
+    }
+
+    /** Screen 37 (#83): the frames could not be combined; the sharpest frame was kept. */
+    @Test
+    fun merge_failed_says_so_and_keeps_its_targets() {
+        val fallback = summary.copy(
+            framesCaptured = 9,
+            framesMerged = 1,
+            processingMs = 1400.0,
+            mergeFailed = "frames differ in size or CFA layout"
+        )
+        compose.setContent {
+            CalotypeTheme {
+                ReviewScreen(
+                    "Today, 21:52",
+                    flat(Color(0xFF1A1A1E)),
+                    flat(Color(0xFF2E2E34)),
+                    fallback,
+                    onBack = {},
+                    onDelete = {},
+                    mergeFailed = true
+                )
+            }
+        }
+        // One TalkBack stop for the banner, title and body together.
+        compose.onNodeWithText("Frames could not be combined", substring = true)
+            .assertIsDisplayed()
+            .assertTextContains("We kept the sharpest single frame", substring = true)
+        compose.onNodeWithText("1 of 9 (merge failed)").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Compare single frame and photo, not merged").assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/review-merge-failed.png")
+        for (label in listOf("Edit", "Delete", "Full record ›")) {
+            compose.onNodeWithText(label).assertHeightIsAtLeast(MinTouchTarget)
+        }
+        compose.onNodeWithContentDescription("Back").assertWidthIsAtLeast(MinTouchTarget)
+        // The full record gives the core's reason.
+        compose.onNodeWithText("Full record ›").performClick()
+        compose.onNodeWithText("Not combined · kept the sharpest frame").assertIsDisplayed()
+        compose.onNodeWithText("The merge failed: frames differ in size or CFA layout").assertIsDisplayed()
     }
 
     @Test
