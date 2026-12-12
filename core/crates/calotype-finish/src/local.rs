@@ -34,15 +34,49 @@ pub const SHARPEN_CORING: f32 = 385.0;
 /// Bilinear sample of `p`, which covers a `w` × `h` image, at that image's pixel (x, y).
 #[inline]
 pub fn sample(p: &Plane<f32>, x: usize, y: usize, w: usize, h: usize) -> f32 {
-    let at = |i: usize, n: usize, size: usize| {
-        ((i as f32 + 0.5) * size as f32 / n as f32 - 0.5).clamp(0.0, (size - 1) as f32)
-    };
-    let (fx, fy) = (at(x, w, p.width), at(y, h, p.height));
-    let (x0, y0) = (fx as usize, fy as usize);
-    let (x1, y1) = ((x0 + 1).min(p.width - 1), (y0 + 1).min(p.height - 1));
-    let (ax, ay) = (fx - x0 as f32, fy - y0 as f32);
+    let (x0, x1, ax) = tap(x, w, p.width);
+    let (y0, y1, ay) = tap(y, h, p.height);
     let row = |y| p.get(x0, y) * (1.0 - ax) + p.get(x1, y) * ax;
     row(y0) * (1.0 - ay) + row(y1) * ay
+}
+
+/// Image pixel `i` of `n` on a plane axis `size` long: the two plane samples and the weight of
+/// the second.
+#[inline]
+fn tap(i: usize, n: usize, size: usize) -> (usize, usize, f32) {
+    let f = ((i as f32 + 0.5) * size as f32 / n as f32 - 0.5).clamp(0.0, (size - 1) as f32);
+    let i0 = f as usize;
+    (i0, (i0 + 1).min(size - 1), f - i0 as f32)
+}
+
+/// [`sample`] with each column's and row's taps worked out once: the same arithmetic, so the same
+/// values bit for bit, without the divisions per pixel (#93).
+pub struct Sampler {
+    cols: Vec<(usize, usize, f32)>,
+    rows: Vec<(usize, usize, f32)>,
+}
+
+impl Sampler {
+    /// For a plane `plane_w` × `plane_h` covering a `w` × `h` image.
+    pub fn new(plane_w: usize, plane_h: usize, w: usize, h: usize) -> Self {
+        Self {
+            cols: (0..w).map(|x| tap(x, w, plane_w)).collect(),
+            rows: (0..h).map(|y| tap(y, h, plane_h)).collect(),
+        }
+    }
+
+    /// For `p`, covering a `w` × `h` image.
+    pub fn of(p: &Plane<f32>, w: usize, h: usize) -> Self {
+        Self::new(p.width, p.height, w, h)
+    }
+
+    /// [`sample`] of `p` (the size given to [`Self::new`]) at image pixel (x, y).
+    #[inline]
+    pub fn at(&self, p: &Plane<f32>, x: usize, y: usize) -> f32 {
+        let ((x0, x1, ax), (y0, y1, ay)) = (self.cols[x], self.rows[y]);
+        let row = |y| p.get(x0, y) * (1.0 - ax) + p.get(x1, y) * ax;
+        row(y0) * (1.0 - ay) + row(y1) * ay
+    }
 }
 
 /// [`sample`] for whole rows: the column weights are computed once per image and each small
@@ -186,33 +220,67 @@ pub fn blur(p: &Plane<f32>, radius: usize) -> Plane<f32> {
 /// where `core` shrinks the difference towards 0 by [`SHARPEN_CORING`]. The same everywhere,
 /// faces included.
 pub fn sharpen(img: &mut Rgb16Image) {
-    let (w, h) = (img.width, img.height);
-    if w < 3 || h < 3 {
-        return;
-    }
+    sharpen_with(img, None);
+}
+
+/// The Gaussian taps of the sharpening blur, normalised.
+fn sharpen_kernel() -> Vec<f32> {
     let r = ((3.0 * SHARPEN_SIGMA).ceil() as usize).max(1);
     let k: Vec<f32> = (0..=2 * r)
         .map(|i| (-((i as f32 - r as f32).powi(2)) / (2.0 * SHARPEN_SIGMA * SHARPEN_SIGMA)).exp())
         .collect();
     let norm: f32 = k.iter().sum();
-    let k: Vec<f32> = k.into_iter().map(|v| v / norm).collect();
-    // One full-size buffer only (memory traffic is the cost on the phone): the horizontal blur
-    // of the luma. Each pass is multiply-adds over contiguous runs, one per tap, which vectorise.
-    let mut horiz = vec![0.0f32; w * h];
-    horiz
-        .par_chunks_mut(w)
-        .zip(img.data.par_chunks(w))
-        .for_each(|(out, px)| {
-            // The row's luma, padded by r clamped samples at each end.
-            let padded: Vec<f32> = (0..w + 2 * r)
-                .map(|i| luma(px[i.saturating_sub(r).min(w - 1)].map(f32::from)))
-                .collect();
-            for (j, kj) in k.iter().enumerate() {
-                for (o, v) in out.iter_mut().zip(&padded[j..j + w]) {
-                    *o += kj * v;
-                }
+    k.into_iter().map(|v| v / norm).collect()
+}
+
+/// The sharpening's first pass for one row: the horizontal blur of its luma into `out` (zeroed,
+/// as long as the row). A pass that already has the row in cache (look) runs it there (#93).
+pub struct SharpenRows {
+    k: Vec<f32>,
+}
+
+impl Default for SharpenRows {
+    fn default() -> Self {
+        Self {
+            k: sharpen_kernel(),
+        }
+    }
+}
+
+impl SharpenRows {
+    pub fn row(&self, px: &[[u16; 3]], out: &mut [f32]) {
+        let (w, r) = (px.len(), self.k.len() / 2);
+        // The row's luma, padded by r clamped samples at each end. Each tap is multiply-adds over
+        // a contiguous run, which vectorise.
+        let padded: Vec<f32> = (0..w + 2 * r)
+            .map(|i| luma(px[i.saturating_sub(r).min(w - 1)].map(f32::from)))
+            .collect();
+        for (j, kj) in self.k.iter().enumerate() {
+            for (o, v) in out.iter_mut().zip(&padded[j..j + w]) {
+                *o += kj * v;
             }
-        });
+        }
+    }
+}
+
+/// [`sharpen`], given the horizontal pass ([`SharpenRows`] over every row) if it was already done.
+pub fn sharpen_with(img: &mut Rgb16Image, horiz: Option<Vec<f32>>) {
+    let (w, h) = (img.width, img.height);
+    if w < 3 || h < 3 {
+        return;
+    }
+    let k = sharpen_kernel();
+    let r = k.len() / 2;
+    // One full-size buffer only (memory traffic is the cost on the phone): the horizontal blur
+    // of the luma.
+    let horiz = horiz.filter(|b| b.len() == w * h).unwrap_or_else(|| {
+        let rows = SharpenRows::default();
+        let mut b = vec![0.0f32; w * h];
+        b.par_chunks_mut(w)
+            .zip(img.data.par_chunks(w))
+            .for_each(|(out, px)| rows.row(px, out));
+        b
+    });
     // Vertical blur of one row at a time, applied to that row straight away.
     img.data.par_chunks_mut(w).enumerate().for_each(|(yy, px)| {
         let mut blurred = vec![0.0f32; w];

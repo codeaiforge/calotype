@@ -298,9 +298,12 @@ pub struct Settings {
     /// at its own pixel count (never upscaled, ADR-0008). 1 or less (the default 0 too) keeps the
     /// whole frame; clamped to [`MAX_CROP_ZOOM`].
     pub crop_zoom: f32,
-    /// The photo's shape, cropped from the upright photo as the last step; None keeps the
+    /// The photo's shape, a centred crop along the long side as the last step; None keeps the
     /// sensor's.
     pub aspect: Option<Aspect>,
+    /// Leave the pixels in the sensor's orientation and let the file's EXIF Orientation tag turn
+    /// the photo upright ([`Developed::orientation_degrees`]), instead of moving every pixel (#93).
+    pub exif_orientation: bool,
 }
 
 /// The most the viewfinder zooms: a 12 MP frame cropped 5× keeps 0.48 MP.
@@ -339,6 +342,9 @@ fn backend(choice: BackendChoice) -> Result<&'static dyn Backend, DevelopError> 
 pub struct Developed {
     /// sRGB-encoded, 16 bits per channel.
     pub image: Rgb16Image,
+    /// Clockwise rotation still to apply to `image` to show it upright: the EXIF Orientation the
+    /// file must carry. 0 unless [`Settings::exif_orientation`] is set.
+    pub orientation_degrees: u16,
     pub record: ProcessingRecord,
 }
 
@@ -403,7 +409,14 @@ pub fn develop_late(
         (n, json!({ "black": first.black, "white": first.white }))
     });
 
-    let be = backend(settings.backend)?;
+    // The GPU is selected and self-tested on first use (once per process): timed, so a first
+    // shot's develop shows it instead of hiding it between steps (#93).
+    let selected_now = AUTO.get().is_none();
+    let be = rec.step("backend", || {
+        let be = backend(settings.backend);
+        let name = be.as_ref().map_or("unavailable".into(), |b| b.name());
+        (be, json!({ "backend": name, "selected_now": selected_now }))
+    })?;
     let (mosaic, reference) = match normalized {
         Ok(single) => (single, first),
         Err(mut lumas) => {
@@ -489,13 +502,23 @@ pub fn develop_late(
             json!({ "method": "malvar-he-cutler", "cfa": reference.cfa }),
         )
     });
-    let aux = aux();
+    // The models run while the frames are aligned and merged; what is left of their run is
+    // waited for here, and timed (#93).
+    let (aux, guides) = rec.step("models", || {
+        let aux = aux();
+        // Masks in the sensor's orientation, for white balance, tone and sharpening.
+        let guides = aux
+            .skin
+            .as_ref()
+            .map(|skin| Guides::new(skin, &aux.faces, settings.rotation_degrees));
+        let p = json!({
+            "what": "waits for the on-device models (started at capture), then turns their masks to the sensor's orientation",
+            "skin_mask": aux.skin.as_ref().map(|s| [s.width, s.height]),
+            "faces": aux.faces.len(),
+        });
+        ((aux, guides), p)
+    });
     rec.ml_models = aux.models.clone();
-    // Masks in the sensor's orientation, for white balance, tone and sharpening.
-    let guides = aux
-        .skin
-        .as_ref()
-        .map(|skin| Guides::new(skin, &aux.faces, settings.rotation_degrees));
     // WB + CCM, tone and encode run as one pass over the image in "encode"; the earlier steps
     // decide their parameters, so each keeps its record entry.
     let colour = rec.step("white_balance_ccm", || {
@@ -594,21 +617,31 @@ pub fn develop_late(
     if ltm.is_some() {
         applies.push("tone_local");
     }
-    let mut image = rec.step("encode", move || {
+    // Encode, look and sharpen read and write the full image three times instead of six (#93):
+    // encode also measures look's 1/8 luma, and look runs sharpen's horizontal pass on each row
+    // it writes. Bit for bit the same photo; each stage keeps its own record entry.
+    let (mut image, small_luma) = rec.step("encode", move || {
         (
-            calotype_finish::finish_srgb16_local(&rgb, &colour, gain, local, ltm.as_ref()),
+            calotype_finish::finish_srgb16_measured(&rgb, &colour, gain, local, ltm.as_ref()),
             json!({
                 "transfer": "sRGB",
                 "bits": 16,
                 "applies": applies,
+                "also_measures": "look's 1/8-size luma, in the same pass",
             }),
         )
     });
-    rec.step("look", || {
+    let sharpen_rows = local::SharpenRows::default();
+    let horiz = rec.step("look", || {
         let protect = guides.as_ref().map(|g| &g.weight);
-        calotype_finish::look::apply(&mut image, protect);
+        let horiz = calotype_finish::look::apply_measured(
+            &mut image,
+            protect,
+            small_luma,
+            Some(&sharpen_rows),
+        );
         (
-            (),
+            horiz,
             json!({
                 "local_contrast": {
                     "method": "self-guided filter base (fast guided filter), mid-tone weighted",
@@ -624,10 +657,12 @@ pub fn develop_late(
         )
     });
     rec.step("sharpen", || {
-        local::sharpen(&mut image);
+        let fused = horiz.is_some();
+        local::sharpen_with(&mut image, horiz);
         (
             (),
             json!({
+                "horizontal_pass": if fused { "in look's pass" } else { "own pass" },
                 "method": "unsharp mask on sRGB luma, same on faces",
                 "amount": local::SHARPEN,
                 "sigma_px": local::SHARPEN_SIGMA,
@@ -654,18 +689,31 @@ pub fn develop_late(
         None => image,
     };
 
-    let image = if settings.rotation_degrees.is_multiple_of(360) {
-        image
+    let degrees = settings.rotation_degrees % 360;
+    let (image, orientation_degrees) = if degrees == 0 {
+        (image, 0)
+    } else if settings.exif_orientation {
+        rec.step("orient", move || {
+            (
+                (image, degrees),
+                json!({
+                    "rotation_degrees": degrees,
+                    "lossless": true,
+                    "method": "EXIF Orientation tag; the pixels stay in the sensor's orientation",
+                }),
+            )
+        })
     } else {
         rec.step("orient", move || {
             (
-                image.rotated(settings.rotation_degrees),
-                json!({ "rotation_degrees": settings.rotation_degrees % 360, "lossless": true }),
+                (image.rotated(degrees), 0),
+                json!({ "rotation_degrees": degrees, "lossless": true, "method": "pixels rotated" }),
             )
         })
     };
 
-    // Last, on the upright photo: the viewfinder's zoom is a centre crop of what it showed.
+    // Last: the viewfinder's zoom is a centre crop of what it showed. Centred, so it is the same
+    // crop whether the pixels were turned or carry the EXIF Orientation tag.
     let image = match crop_rect(image.width, image.height, settings.crop_zoom) {
         Some((x, y, w, h)) => rec.step("crop", move || {
             let source = [image.width, image.height];
@@ -685,14 +733,19 @@ pub fn develop_late(
         None => image,
     };
 
-    // Last, after the photo is upright (and after any other crop): the shape the user chose.
+    // Last, after any zoom crop: the shape the user chose. The window follows the image's long
+    // side, so a portrait 9:16 is the same crop before or after a quarter turn.
     let image = match settings.aspect {
         Some(a) => rec.step("aspect_crop", move || aspect::aspect_crop(&image, a)),
         None => image,
     };
 
     debug_assert!(!rec.generative);
-    Ok(Developed { image, record: rec })
+    Ok(Developed {
+        image,
+        orientation_degrees,
+        record: rec,
+    })
 }
 
 #[cfg(test)]
@@ -797,7 +850,9 @@ mod tests {
             names,
             [
                 "normalize",
+                "backend",
                 "demosaic",
+                "models",
                 "white_balance_ccm",
                 "highlights",
                 "tone_global",
@@ -844,10 +899,12 @@ mod tests {
             names,
             [
                 "normalize",
+                "backend",
                 "reference_selection",
                 "align",
                 "merge",
                 "demosaic",
+                "models",
                 "white_balance_ccm",
                 "highlights",
                 "tone_global",
@@ -859,7 +916,13 @@ mod tests {
         );
         assert_eq!(d.record.frames_merged, 3);
         // #101: one sharpness weight per merged frame, the reference's 1.
-        let merge = &d.record.steps[3].params;
+        let merge = &d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "merge")
+            .expect("merge")
+            .params;
         let weights = merge["sharpness_weights"].as_array().expect("weights");
         assert_eq!(weights.len(), 3);
         assert!(weights.iter().any(|w| w.as_f64() == Some(1.0)));
@@ -917,6 +980,41 @@ mod tests {
             Some((1600, 1200, 800, 600)),
             "clamped to 5×"
         );
+    }
+
+    /// With the EXIF tag the pixels stay put and the record says so; turned by the tag's angle
+    /// they are the very pixels the rotating develop gives.
+    #[test]
+    fn exif_orientation_leaves_the_pixels_and_turns_the_same_photo() {
+        let mut f = frame(0);
+        f.data = Plane::from_vec(16, 12, (0..192).map(|i| 100 + (i * 5) as u16).collect());
+        for degrees in [90, 180, 270] {
+            let set = |exif_orientation| Settings {
+                rotation_degrees: degrees,
+                exif_orientation,
+                ..Settings::default()
+            };
+            let rotated = develop(&[f.clone()], &AuxInputs::default(), &set(false)).unwrap();
+            let tagged = develop(&[f.clone()], &AuxInputs::default(), &set(true)).unwrap();
+            assert_eq!(
+                (rotated.orientation_degrees, tagged.orientation_degrees),
+                (0, degrees)
+            );
+            assert_eq!((tagged.image.width, tagged.image.height), (16, 12));
+            assert_eq!(tagged.image.rotated(degrees), rotated.image);
+            let orient = tagged
+                .record
+                .steps
+                .iter()
+                .find(|s| s.name == "orient")
+                .unwrap();
+            assert!(
+                orient.params["method"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("EXIF")
+            );
+        }
     }
 
     #[test]

@@ -59,7 +59,7 @@ rule picked **3 of 12 frames**. Develop took **3.75 s** in total. Align plus mer
 on the CPU, 662 ms merge on the GPU), against about 2.7 s for 12 frames. That is 64 % less.
 The steps that don't depend on frame count took about 1.9 s: normalize 182 ms, demosaic 118 ms,
 local tone 155 ms, encode 406 ms, look 321 ms, sharpen 140 ms, orient 180 ms, jpeg 231 ms and
-smaller steps. Another ~0.9 s outside the timed steps is mostly the models.
+smaller steps. Another ~0.9 s outside the timed steps was assumed to be the models; since #93 it is timed in the record (`backend`, `models`) and the capture log.
 
 The issue's ~2 s target for good light cannot be met by merging fewer frames. Even with zero
 frames to merge, the steps after the merge take longer than 2 s. That remaining cost belongs to the

@@ -1,0 +1,86 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The finishing chain on a 12 MP frame, step by step (#93): one dark synthetic frame (so local
+//! tone mapping applies), a skin mask with a face (so the mask-guided paths run), turned 90°.
+//! Prints each step's median over the runs from the ProcessingRecord, and a hash of the developed
+//! pixels so a change to the chain can be checked to leave the output identical.
+//!
+//! `cargo bench -p calotype-pipeline --bench finish [-- runs]`; RAYON_NUM_THREADS=8 is closer to
+//! the phone's core count.
+
+use calotype_image::Plane;
+use calotype_pipeline::{AuxInputs, BackendChoice, FaceBox, Settings, develop};
+
+fn main() {
+    let runs: usize = std::env::args()
+        .skip(1)
+        .find_map(|a| a.parse().ok())
+        .unwrap_or(7);
+    let mut frame = calotype_image::synth::fast_burst(4000, 3000, 1, 1).remove(0);
+    // A window and a dim room: the top rows bright, the rest in shadow that needs lifting.
+    frame
+        .data
+        .data
+        .iter_mut()
+        .skip(4000 * 500)
+        .for_each(|v| *v = 64 + (*v - 64) / 12);
+    let mut skin = Plane::new(256, 192, 0.0f32);
+    skin.data[256 * 40..256 * 100].fill(0.95);
+    let aux = AuxInputs {
+        skin: Some(skin),
+        faces: vec![FaceBox {
+            x0: 0.2,
+            y0: 0.25,
+            x1: 0.7,
+            y1: 0.5,
+            score: 0.9,
+        }],
+        ..Default::default()
+    };
+    let settings = Settings {
+        backend: BackendChoice::Cpu,
+        rotation_degrees: 90,
+        // As the app develops: CALOTYPE_ROTATE_PIXELS=1 turns the pixels instead.
+        exif_orientation: std::env::var_os("CALOTYPE_ROTATE_PIXELS").is_none(),
+        ..Settings::default()
+    };
+    let mut times: Vec<(String, Vec<f64>)> = Vec::new();
+    let mut hash = 0;
+    for run in 0..runs {
+        let d = develop(std::slice::from_ref(&frame), &aux, &settings).expect("develop");
+        if run == 0 {
+            let encode = d.record.steps.iter().find(|s| s.name == "encode");
+            println!(
+                "encode applies {}",
+                encode.map_or("?".into(), |s| s.params["applies"].to_string())
+            );
+        }
+        for s in &d.record.steps {
+            match times.iter_mut().find(|(n, _)| *n == s.name) {
+                Some((_, v)) => v.push(s.duration_ms),
+                None => times.push((s.name.clone(), vec![s.duration_ms])),
+            }
+        }
+        // FNV-1a over the pixels.
+        hash = d
+            .image
+            .data
+            .iter()
+            .flatten()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, &v| {
+                (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3)
+            });
+    }
+    // The fastest run is the least disturbed by other work on the machine; the median is shown too.
+    let (mut fastest, mut middle) = (0.0, 0.0);
+    for (name, v) in &mut times {
+        v.sort_by(f64::total_cmp);
+        let (lo, mid) = (v[0], v[v.len() / 2]);
+        (fastest, middle) = (fastest + lo, middle + mid);
+        println!("{name:>20} {lo:8.1} ms  (median {mid:.1})");
+    }
+    println!(
+        "{:>20} {fastest:8.1} ms  (median {middle:.1}; {runs} runs)",
+        "total"
+    );
+    println!("pixels fnv1a {hash:016x}");
+}

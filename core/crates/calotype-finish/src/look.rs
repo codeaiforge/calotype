@@ -59,11 +59,10 @@ pub(crate) fn box_mean(p: &Plane<f32>, r: usize) -> Plane<f32> {
     Plane::from_vec(w, h, data)
 }
 
-/// The local-contrast detail at 1/[`CLARITY_SCALE`] size: the downscaled luma minus its
-/// self-guided filter (He, Sun & Tang 2010). Taking the detail from the small luma boosts only
-/// structure of about 8 px and up, so grain (and finer texture, the sharpener's job) is left
-/// alone; near strong edges the filter follows the edge, so the detail there is ~0 (no halo).
-fn detail(img: &Rgb16Image) -> Plane<f32> {
+/// The 1/[`CLARITY_SCALE`] luma of the 16-bit sRGB image (0..1), each block's mean. The encode
+/// pass measures the same values while it writes the image (`finish_srgb16_measured`), so look
+/// need not read the image an extra time (#93).
+pub fn small_luma(img: &Rgb16Image) -> Plane<f32> {
     let s = CLARITY_SCALE;
     let (w, h) = (img.width.div_ceil(s), img.height.div_ceil(s));
     let small: Vec<f32> = (0..w * h)
@@ -71,16 +70,36 @@ fn detail(img: &Rgb16Image) -> Plane<f32> {
         .map(|i| {
             let (x0, y0) = ((i % w) * s, (i / w) * s);
             let (x1, y1) = ((x0 + s).min(img.width), (y0 + s).min(img.height));
-            let mut sum = 0.0;
-            for y in y0..y1 {
-                for x in x0..x1 {
-                    sum += luma(img.get(x, y).map(f32::from));
-                }
-            }
-            sum / ((x1 - x0) * (y1 - y0)) as f32 / 65535.0
+            let rows = (y0..y1).map(|y| &img.data[y * img.width..(y + 1) * img.width]);
+            block_luma(rows, x0, x1)
         })
         .collect();
-    let y = Plane::from_vec(w, h, small);
+    Plane::from_vec(w, h, small)
+}
+
+/// Mean luma (0..1) of columns `x0..x1` of `rows`: the sum in row order, as [`small_luma`] needs.
+#[inline]
+pub(crate) fn block_luma<'a>(
+    rows: impl Iterator<Item = &'a [[u16; 3]]>,
+    x0: usize,
+    x1: usize,
+) -> f32 {
+    let (mut sum, mut n) = (0.0, 0);
+    for row in rows {
+        for p in &row[x0..x1] {
+            sum += luma(p.map(f32::from));
+        }
+        n += x1 - x0;
+    }
+    sum / n as f32 / 65535.0
+}
+
+/// The local-contrast detail at 1/[`CLARITY_SCALE`] size: the downscaled luma minus its
+/// self-guided filter (He, Sun & Tang 2010). Taking the detail from the small luma boosts only
+/// structure of about 8 px and up, so grain (and finer texture, the sharpener's job) is left
+/// alone; near strong edges the filter follows the edge, so the detail there is ~0 (no halo).
+fn detail(y: Plane<f32>) -> Plane<f32> {
+    let (w, h) = (y.width, y.height);
     let mean = box_mean(&y, CLARITY_RADIUS);
     let sq = box_mean(&y.map(|v| v * v), CLARITY_RADIUS);
     let a: Vec<f32> = mean
@@ -108,27 +127,57 @@ fn detail(img: &Rgb16Image) -> Plane<f32> {
 /// Local contrast and vibrance in one pass, in place. `protect` is a small plane covering the
 /// image (the skin weight, 0..1) where vibrance is left out: skin keeps its colour.
 pub fn apply(img: &mut Rgb16Image, protect: Option<&Plane<f32>>) {
+    if img.width >= CLARITY_SCALE && img.height >= CLARITY_SCALE {
+        let small = small_luma(img);
+        apply_measured(img, protect, small, None);
+    }
+}
+
+/// [`apply`] given the image's [`small_luma`], and with `sharpen` also the sharpening's first
+/// pass over each row just written ([`local::SharpenRows`]), returned for
+/// [`local::sharpen_with`]: one read and write of the image instead of three (#93). None (and
+/// the image left as it is) when the image is smaller than a block.
+pub fn apply_measured(
+    img: &mut Rgb16Image,
+    protect: Option<&Plane<f32>>,
+    small: Plane<f32>,
+    sharpen: Option<&local::SharpenRows>,
+) -> Option<Vec<f32>> {
     let (w, h) = (img.width, img.height);
     if w < CLARITY_SCALE || h < CLARITY_SCALE {
-        return;
+        return None;
     }
-    let detail = detail(img);
-    img.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+    let detail = detail(small);
+    let at_detail = local::Sampler::of(&detail, w, h);
+    let at_protect = protect.map(|m| (local::Sampler::of(m, w, h), m));
+    let one_row = |(y, row): (usize, &mut [[u16; 3]]), out: Option<&mut [f32]>| {
         for (x, p) in row.iter_mut().enumerate() {
             let c = p.map(|v| f32::from(v) / 65535.0);
             let yl = luma(c);
             // Mid-tone weight: 1 at 0.5, 0 at black and white.
-            let d = CLARITY * local::sample(&detail, x, y, w, h) * 4.0 * yl * (1.0 - yl);
+            let d = CLARITY * at_detail.at(&detail, x, y) * 4.0 * yl * (1.0 - yl);
             let lo = c[0].min(c[1]).min(c[2]);
             let hi = c[0].max(c[1]).max(c[2]);
             let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
-            let skin = protect.map_or(0.0, |m| local::sample(m, x, y, w, h));
+            let skin = at_protect.as_ref().map_or(0.0, |(s, m)| s.at(m, x, y));
             let v = 1.0 + VIBRANCE * (1.0 - sat) * (1.0 - skin);
             *p = c.map(|ch| {
                 (s_curve((yl + (ch - yl) * v + d).clamp(0.0, 1.0)) * 65535.0).round() as u16
             });
         }
-    });
+        if let (Some(rows), Some(out)) = (sharpen, out) {
+            rows.row(row, out);
+        }
+    };
+    let rows = img.data.par_chunks_mut(w).enumerate();
+    if sharpen.is_none() {
+        rows.for_each(|r| one_row(r, None));
+        return None;
+    }
+    let mut horiz = vec![0.0f32; w * h];
+    rows.zip(horiz.par_chunks_mut(w))
+        .for_each(|(r, out)| one_row(r, Some(out)));
+    Some(horiz)
 }
 
 #[cfg(test)]
@@ -204,5 +253,66 @@ mod tests {
         let mut skin = Plane::new(64, 64, dull);
         apply(&mut skin, Some(&Plane::new(4, 4, 1.0)));
         assert_eq!(skin.get(5, 5), dull.map(curved));
+    }
+
+    /// A deterministic, textured linear image whose size is not a multiple of the block size.
+    fn textured(w: usize, h: usize) -> calotype_image::RgbF32Image {
+        let mut rng = calotype_image::synth::Rng::new(7);
+        Plane::from_vec(
+            w,
+            h,
+            (0..w * h)
+                .map(|i| {
+                    let base = 0.02 + 0.3 * ((i % w) as f32 / w as f32);
+                    std::array::from_fn(|c| base * (1.0 + 0.2 * c as f32) + 0.05 * rng.uniform())
+                })
+                .collect(),
+        )
+    }
+
+    /// The fused passes (#93) give the same bits as the separate ones: encode's measured luma is
+    /// look's, and look's horizontal sharpening rows are sharpen's.
+    #[test]
+    fn fused_passes_match_the_separate_ones_bit_for_bit() {
+        let rgb = textured(203, 141);
+        let colour = crate::Colour::new(
+            [0.6, 1.0, 0.8],
+            &crate::mat_inv(&crate::SRGB_TO_XYZ).unwrap(),
+        );
+        let boost = Plane::from_vec(7, 5, (0..35).map(|i| i as f32 / 35.0).collect());
+        let ltm = crate::ltm::gain_map(&rgb, &colour, 2.0);
+        let plain =
+            crate::finish_srgb16_local(&rgb, &colour, 2.0, Some((&boost, 1.5)), ltm.as_ref());
+        let (img, small) =
+            crate::finish_srgb16_measured(&rgb, &colour, 2.0, Some((&boost, 1.5)), ltm.as_ref());
+        assert_eq!(img, plain);
+        assert_eq!(small, small_luma(&img));
+
+        let protect = Plane::from_vec(9, 6, (0..54).map(|i| (i % 5) as f32 / 4.0).collect());
+        let mut separate = img.clone();
+        apply(&mut separate, Some(&protect));
+        local::sharpen(&mut separate);
+        let mut fused = img;
+        let rows = local::SharpenRows::default();
+        let horiz = apply_measured(&mut fused, Some(&protect), small, Some(&rows));
+        assert!(horiz.is_some());
+        local::sharpen_with(&mut fused, horiz);
+        assert_eq!(fused, separate);
+    }
+
+    #[test]
+    fn precomputed_sampling_is_the_same_as_sampling() {
+        let p = Plane::from_vec(13, 7, (0..91).map(|i| (i * 37 % 91) as f32 / 9.0).collect());
+        for (w, h) in [(203, 141), (13, 7), (5, 3), (1000, 17)] {
+            let s = local::Sampler::of(&p, w, h);
+            for y in 0..h {
+                for x in 0..w {
+                    assert_eq!(
+                        s.at(&p, x, y).to_bits(),
+                        local::sample(&p, x, y, w, h).to_bits()
+                    );
+                }
+            }
+        }
     }
 }

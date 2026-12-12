@@ -120,9 +120,10 @@ fn down(p: &Plane<f32>) -> Plane<f32> {
 
 /// Bilinear 2× upsampling to `w` × `h`.
 fn up(p: &Plane<f32>, w: usize, h: usize) -> Plane<f32> {
+    let at = crate::local::Sampler::of(p, w, h);
     let data = (0..w * h)
         .into_par_iter()
-        .map(|i| crate::local::sample(p, i % w, i / w, w, h))
+        .map(|i| at.at(p, i % w, i / w))
         .collect();
     Plane::from_vec(w, h, data)
 }

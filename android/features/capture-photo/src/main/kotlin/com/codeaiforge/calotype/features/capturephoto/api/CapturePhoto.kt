@@ -118,7 +118,11 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     init {
         // Compiling the models takes seconds the first time: do it while the user frames the shot.
         // A failure here is logged and retried at capture, where analyse() falls back without them.
-        worker.launch { FrameModels.warmUp(appContext) }
+        // The GPU self-test (once per process) too, so the first develop does not wait for it (#93).
+        worker.launch {
+            FrameModels.warmUp(appContext)
+            CalotypeCore.capabilities()
+        }
     }
 
     /** Takes the frames; false if the ring was empty. Cheap enough for the 150 ms budget. */
@@ -176,7 +180,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 val (placed, record) = withPlace(result.jpeg, mode.writeInto(result.recordJson), place, appContext.cacheDir)
                 val (jpeg, recordJson) = credentials.attach(placed, record)
                 val uri = library.add(photo, jpeg, recordJson)
-                report(result.recordJson, copiedAt - t0, t2 - t1, SystemClock.elapsedRealtime() - t2, result.width, result.height, peakHeap)
+                val saveMs = SystemClock.elapsedRealtime() - t2
+                report(result.recordJson, copiedAt - t0, t2 - t1, result.coreMs, saveMs, result.width, result.height, peakHeap)
                 pending.decrementAndGet()
                 mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
                 saveBefore(frames, photo, result.recordJson, rotation, framing)
@@ -242,8 +247,19 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     }
 
     @Suppress("LongParameterList")
-    private fun report(recordJson: String, copyMs: Long, developMs: Long, saveMs: Long, width: UInt, height: UInt, peakHeap: Long) {
+    private fun report(
+        recordJson: String,
+        copyMs: Long,
+        developMs: Long,
+        coreMs: Double,
+        saveMs: Long,
+        width: UInt,
+        height: UInt,
+        peakHeap: Long
+    ) {
         val record = JSONObject(recordJson)
+        val steps = record.getJSONArray("steps")
+        val stepsMs = (0 until steps.length()).sumOf { steps.getJSONObject(it).getDouble("duration_ms") }
         Log.i(TAG, "capture: steps " + stepSummary(record))
         Log.i(TAG, "capture: decisions " + decisions(record))
         Log.i(TAG, "capture: ${CalotypeCore.capabilities()}")
@@ -251,6 +267,16 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             TAG,
             "capture: copied in $copyMs ms, developed ${width}x$height from ${record.getInt("frames_merged")} frames " +
                 "in $developMs ms, saved in $saveMs ms; peak native heap ${peakHeap / BYTES_PER_MB} MB"
+        )
+        // Where the develop time went (#93): the record's steps, the core between them, the FFI hand-over.
+        Log.i(
+            TAG,
+            "capture: develop %d ms = steps %.0f ms + core between steps %.0f ms + FFI and Kotlin %.0f ms".format(
+                developMs,
+                stepsMs,
+                coreMs - stepsMs,
+                developMs - coreMs
+            )
         )
     }
 

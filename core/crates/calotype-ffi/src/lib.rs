@@ -123,12 +123,16 @@ pub fn develop_thread_ids() -> Vec<i32> {
 
 #[derive(Debug, Clone, uniffi::Record)]
 pub struct DevelopResult {
+    /// Upright size: the JPEG's pixels may be stored turned, with an EXIF Orientation tag.
     pub width: u32,
     pub height: u32,
     /// sRGB JPEG, quality 95.
     pub jpeg: Vec<u8>,
     /// The ProcessingRecord as JSON (ADR-0008, ADR-0010).
     pub record_json: String,
+    /// Wall time inside the core for this call, ms. Less the record's steps: time between steps;
+    /// a caller's own timing less this: the FFI hand-over (#93).
+    pub core_ms: f64,
 }
 
 /// A small upright sRGB image for the on-device models (8 bits per channel, RGB, row-major).
@@ -294,10 +298,12 @@ fn develop_frames_late(
     aspect: Option<PhotoAspect>,
     thermal: Option<ThermalReading>,
 ) -> Result<DevelopResult, FfiError> {
+    let entered = std::time::Instant::now();
     let settings = Settings {
         rotation_degrees,
         crop_zoom,
         aspect: aspect.map(PhotoAspect::checked).transpose()?,
+        exif_orientation: true,
         ..Settings::default()
     };
     // A malformed mask from the app is an error; it is reported after the develop.
@@ -332,10 +338,21 @@ fn develop_frames_late(
         dev.image
     };
     let (jpeg, encoder, w, h) = encode_jpeg(&image, JPEG_QUALITY)?;
+    // The pixels are in the sensor's orientation; the tag turns them upright (the record's
+    // "orient" step). It is written before the place and the Content Credentials, so the
+    // signature covers it.
+    let orientation = exif_orientation(dev.orientation_degrees);
+    let jpeg = with_orientation(jpeg, orientation);
+    let (w, h) = if dev.orientation_degrees % 180 == 90 {
+        (h, w)
+    } else {
+        (w, h)
+    };
     let mut params = serde_json::Map::new();
     params.insert("quality".into(), JPEG_QUALITY.into());
     params.insert("encoder".into(), encoder.into());
     params.insert("downscale_factor".into(), factor.into());
+    params.insert("exif_orientation".into(), orientation.into());
     dev.record.steps.push(calotype_pipeline::Step {
         name: "jpeg".into(),
         params,
@@ -348,7 +365,48 @@ fn develop_frames_late(
         height: h,
         jpeg,
         record_json,
+        core_ms: entered.elapsed().as_secs_f64() * 1e3,
     })
+}
+
+/// EXIF Orientation for a clockwise turn that makes the image upright: 1 (none), 6 (90°),
+/// 3 (180°) or 8 (270°).
+fn exif_orientation(clockwise_degrees: u16) -> u16 {
+    match clockwise_degrees % 360 {
+        90 => 6,
+        180 => 3,
+        270 => 8,
+        _ => 1,
+    }
+}
+
+/// `jpeg` with an EXIF segment holding only the Orientation tag, placed after SOI and the JFIF
+/// segment if there is one. Orientation 1 (upright) leaves the bytes as they are.
+fn with_orientation(jpeg: Vec<u8>, orientation: u16) -> Vec<u8> {
+    if orientation == 1 || jpeg.len() < 4 || jpeg[..2] != [0xFF, 0xD8] {
+        return jpeg;
+    }
+    // APP1: "Exif\0\0", a big-endian TIFF header, IFD0 with one SHORT entry (0x0112), no next IFD.
+    let [hi, lo] = orientation.to_be_bytes();
+    #[rustfmt::skip]
+    let app1: [u8; 36] = [
+        0xFF, 0xE1, 0x00, 0x22,
+        b'E', b'x', b'i', b'f', 0, 0,
+        b'M', b'M', 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08,
+        0x00, 0x01,
+        0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, hi, lo, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00,
+    ];
+    let mut at = 2;
+    if jpeg.len() >= 6 && jpeg[2..4] == [0xFF, 0xE0] {
+        at += 2 + usize::from(u16::from_be_bytes([jpeg[4], jpeg[5]]));
+    }
+    let at = at.min(jpeg.len());
+    let mut out = Vec::with_capacity(jpeg.len() + app1.len());
+    out.extend_from_slice(&jpeg[..at]);
+    out.extend_from_slice(&app1);
+    out.extend_from_slice(&jpeg[at..]);
+    out
 }
 
 const JPEG_QUALITY: u8 = 95;
@@ -667,14 +725,19 @@ pub fn fit_lens(views: Vec<BoardCorners>) -> Option<LensFit> {
     })
 }
 
-/// A JPEG decoded and shrunk so its longer side is at most `max_side` (Assist describes saved
-/// photos at the size it measures live views).
+/// A JPEG decoded upright (its EXIF Orientation applied) and shrunk so its longer side is at most
+/// `max_side` (Assist describes saved photos at the size it measures live views).
 #[uniffi::export]
 pub fn decode_jpeg(jpeg: Vec<u8>, max_side: u32) -> Result<PreviewImage, FfiError> {
-    let img = image::load_from_memory_with_format(&jpeg, image::ImageFormat::Jpeg)
+    use image::ImageDecoder;
+    let mut decoder = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(&jpeg))
+        .map_err(|e| invalid(e.to_string()))?;
+    let orientation = decoder.orientation().map_err(|e| invalid(e.to_string()))?;
+    let mut img = image::DynamicImage::from_decoder(decoder)
         .map_err(|e| invalid(e.to_string()))?
-        .thumbnail(max_side, max_side)
-        .into_rgb8();
+        .thumbnail(max_side, max_side);
+    img.apply_orientation(orientation);
+    let img = img.into_rgb8();
     Ok(PreviewImage {
         width: img.width(),
         height: img.height(),
@@ -1026,6 +1089,35 @@ mod tests {
         assert!(decode_jpeg(vec![1, 2, 3], 128).is_err());
     }
 
+    /// A bright block at the stored top-left shows at the top-right once turned 90° clockwise, as
+    /// `Plane::rotated(90)` would have put it; every other byte of the JPEG is kept.
+    #[test]
+    fn orientation_tag_turns_the_photo_clockwise() {
+        let img = image::RgbImage::from_fn(48, 32, |x, y| {
+            image::Rgb(if x < 16 && y < 16 { [250; 3] } else { [10; 3] })
+        });
+        let mut jpeg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode_image(&img)
+            .unwrap();
+        assert_eq!(with_orientation(jpeg.clone(), 1), jpeg);
+        let tagged = with_orientation(jpeg.clone(), exif_orientation(90));
+        assert_eq!(tagged.len(), jpeg.len() + 36);
+        // At its own size: `thumbnail` also scales up.
+        let shown = decode_jpeg(tagged, 48).unwrap();
+        assert_eq!((shown.width, shown.height), (32, 48));
+        let at = |x: usize, y: usize| shown.rgb[(y * 32 + x) * 3];
+        assert!(
+            at(28, 4) > 200 && at(4, 4) < 50,
+            "top-right bright, top-left dark"
+        );
+        assert_eq!(
+            [180, 270, 0].map(exif_orientation),
+            [3, 8, 1],
+            "EXIF values"
+        );
+    }
+
     #[test]
     fn develop_threads_are_named_by_kernel_id() {
         let ids = develop_thread_ids();
@@ -1051,7 +1143,9 @@ mod tests {
         let (frames, _) = synth::burst(&Waves::new(2), &spec);
         let r = develop_frames(&frames, &AuxInputs::default(), 90, 1.0, None, None).unwrap();
         assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
-        assert_eq!((r.width, r.height), (64, 96), "rotated to portrait");
+        assert_eq!((r.width, r.height), (64, 96), "upright: portrait");
+        let shown = decode_jpeg(r.jpeg.clone(), 96).unwrap();
+        assert_eq!((shown.width, shown.height), (64, 96), "the tag turns it");
         let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
         assert_eq!(rec["generative"], false);
         assert_eq!(rec["frames_merged"], 3);

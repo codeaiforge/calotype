@@ -356,36 +356,85 @@ pub fn finish_srgb16_local(
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
 ) -> Rgb16Image {
+    encode(img, colour, gain, boost, ltm, false).0
+}
+
+/// [`finish_srgb16_local`], also measuring [`look::small_luma`] of the result while each strip
+/// of rows is still in cache: look then need not read the whole image for it (#93). Bit for bit
+/// the same image and the same small luma as the separate passes.
+pub fn finish_srgb16_measured(
+    img: &RgbF32Image,
+    colour: &Colour,
+    gain: f32,
+    boost: Option<(&Plane<f32>, f32)>,
+    ltm: Option<&ltm::GainMap>,
+) -> (Rgb16Image, Plane<f32>) {
+    encode(img, colour, gain, boost, ltm, true)
+}
+
+fn encode(
+    img: &RgbF32Image,
+    colour: &Colour,
+    gain: f32,
+    boost: Option<(&Plane<f32>, f32)>,
+    ltm: Option<&ltm::GainMap>,
+    measure: bool,
+) -> (Rgb16Image, Plane<f32>) {
     let lut = srgb_lut();
     let (w, h) = (img.width, img.height);
+    let s = look::CLARITY_SCALE;
     let mut out = Plane::new(w, h, [0u16; 3]);
+    let mut small = if measure {
+        Plane::new(w.div_ceil(s), h.div_ceil(s), 0.0f32)
+    } else {
+        Plane::new(0, 0, 0.0)
+    };
     let boost_rows = boost.map(|(p, b)| (local::RowSampler::new(p.width, w, h), p, b));
     let ltm_rows = ltm.map(|m| (local::RowSampler::new(m.a.width, w, h), m));
-    out.data
-        .par_chunks_mut(w)
-        .zip(img.data.par_chunks(w))
-        .enumerate()
-        .for_each(|(y, (dst, src))| {
-            let (mut wr, mut ar, mut br) = (Vec::new(), Vec::new(), Vec::new());
-            if let Some((s, p, _)) = &boost_rows {
-                s.row(p, y, &mut wr);
-            }
+    let encode_row = |y: usize, dst: &mut [[u16; 3]], src: &[[f32; 3]]| {
+        let (mut wr, mut ar, mut br) = (Vec::new(), Vec::new(), Vec::new());
+        if let Some((s, p, _)) = &boost_rows {
+            s.row(p, y, &mut wr);
+        }
+        if let Some((s, m)) = &ltm_rows {
+            s.row(&m.a, y, &mut ar);
+            s.row(&m.b, y, &mut br);
+        }
+        for (x, (o, p)) in dst.iter_mut().zip(src).enumerate() {
+            let mut g = boost_rows
+                .as_ref()
+                .map_or(gain, |(s, _, b)| gain * (1.0 + (b - 1.0) * s.at(&wr, x)));
+            let c = apply_clipped(colour, p);
             if let Some((s, m)) = &ltm_rows {
-                s.row(&m.a, y, &mut ar);
-                s.row(&m.b, y, &mut br);
+                g *= m.gain(s.at(&ar, x), s.at(&br, x), luma(c));
             }
-            for (x, (o, p)) in dst.iter_mut().zip(src).enumerate() {
-                let mut g = boost_rows
-                    .as_ref()
-                    .map_or(gain, |(s, _, b)| gain * (1.0 + (b - 1.0) * s.at(&wr, x)));
-                let c = apply_clipped(colour, p);
-                if let Some((s, m)) = &ltm_rows {
-                    g *= m.gain(s.at(&ar, x), s.at(&br, x), luma(c));
-                }
-                *o = c.map(|v| (srgb_encode_fast(lut, tone_curve(v, g)) * 65535.0).round() as u16);
+            *o = c.map(|v| (srgb_encode_fast(lut, tone_curve(v, g)) * 65535.0).round() as u16);
+        }
+    };
+    if !measure {
+        out.data
+            .par_chunks_mut(w)
+            .zip(img.data.par_chunks(w))
+            .enumerate()
+            .for_each(|(y, (dst, src))| encode_row(y, dst, src));
+        return (out, small);
+    }
+    // Strips of `s` rows: encoded row by row, then their block lumas while still in cache.
+    out.data
+        .par_chunks_mut(w * s)
+        .zip(img.data.par_chunks(w * s))
+        .zip(small.data.par_chunks_mut(w.div_ceil(s)))
+        .enumerate()
+        .for_each(|(strip, ((dst, src), lumas))| {
+            for (i, (d, r)) in dst.chunks_mut(w).zip(src.chunks(w)).enumerate() {
+                encode_row(strip * s + i, d, r);
+            }
+            for (bx, l) in lumas.iter_mut().enumerate() {
+                let (x0, x1) = (bx * s, ((bx + 1) * s).min(w));
+                *l = look::block_luma(dst.chunks(w), x0, x1);
             }
         });
-    out
+    (out, small)
 }
 
 /// sRGB transfer function, 0..=1 linear → 0..=1 encoded.

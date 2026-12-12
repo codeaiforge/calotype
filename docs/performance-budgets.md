@@ -300,3 +300,38 @@ and whether the session was on ([ADR-0028](adr/0028-performance-hints-for-develo
 line `CalotypeDevelop: develop: … ms; headroom …, thermal status …, hint session on|off` gives the
 same per develop. Six back-to-back shots with and without hints: [tests/thermal-hints.md](tests/thermal-hints.md)
 (to be measured on the phone).
+
+### Desktop, 2026-12-12 (#93, finishing chain after merge)
+`cargo bench -p calotype-pipeline --bench finish`: one 12 MP synthetic frame, dim (local tone
+mapping and the skin lift apply), a skin mask with a face, turned 90°. The machine was shared with
+other builds (load 50–120 on 20 threads), so wall times are noisy; CPU time with
+`RAYON_NUM_THREADS=1` (user time per develop, three repeats) is the steadier measure.
+
+| | CPU per develop (1 thread) | look (8 threads, fastest) | sharpen (8 threads, fastest) | orient |
+|---|---|---|---|---|
+| Before (pixels rotated) | 2.90 s | 223–456 ms | 132–306 ms | 140–310 ms |
+| EXIF Orientation tag (ADR-0032) | 2.71 s | — | — | 0 ms |
+| + fused passes | 2.52 s | 246–283 ms | 102–151 ms | 0 ms |
+
+- **Orientation:** the pixels stay in the sensor's orientation and the JPEG carries the EXIF
+  Orientation tag (ADR-0032): one full read and write of the 72 MB image less (phone: orient 180 ms).
+- **Fewer passes:** encode measures look's 1/8-size luma while each 8-row strip is in cache; look
+  runs sharpen's horizontal blur on each row it writes; look, and the LTM pyramid's upsampling,
+  sample their small planes with taps worked out once per row and column instead of two divisions
+  per pixel. Each stage keeps its record entry; `encode` and `sharpen` say what moved.
+- **Bit for bit the same photo:** the bench's pixel hash is unchanged at a fixed thread count, and
+  the goldens pass. (At 8 threads the hash can differ between runs of the same build: the
+  shades-of-grey white balance sums floats with a rayon reduce, whose split varies.)
+- **Tried and dropped:** running the LTM's small-plane maps on all cores. Under load it was slower
+  (more synchronisation points for planes of ~190 k pixels); single-threaded it saves nothing.
+- **GPU:** not used for these steps. They are memory-bound, and the phone's GPU reads about
+  0.7 G samples/s (M6.1); the image would also have to go up and come back.
+
+New record steps explain the time that was outside them on the phone (~0.9 s in the daylight
+shot): `backend` (GPU selection and self-test, on first use per process; the app now warms it up
+with the models) and `models` (waiting for the on-device models, and turning their masks). The
+capture log adds `develop … = steps + core between steps + FFI and Kotlin` from
+`DevelopResult.core_ms`.
+
+Expected on the phone: orient −180 ms, look and sharpen about −150 ms, and the first shot no
+longer pays the GPU self-test inside develop.

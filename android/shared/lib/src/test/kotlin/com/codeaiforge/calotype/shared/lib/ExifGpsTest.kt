@@ -56,6 +56,31 @@ class ExifGpsTest {
         assertTrue("temporary files are removed", temp.listFiles().isNullOrEmpty())
     }
 
+    /**
+     * The core writes only an EXIF Orientation segment (calotype-ffi `with_orientation`, #93): the
+     * platform reads it, and adding or removing the place keeps it, so the photo stays upright.
+     */
+    @Test
+    fun the_cores_orientation_tag_is_read_and_survives_the_place() {
+        val app1 =
+            intArrayOf(
+                0xFF, 0xE1, 0x00, 0x22, 'E'.code, 'x'.code, 'i'.code, 'f'.code, 0, 0,
+                'M'.code, 'M'.code, 0x00, 0x2A, 0x00, 0x00, 0x00, 0x08, 0x00, 0x01,
+                0x01, 0x12, 0x00, 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x06, 0x00, 0x00,
+                0x00, 0x00, 0x00, 0x00
+            ).map { it.toByte() }.toByteArray()
+        // After SOI and the JFIF segment, as the core places it.
+        val jfif = plain[2] == 0xFF.toByte() && plain[3] == 0xE0.toByte()
+        val at = if (jfif) 4 + ((plain[4].toInt() and 0xFF) shl 8 or (plain[5].toInt() and 0xFF)) else 2
+        val tagged = plain.copyOfRange(0, at) + app1 + plain.copyOfRange(at, plain.size)
+        val upright = ExifInterface.ORIENTATION_ROTATE_90
+        assertEquals(upright, exif(tagged).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        val placed = checkNotNull(withGps(tagged, fix, temp))
+        assertEquals(upright, exif(placed).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        assertEquals(upright, exif(checkNotNull(withoutGps(placed, temp))).getAttributeInt(ExifInterface.TAG_ORIENTATION, 0))
+        assertArrayEquals(scan(plain), scan(placed))
+    }
+
     @Test
     fun southern_and_western_places_get_their_references() {
         val placed = checkNotNull(withGps(plain, GeoFix(-33.8568, -151.2153, -2.0, 0L), temp))

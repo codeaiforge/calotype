@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
+import android.media.ExifInterface
 import android.net.Uri
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -20,14 +21,33 @@ import java.io.IOException
 fun decodeImage(context: Context, uri: Uri, maxSide: Int): ImageBitmap? =
     decode(ImageDecoder.createSource(context.contentResolver, uri), maxSide)
 
-/** The image's full size in px, read from its header only; null if unreadable. */
+/**
+ * The image's full size in px as shown (upright: its EXIF orientation applied, as [decodeImage]
+ * does), read from its header only; null if unreadable. Photos are stored in the sensor's
+ * orientation with an EXIF Orientation tag (#93); BitmapFactory ignores the tag.
+ */
 fun imageSize(context: Context, uri: Uri): IntSize? = try {
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-    IntSize(options.outWidth, options.outHeight).takeIf { it.width > 0 && it.height > 0 }
+    val orientation =
+        context.contentResolver.openInputStream(uri)?.use {
+            ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
+        }
+    val (w, h) = options.outWidth to options.outHeight
+    val size = if (orientation in QUARTER_TURNS) IntSize(h, w) else IntSize(w, h)
+    size.takeIf { it.width > 0 && it.height > 0 }
 } catch (_: IOException) {
     null
 }
+
+/** EXIF orientations that swap width and height. */
+private val QUARTER_TURNS =
+    setOf(
+        ExifInterface.ORIENTATION_ROTATE_90,
+        ExifInterface.ORIENTATION_ROTATE_270,
+        ExifInterface.ORIENTATION_TRANSPOSE,
+        ExifInterface.ORIENTATION_TRANSVERSE
+    )
 
 /** [decodeImage] for a file. */
 fun decodeImage(file: File, maxSide: Int): ImageBitmap? = if (file.exists()) decode(ImageDecoder.createSource(file), maxSide) else null

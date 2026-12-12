@@ -2,7 +2,6 @@
 package com.codeaiforge.calotype.pages.assist.api
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -12,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
@@ -22,13 +20,14 @@ import com.codeaiforge.calotype.pages.assist.ui.AssistResultScreen
 import com.codeaiforge.calotype.pages.assist.ui.ResultText
 import com.codeaiforge.calotype.shared.a11y.Speech
 import com.codeaiforge.calotype.shared.config.rememberFlag
+import com.codeaiforge.calotype.shared.gl.decodeImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private const val TAG = "CalotypeAssist"
 
-/** The photo on screen is decoded at most this wide (a 300 dp strip). */
-private const val SHOWN_SAMPLE = 4
+/** The photo on screen is decoded at most this many px on its longer side (a 300 dp strip). */
+private const val SHOWN_SIDE = 1024
 
 /** Figma screen 15: the saved [photo], described on the phone and read aloud. */
 @Composable
@@ -45,17 +44,8 @@ fun AssistResultPage(photo: Photo, onBack: () -> Unit, onTakeAnother: () -> Unit
         val uri = library.jpeg(photo) ?: return@LaunchedEffect
         val jpeg =
             withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } } ?: return@LaunchedEffect
-        image =
-            withContext(Dispatchers.Default) {
-                BitmapFactory.decodeByteArray(
-                    jpeg,
-                    0,
-                    jpeg.size,
-                    BitmapFactory.Options().apply {
-                        inSampleSize = SHOWN_SAMPLE
-                    }
-                )?.asImageBitmap()
-            }
+        // Upright: the decoder applies the photo's EXIF orientation (#93).
+        image = withContext(Dispatchers.IO) { decodeImage(context, uri, SHOWN_SIDE) }
         val d =
             runCatching { DescribeScene.describePhoto(context, jpeg) }
                 .onFailure { Log.w(TAG, "describing the photo failed", it) }

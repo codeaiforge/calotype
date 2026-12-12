@@ -17,5 +17,9 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 
+[[bench]]
+name = "finish"
+harness = false
+
 [lints]
 workspace = true
