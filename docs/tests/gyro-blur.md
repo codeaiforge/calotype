@@ -52,4 +52,24 @@ shakiest (the `ms before shutter` column).
 
 | Bursts | Spearman ρ (blur vs sharpness), median | Blur where sharpness < 0.8 | Frames dropped | Shakiest frames near the tap? |
 |---|---|---|---|---|
-| — | to measure | to measure | to measure | to measure |
+| 8 handheld-still, indoor lamp, 70 ms, ISO 5200–7400, OIS on (2026-12-12) | −0.38 (7 of 8 negative; −0.83 and −0.89 in two) | 6–8 px: 68 % of frames below 0.8; 10–13 px: 82 %; 13–25 px median 0.58 | 0 with the provisional rule (8 px and 3× median) | No: median blur 7.4 px within 0.5 s of the press, 8.5 px 1–1.6 s before (shutter pressed over adb, so no finger shake) |
+
+| Predicted blur | Frames | Median sharpness | Below 0.8 |
+|---|---|---|---|
+| 0–4 px | 12 | 0.86 | 25 % |
+| 4–6 px | 17 | 0.84 | 29 % |
+| 6–8 px | 22 | 0.76 | 68 % |
+| 8–10 px | 12 | 0.70 | 75 % |
+| 10–13 px | 17 | 0.70 | 82 % |
+| 13–25 px | 10 | 0.58 | 80 % |
+
+Rule set from this: drop above **12 px and 2× the burst's median** (`BLUR_DROP_PX`,
+`BLUR_DROP_RATIO`). The reference already prefers the least blurred frame, and the merge weights
+soft tiles down (#101), so dropping is kept for frames that are clearly soft rather than at the
+0.8 line (6–8 px), where dropping would cost more noise than it saves detail at ISO 6000.
+Still to do: bursts with a real shake at the press (finger on the shutter), to confirm the 12 px
+line and the near-the-tap question.
+
+The same bursts showed frames 7.2–7.5 s older than the shutter merged into two photos (left in
+the ring across a pause); a burst now only takes frames within 2 s of its newest
+(`MAX_BURST_SPAN_NS`, shared/camera).

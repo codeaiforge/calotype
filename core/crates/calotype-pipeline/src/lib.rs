@@ -263,14 +263,13 @@ pub fn frames_needed(one_frame: f32) -> usize {
 }
 
 /// A frame is dropped as clearly blurred when the gyroscope predicts more than this much motion
-/// blur, in full-resolution pixels (#100). Provisional and deliberately high: about 4 px of the
-/// half-size luma that alignment sees. It is to be replaced by a threshold measured on handheld
-/// bursts (predicted blur against frame sharpness, the `CalotypeBlur` debug log; docs/tests/
-/// gyro-blur.md).
-pub const BLUR_DROP_PX: f32 = 8.0;
+/// blur, in full-resolution pixels (#100). Measured on the Redmi (docs/tests/gyro-blur.md): handheld
+/// at 70 ms, frames predicted above 10 px had a median sharpness of 0.70 or less of the burst's best,
+/// and above 13 px 0.58; below 6 px 0.84-0.86.
+pub const BLUR_DROP_PX: f32 = 12.0;
 /// ... and more than this many times the burst's median predicted blur, so a burst that shook
 /// throughout (or whose OIS removed most of the shake the gyroscope sees) keeps its frames.
-pub const BLUR_DROP_RATIO: f32 = 3.0;
+pub const BLUR_DROP_RATIO: f32 = 2.0;
 /// Frames whose predicted blur is within this factor (plus [`BLUR_TIE_PX`]) of the least blurred
 /// one are all reference candidates; gradient energy picks among them. The gyroscope cannot
 /// tell 0.3 px from 0.5 px apart, nor say what OIS removed.
@@ -514,7 +513,7 @@ pub fn develop_late(
                         "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
                         "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
                         "dropped_frames": dropped,
-                        "blur_drop_rule": format!("predicted blur above {BLUR_DROP_PX} px and above {BLUR_DROP_RATIO} × the burst's median (provisional, not yet measured)"),
+                        "blur_drop_rule": format!("predicted blur above {BLUR_DROP_PX} px and above {BLUR_DROP_RATIO} × the burst's median (measured on the Redmi, docs/tests/gyro-blur.md)"),
                         "predicted_shadow_noise_one_frame": predicted,
                         "frames_used": n,
                         "merged_frames": used,

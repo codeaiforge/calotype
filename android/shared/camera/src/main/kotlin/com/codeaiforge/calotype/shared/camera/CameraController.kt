@@ -38,6 +38,9 @@ private const val TAG = "CalotypeCamera"
 /** About 4 s of capture results at 30 fps (see recentResults). */
 private const val RESULTS_KEPT = 120
 
+/** A burst spans at most this before its newest frame: 12 frames at the slowest preview rate fit. */
+private const val MAX_BURST_SPAN_NS = 2_000_000_000L
+
 /** Milliseconds since this process started: the cold-start budget's clock. */
 internal fun sinceStart() = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
 
@@ -483,9 +486,13 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         val found = synchronized(recentResults) { all.map { recentResults[it.timestamp] } }
         // A frame without its capture result has no exposure, levels or noise model: merging it
         // would mislead the noise rule and the merge, so it is left out (never all of them).
-        val keep = all.indices.filter { found[it] != null }.ifEmpty { all.indices.toList() }
+        // Frames left in the ring from before a pause can be seconds old (measured: 7.2-7.5 s): a
+        // burst is the moment of the shutter, so only frames within MAX_BURST_SPAN_NS of the newest count.
+        val newest = all.maxOfOrNull { it.timestamp } ?: 0L
+        val fresh = all.indices.filter { newest - all[it].timestamp <= MAX_BURST_SPAN_NS }
+        val keep = fresh.filter { found[it] != null }.ifEmpty { fresh }
         all.indices.minus(keep.toSet()).forEach { all[it].close() }
-        if (keep.size < all.size) Log.w(TAG, "${all.size - keep.size} RAW frames had no capture result; left out")
+        if (keep.size < all.size) Log.w(TAG, "${all.size - keep.size} RAW frames left out (too old, or no capture result)")
         val images = keep.map { all[it] }
         val metadata = keep.map { found[it] }
         handler.post {
