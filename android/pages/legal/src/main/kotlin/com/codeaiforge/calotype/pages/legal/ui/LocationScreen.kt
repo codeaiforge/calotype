@@ -51,6 +51,7 @@ fun LocationScreen(removeOnShare: RemoveOnShare, onContinue: () -> Unit, onNotNo
             .fillMaxSize()
             .background(CalotypeColor.BgCanvas)
             .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .statusBarsPadding()
             .navigationBarsPadding()
             .padding(horizontal = 24.dp)

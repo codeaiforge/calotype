@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -74,6 +75,7 @@ fun LegalScreen(onBack: () -> Unit, onLicences: () -> Unit, onDeleteAll: () -> U
             .fillMaxSize()
             .background(CalotypeColor.BgCanvas)
             .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
     ) {
         PageTopBar("Privacy & legal", onBack, style = CalotypeType.Readout22Semibold)
         Receipt(ledger(locationOn), Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp))
