@@ -50,7 +50,10 @@ class ManualSequenceTest {
 
         override fun session(): Any? = current
 
-        override suspend fun abort() {
+        var staleUntil = -1L
+
+        override suspend fun abort(staleUntilNs: Long) {
+            staleUntil = staleUntilNs
             aborted = true
         }
 
@@ -90,6 +93,8 @@ class ManualSequenceTest {
         assertEquals(0, run(host).count)
         assertNull(host.takenFrom)
         assertTrue(host.aborted)
+        // Frames still in flight (started up to one exposure after the last start) are dropped later.
+        assertEquals(1150L + 150_000_000L, host.staleUntil)
         assertTrue(host.finished)
     }
 

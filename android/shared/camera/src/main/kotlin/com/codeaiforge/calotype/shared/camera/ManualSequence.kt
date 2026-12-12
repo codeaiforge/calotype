@@ -54,8 +54,12 @@ internal interface SequenceHost {
     /** Sensor timestamp of the newest RAW frame that reached the ring. */
     val rawArrived: StateFlow<Long>
 
-    /** Aborts what is still in flight and empties the ring, so no long frame leaks into the next burst. */
-    suspend fun abort()
+    /**
+     * Aborts what is still in flight and empties the ring, so no long frame leaks into the next
+     * burst. abortCaptures returns before the camera has discarded everything: frames that started
+     * at or before [staleUntilNs] and arrive later are dropped too.
+     */
+    suspend fun abort(staleUntilNs: Long)
 
     /** The ring's frames that started at or after [fromNs] (the rest are closed). */
     fun take(fromNs: Long): TakenFrames
@@ -77,7 +81,8 @@ internal suspend fun runManualSequence(host: SequenceHost, exposureNs: Long, iso
         val done = session?.let { progress.await(timeoutMs) }
         // Not started, or the camera changed: nothing of this sequence is in the ring to take or abort.
         val ours = session != null && host.session() === session
-        if (ours && done != true) host.abort()
+        // A frame in flight started at most one exposure after the last start the camera reported.
+        if (ours && done != true) host.abort(progress.lastStartNs.takeIf { it > 0 }?.plus(exposureNs) ?: 0L)
         if (ours && done == true) withTimeoutOrNull(IMAGE_SLACK_MS) { host.rawArrived.first { it >= progress.lastStartNs } }
         val complete = ours && done == true && host.session() === session
         return if (complete) host.take(progress.firstStartNs) else noFrames()

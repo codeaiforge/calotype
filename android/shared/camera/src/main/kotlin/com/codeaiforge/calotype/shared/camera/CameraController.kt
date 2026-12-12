@@ -517,9 +517,17 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Sensor timestamp of the newest RAW frame that reached the ring. */
     private val rawArrived = MutableStateFlow(0L)
 
+    /** Frames that started at or before this belong to an aborted manual sequence (camera thread). */
+    private var staleUntilNs = 0L
+
     private fun acquire(reader: ImageReader) {
         try {
             reader.acquireNextImage()?.let {
+                // A long frame of an aborted manual sequence that arrived after the abort (#97).
+                if (it.timestamp <= staleUntilNs) {
+                    it.close()
+                    return
+                }
                 frames.add(it)
                 rawArrived.value = it.timestamp
             }
@@ -659,9 +667,10 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
             override fun session(): Any? = session
 
-            override suspend fun abort() {
+            override suspend fun abort(staleUntilNs: Long) {
                 val done = CompletableDeferred<Unit>()
                 handler.post {
+                    staleUntilNs.takeIf { it > 0 }?.let { this@CameraController.staleUntilNs = it }
                     try {
                         session?.abortCaptures()
                     } catch (e: CameraAccessException) {
