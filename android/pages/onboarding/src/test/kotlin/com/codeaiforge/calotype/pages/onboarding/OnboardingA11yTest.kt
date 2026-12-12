@@ -13,6 +13,7 @@ import androidx.compose.ui.test.performClick
 import com.codeaiforge.calotype.pages.onboarding.ui.CameraBusyScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.CameraOffScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.FirstLaunchScreen
+import com.codeaiforge.calotype.pages.onboarding.ui.NoRawScreen
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -65,5 +66,23 @@ class OnboardingA11yTest {
         compose.onNodeWithText("Try again").assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget).performClick()
         compose.onNodeWithText("View my photos").assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget).performClick()
         assertTrue(retried && photos)
+    }
+
+    @Test
+    fun no_raw_explains_and_continues() {
+        var continued = false
+        compose.setContent { CalotypeTheme { NoRawScreen(onContinue = { continued = true }) } }
+        compose.onNode(isHeading() and hasText("No RAW on this phone")).assertIsDisplayed()
+        compose.onNodeWithText("new photos do not", substring = true).assertIsDisplayed()
+        compose.onRoot().captureRoboImage("src/test/screenshots/no-raw.png")
+        compose.onNodeWithText("Continue").assertHasClickAction().assertHeightIsAtLeast(MinTouchTarget).performClick()
+        assertTrue(continued)
+    }
+
+    @Test
+    fun first_launch_without_raw_does_not_promise_merging() {
+        compose.setContent { CalotypeTheme { FirstLaunchScreen(onAllowCamera = {}, onPrivacy = {}, rawMerging = false) } }
+        compose.onNodeWithText("Many frames, one clean photo").assertDoesNotExist()
+        compose.onNodeWithText("Nothing invented").assertIsDisplayed()
     }
 }

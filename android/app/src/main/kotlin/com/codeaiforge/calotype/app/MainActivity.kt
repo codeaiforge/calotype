@@ -27,6 +27,7 @@ import com.codeaiforge.calotype.pages.legal.api.LocationPage
 import com.codeaiforge.calotype.pages.onboarding.api.CameraBusyPage
 import com.codeaiforge.calotype.pages.onboarding.api.CameraOffPage
 import com.codeaiforge.calotype.pages.onboarding.api.FirstLaunchPage
+import com.codeaiforge.calotype.pages.onboarding.api.NoRawPage
 import com.codeaiforge.calotype.pages.onboarding.api.StartScreen
 import com.codeaiforge.calotype.pages.onboarding.api.startScreen
 import com.codeaiforge.calotype.pages.redevelop.api.RedevelopPage
@@ -118,18 +119,22 @@ class MainActivity : ComponentActivity() {
     /** Onboarding screens leave the back stack: they are answered, not returned to. */
     private fun NavHostController.replaceWith(route: String) = navigate(route) { popUpTo(0) }
 
-    /** First launch (screen 6), camera access off (11) and camera in use by another app (36). */
+    /**
+     * First launch (screen 6), camera access off (11), no RAW (38, once, on the way to the
+     * viewfinder after access is allowed) and camera in use by another app (36).
+     */
     private fun NavGraphBuilder.onboarding(nav: NavHostController) {
         composable(FIRST_LAUNCH) {
             FirstLaunchPage(
-                onGranted = { nav.replaceWith(VIEWFINDER) },
+                onGranted = { nav.replaceWith(NO_RAW) },
                 onDenied = { nav.replaceWith(CAMERA_OFF) },
                 onPrivacy = { nav.navigate(LEGAL) }
             )
         }
         composable(CAMERA_OFF) {
-            CameraOffPage(onGranted = { nav.replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
+            CameraOffPage(onGranted = { nav.replaceWith(NO_RAW) }, onViewPhotos = { nav.navigate(PHOTOS) })
         }
+        composable(NO_RAW) { NoRawPage(onContinue = { nav.replaceWith(VIEWFINDER) }) }
         composable(CAMERA_BUSY) {
             CameraBusyPage(onRetry = { nav.replaceWith(VIEWFINDER) }, onViewPhotos = { nav.navigate(PHOTOS) })
         }
@@ -184,6 +189,7 @@ class MainActivity : ComponentActivity() {
         const val FIRST_LAUNCH = "first-launch"
         const val CAMERA_OFF = "camera-off"
         const val CAMERA_BUSY = "camera-busy"
+        const val NO_RAW = "no-raw"
         const val PHOTOS = "photos"
         const val SETTINGS = "settings"
         const val LEGAL = "legal"

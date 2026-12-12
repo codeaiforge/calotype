@@ -44,10 +44,11 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 /**
  * Screen 6, First launch (Figma node 5:201). The third promise (re-developing kept frames), "Start
  * in Assist mode" and the Terms link arrive with their features (M9); until then the footnote
- * claims only what is true: photos stay on the phone.
+ * claims only what is true: photos stay on the phone. Without a RAW camera ([rawMerging] false)
+ * the first promise, merging many frames, is left out: such a phone cannot keep it (screen 38).
  */
 @Composable
-fun FirstLaunchScreen(onAllowCamera: () -> Unit, onPrivacy: () -> Unit) {
+fun FirstLaunchScreen(onAllowCamera: () -> Unit, onPrivacy: () -> Unit, rawMerging: Boolean = true) {
     Column(
         Modifier
             .fillMaxSize()
@@ -80,8 +81,8 @@ fun FirstLaunchScreen(onAllowCamera: () -> Unit, onPrivacy: () -> Unit) {
         )
         Spacer(Modifier.heightIn(min = 32.dp))
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Promise(1, "Many frames, one clean photo", "Several shots are combined for less noise and more detail.")
-            Promise(2, "Nothing invented", "Every photo lists what was done to it. No fake detail.")
+            if (rawMerging) Promise(1, "Many frames, one clean photo", "Several shots are combined for less noise and more detail.")
+            Promise(if (rawMerging) 2 else 1, "Nothing invented", "Every photo lists what was done to it. No fake detail.")
         }
         Spacer(Modifier.weight(1f).heightIn(min = 32.dp))
         BigButton("Allow camera", filled = true, onClick = onAllowCamera)
@@ -205,6 +206,26 @@ fun CameraBusyScreen(onTryAgain: () -> Unit, onViewPhotos: () -> Unit) {
     }
 }
 
+/**
+ * Screen 38, No RAW on this phone (Figma node 39:565). Shown once, after the camera is allowed,
+ * when no back camera gives apps RAW.
+ */
+@Composable
+fun NoRawScreen(onContinue: () -> Unit) {
+    SystemStateScreen(icon = R.drawable.ic_info, title = "No RAW on this phone", body = NO_RAW_BODY, note = NO_RAW_NOTE, noteGap = 18.dp) {
+        BigButton("Continue", filled = true, onClick = onContinue)
+    }
+}
+
+/**
+ * Calotype makes every photo from RAW frames (there is no processed-frame merge), so on such a
+ * phone the preview and the photos already taken work and the shutter does not. Figma says the same.
+ */
+private const val NO_RAW_BODY =
+    "This camera does not give apps RAW frames, and Calotype makes every photo from them. " +
+        "The viewfinder and your photos still work; new photos do not."
+private const val NO_RAW_NOTE = "Checked once, at first launch."
+
 /** The centred system-state layout of screens 36 and 38: icon, heading, body, buttons, note. */
 @Composable
 private fun SystemStateScreen(icon: Int, title: String, body: String, note: String, noteGap: Dp = 16.dp, buttons: @Composable () -> Unit) {
@@ -221,7 +242,8 @@ private fun SystemStateScreen(icon: Int, title: String, body: String, note: Stri
             .padding(horizontal = 32.dp, vertical = 24.dp)
     ) {
         Box(Modifier.size(88.dp).background(CalotypeColor.Surface2, CircleShape), contentAlignment = Alignment.Center) {
-            Icon(painterResource(icon), contentDescription = null, tint = Color.Unspecified, modifier = Modifier.size(40.dp))
+            // Figma draws these icons in text/secondary (the shared ic_info is lighter).
+            Icon(painterResource(icon), contentDescription = null, tint = CalotypeColor.TextSecondary, modifier = Modifier.size(40.dp))
         }
         Spacer(Modifier.heightIn(min = 26.dp))
         Text(

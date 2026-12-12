@@ -63,6 +63,7 @@ Everything outside `api/` is `internal`. Module visibility plus the Konsist rule
 | 25 Photo viewer | viewer | photo-record | share-with-credentials, edit-in-another-app | photo, processing-record |
 | 29 Share options | viewer (sheet) | — | share-with-credentials | photo, burst, processing-record, consent |
 | 36 Camera in use | onboarding (busy) | — | — | — (shared/camera `CameraState.InUse`) |
+| 38 No RAW on this phone | onboarding (no RAW, once) | — | — | — (shared/hardware `Hardware.cameras`) |
 | 39 Edit in another app | review, viewer (sheet) | — | edit-in-another-app | photo |
 | 32 Self-timer countdown | viewfinder (timer) | shutter-bar | capture-photo | camera-session |
 | 33 Photo options | viewfinder (sheet) | — | capture-photo, redevelop-photo | camera-session, processing-record |

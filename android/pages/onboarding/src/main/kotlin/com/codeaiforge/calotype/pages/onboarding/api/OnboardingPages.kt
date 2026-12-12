@@ -2,10 +2,16 @@
 package com.codeaiforge.calotype.pages.onboarding.api
 
 import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -16,10 +22,13 @@ import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAcce
 import com.codeaiforge.calotype.pages.onboarding.ui.CameraBusyScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.CameraOffScreen
 import com.codeaiforge.calotype.pages.onboarding.ui.FirstLaunchScreen
+import com.codeaiforge.calotype.pages.onboarding.ui.NoRawScreen
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.config.readFlag
 import com.codeaiforge.calotype.shared.config.writeFlag
+import com.codeaiforge.calotype.shared.hardware.HardwareProbe
+import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 
 private const val SEEN_FLAG = "onboarding_seen"
 
@@ -41,7 +50,36 @@ fun FirstLaunchPage(onGranted: () -> Unit, onDenied: () -> Unit, onPrivacy: () -
             writeFlag(context, SEEN_FLAG, true)
             if (granted) onGranted() else onDenied()
         }
-    FirstLaunchScreen(onAllowCamera = access.request, onPrivacy = onPrivacy)
+    var rawMerging by remember { mutableStateOf(true) }
+    LaunchedEffect(Unit) { rawMerging = !lacksRaw(context) }
+    FirstLaunchScreen(onAllowCamera = access.request, onPrivacy = onPrivacy, rawMerging = rawMerging)
+}
+
+/**
+ * Screen 38, once, after the camera is allowed: no back camera gives apps RAW, so Calotype
+ * cannot make photos here. Goes straight on when there is RAW or the notice was already seen.
+ */
+@Composable
+fun NoRawPage(onContinue: () -> Unit) {
+    val context = LocalContext.current.applicationContext
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (readFlag(context, NO_RAW_SEEN, false) || !lacksRaw(context)) onContinue() else show = true }
+    if (show) {
+        NoRawScreen(onContinue = {
+            writeFlag(context, NO_RAW_SEEN, true)
+            onContinue()
+        })
+    } else {
+        Box(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas))
+    }
+}
+
+private const val NO_RAW_SEEN = "no_raw_seen"
+
+/** No back camera gives apps RAW (ADR-0029 snapshot). An empty snapshot (probe failed) is not proof. */
+private suspend fun lacksRaw(context: Context): Boolean {
+    val cameras = HardwareProbe.get(context).cameras
+    return cameras.isNotEmpty() && cameras.none { it.facing == "back" && it.raw }
 }
 
 /** Screen 11: camera refused. Comes back to life when access is allowed in the settings. */

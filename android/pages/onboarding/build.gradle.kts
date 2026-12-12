@@ -7,5 +7,6 @@ dependencies {
     implementation(project(":features:grant-permissions"))
     implementation(project(":shared:camera"))
     implementation(project(":shared:config"))
+    implementation(project(":shared:hardware"))
     implementation(libs.androidx.lifecycle.runtime.compose)
 }
