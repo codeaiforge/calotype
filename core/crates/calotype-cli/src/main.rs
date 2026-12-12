@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use calotype_pipeline::{AuxInputs, Settings};
+use calotype_pipeline::{Aspect, AuxInputs, Settings};
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
@@ -30,6 +30,9 @@ enum Cmd {
         /// Viewfinder zoom: keep the centre 1/zoom of the photo at its own pixel count.
         #[arg(long, default_value_t = 1.0)]
         zoom: f32,
+        /// Crop the photo to this shape, longer side first: 4:3, 16:9 or 1:1 (aspect_crop step).
+        #[arg(long, value_parser = parse_aspect)]
+        aspect: Option<Aspect>,
     },
     /// Compare two images (same size); prints one line per metric.
     Compare {
@@ -53,6 +56,10 @@ enum Cmd {
     },
 }
 
+fn parse_aspect(s: &str) -> Result<Aspect, String> {
+    Aspect::parse(s).ok_or_else(|| format!("{s:?} is not a shape like 16:9"))
+}
+
 fn main() -> Result<()> {
     match Cli::parse().cmd {
         Cmd::Develop {
@@ -60,7 +67,8 @@ fn main() -> Result<()> {
             output,
             record,
             zoom,
-        } => develop(&inputs, &output, record.as_deref(), zoom),
+            aspect,
+        } => develop(&inputs, &output, record.as_deref(), zoom, aspect),
         Cmd::Compare { a, b, metrics } => compare(&a, &b, &metrics),
         Cmd::Bench {
             frames,
@@ -76,6 +84,7 @@ fn develop(
     output: &std::path::Path,
     record: Option<&std::path::Path>,
     zoom: f32,
+    aspect: Option<Aspect>,
 ) -> Result<()> {
     let burst = inputs
         .iter()
@@ -83,6 +92,7 @@ fn develop(
         .collect::<Result<Vec<_>>>()?;
     let settings = Settings {
         crop_zoom: zoom,
+        aspect,
         ..Settings::default()
     };
     let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &settings)?;

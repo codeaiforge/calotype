@@ -31,8 +31,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeaiforge.calotype.entities.camerasession.api.PhotoAspect
 import com.codeaiforge.calotype.entities.camerasession.api.SelfTimer
-import com.codeaiforge.calotype.entities.camerasession.api.selfTimer
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.loadOverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.saveOverlaySettings
@@ -46,12 +46,15 @@ import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAcce
 import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.features.switchlens.api.Zoomer
 import com.codeaiforge.calotype.features.switchlens.api.pinchToZoom
+import com.codeaiforge.calotype.pages.viewfinder.ui.AspectMask
 import com.codeaiforge.calotype.pages.viewfinder.ui.CANCEL_CAPTION
+import com.codeaiforge.calotype.pages.viewfinder.ui.PhotoOptions
 import com.codeaiforge.calotype.pages.viewfinder.ui.SelfTimerOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZoomControls
+import com.codeaiforge.calotype.pages.viewfinder.ui.rememberPhotoChoices
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderZoom
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
@@ -86,7 +89,9 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
     val capture = rememberCapturePhoto(camera)
     // Self-timer (Figma screen 32): pausing the screen cancels the countdown.
     val timer = rememberSelfTimer(capture, camera)
-    val timerChoice = remember { selfTimer(context) }
+    // Photo options (Figma screen 33): aspect and self-timer, opened by the top bar's settings button.
+    val choices = rememberPhotoChoices()
+    val timerChoice = choices.timer
     val countdown by timer.remaining.collectAsStateWithLifecycle()
     val counting by timer.running.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
@@ -112,7 +117,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
             settings = it
             saveOverlaySettings(context, it)
         },
-        onOpenSettings = onOpenSettings,
+        onOpenSettings = { choices.open = true },
         message = message,
         action = action,
         bottom = {
@@ -131,11 +136,12 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit = {}, onOpenSettings: () -> Unit = {
         }
     ) {
         if (access.granted) {
-            CameraArea(camera, selected, settings, facing, zoom, zoomer, onFirstFrame = { activity?.reportFullyDrawn() }) {
+            CameraArea(camera, selected, settings, choices.aspect, facing, zoom, zoomer, onFirstFrame = { activity?.reportFullyDrawn() }) {
                 if (timerChoice != SelfTimer.Off) SelfTimerOverlay(timerChoice.label, countdown)
             }
         }
     }
+    PhotoOptions(choices, selected, onOpenSettings)
 }
 
 /** The live camera with what sits over it: [overlay], then the front-camera chip or the zoom controls. */
@@ -144,6 +150,7 @@ private fun BoxScope.CameraArea(
     camera: CameraController,
     selected: String?,
     settings: OverlaySettings,
+    aspect: PhotoAspect,
     facing: Facing,
     zoom: ViewfinderZoom,
     zoomer: Zoomer,
@@ -152,7 +159,7 @@ private fun BoxScope.CameraArea(
 ) {
     // Pinch outside the per-camera surface, so one pinch carries on across a lens change.
     Box(Modifier.matchParentSize().pinchToZoom(zoomer)) {
-        LiveCamera(camera, selected, settings, onFirstFrame, zoom = zoom.crop)
+        LiveCamera(camera, selected, settings, aspect, onFirstFrame, zoom = zoom.crop)
     }
     overlay()
     when (facing) {
@@ -165,7 +172,14 @@ private fun BoxScope.CameraArea(
 
 /** The GL preview with its overlays. A new surface per camera (lens or side): each has its own preview size. */
 @Composable
-private fun LiveCamera(camera: CameraController, cameraId: String?, settings: OverlaySettings, onFirstFrame: () -> Unit, zoom: Float) {
+private fun LiveCamera(
+    camera: CameraController,
+    cameraId: String?,
+    settings: OverlaySettings,
+    aspect: PhotoAspect,
+    onFirstFrame: () -> Unit,
+    zoom: Float
+) {
     val roll by rememberDeviceRoll(enabled = settings.level)
     var surface by remember { mutableStateOf<Surface?>(null) }
     key(cameraId) {
@@ -186,6 +200,8 @@ private fun LiveCamera(camera: CameraController, cameraId: String?, settings: Ov
             modifier = Modifier.fillMaxSize(),
             zoom = zoom
         )
+        // What the chosen shape crops away is dimmed (#73).
+        AspectMask(contentAspect, aspect.portraitRatio, Modifier.fillMaxSize())
     }
 }
 

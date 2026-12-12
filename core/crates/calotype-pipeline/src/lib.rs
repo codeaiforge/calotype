@@ -4,6 +4,9 @@
 
 use std::time::Instant;
 
+mod aspect;
+pub use aspect::Aspect;
+
 use std::sync::OnceLock;
 
 use calotype_align::AlignParams;
@@ -270,6 +273,9 @@ pub struct Settings {
     /// at its own pixel count (never upscaled, ADR-0008). 1 or less (the default 0 too) keeps the
     /// whole frame; clamped to [`MAX_CROP_ZOOM`].
     pub crop_zoom: f32,
+    /// The photo's shape, cropped from the upright photo as the last step; None keeps the
+    /// sensor's.
+    pub aspect: Option<Aspect>,
 }
 
 /// The most the viewfinder zooms: a 12 MP frame cropped 5× keeps 0.48 MP.
@@ -641,6 +647,12 @@ pub fn develop_late(
         None => image,
     };
 
+    // Last, after the photo is upright (and after any other crop): the shape the user chose.
+    let image = match settings.aspect {
+        Some(a) => rec.step("aspect_crop", move || aspect::aspect_crop(&image, a)),
+        None => image,
+    };
+
     debug_assert!(!rec.generative);
     Ok(Developed { image, record: rec })
 }
@@ -739,6 +751,25 @@ mod tests {
         assert_eq!(d.record.frames_captured, 1);
         assert_eq!(d.record.device, "Test Cam");
         assert_eq!((d.image.width, d.image.height), (16, 12));
+    }
+
+    /// #73: the chosen shape is the last step, on the upright photo, and only removes pixels.
+    #[test]
+    fn aspect_crop_is_the_last_step_on_the_upright_photo() {
+        let settings = Settings {
+            rotation_degrees: 90,
+            aspect: Aspect::parse("16:9"),
+            ..Settings::default()
+        };
+        let d = develop(&[frame(500)], &AuxInputs::default(), &settings).unwrap();
+        let last = d.record.steps.last().unwrap();
+        assert_eq!(last.name, "aspect_crop");
+        assert_eq!(last.params["aspect"], "16:9");
+        assert_eq!(last.params["from"], json!([12, 16]));
+        // Upright 12 × 16 (3:4) to 9:16: 9 wide, the full 16 tall.
+        assert_eq!((d.image.width, d.image.height), (9, 16));
+        assert_eq!(last.params["to"], json!([9, 16]));
+        assert_eq!(last.params["upscaled"], Value::Bool(false));
     }
 
     #[test]

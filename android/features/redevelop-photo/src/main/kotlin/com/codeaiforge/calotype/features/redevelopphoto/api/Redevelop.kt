@@ -5,6 +5,7 @@ import android.content.Context
 import android.util.Log
 import com.codeaiforge.calotype.entities.burst.api.KeptBurst
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.entities.camerasession.api.PhotoAspect
 import com.codeaiforge.calotype.entities.lens.api.LensCalibrations
 import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
@@ -22,6 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import uniffi.calotype_ffi.LensCorrection
+import uniffi.calotype_ffi.PhotoAspect as CoreAspect
 
 private const val TAG = "CalotypeRedevelop"
 
@@ -87,6 +89,8 @@ class Redevelop private constructor(context: Context) {
             val oldRecord = library.recordJson(Photo(name))
             // The photo keeps the crop it was taken with (#71): the same zoom, from its record.
             val zoom = oldRecord?.let(RecordSummary::parse)?.cropZoom ?: 1f
+            // The photo keeps the shape it was taken in (#73); older records keep the sensor's.
+            val aspect = oldRecord?.let(PhotoAspect::ofRecord)?.let { CoreAspect(it.long.toUInt(), it.short.toUInt()) }
             val result =
                 CalotypeCore.loadKept(burst.dir.path, burst.device).use { frames ->
                     frames.develop(
@@ -95,7 +99,8 @@ class Redevelop private constructor(context: Context) {
                         lenses.get(burst.cameraId)?.let {
                             LensCorrection(it.k1, it.k2)
                         },
-                        zoom
+                        zoom,
+                        aspect
                     )
                 }
             pending.mkdirs()
