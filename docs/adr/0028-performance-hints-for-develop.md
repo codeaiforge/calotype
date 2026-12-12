@@ -1,5 +1,5 @@
 # ADR-0028: Performance hints and thermal state for develop
-- Status: proposed
+- Status: accepted (measured 2026-12-12, docs/tests/thermal-hints.md: −0.3 to −0.5 s a develop)
 - Date: 2026-12-12
 - Deciders: Dimitris Sofianos
 
