@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.widgets.shutterbar.api
 
+import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,21 +17,26 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -46,8 +54,9 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
  * Shutter bar (Figma: Shutter bar, node 4:81, with Shutter / Main, node 2:54): a 72 dp shutter
  * button inside a 96 dp ring, and a status line under it.
  *
- * ponytail: the ring is drawn in border/strong; its amber steadiness arc needs the gyro-based
- * steadiness estimate, which comes with the capture tuning.
+ * The ring is drawn in border/strong; the amber steadiness arc (node 2:97) fills it clockwise from
+ * the top with [steadiness] (0..1, null = no gyroscope: no arc). TalkBack gets it as a state,
+ * "Steady" or "Hold still", never announced as it changes; with animations off the arc jumps.
  *
  * [trailing] fills the slot opposite the photos (Camera flip, node 21:147), 36 dp from the edge.
  *
@@ -69,7 +78,8 @@ fun ShutterBar(
     trailing: (@Composable () -> Unit)? = null,
     processing: Float? = null,
     pending: Int = 0,
-    disabledReason: String = "Getting frames ready"
+    disabledReason: String = "Getting frames ready",
+    steadiness: Float? = null
 ) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -80,7 +90,7 @@ fun ShutterBar(
             if (onOpenPhotos != null) {
                 PhotosSlot(thumbnail, onOpenPhotos, processing, pending, Modifier.align(Alignment.CenterStart))
             }
-            Shutter(enabled, disabledReason, onShutter)
+            Shutter(enabled, disabledReason, onShutter, steadiness)
             trailing?.let { Box(Modifier.align(Alignment.CenterEnd).padding(end = 36.dp)) { it() } }
         }
         Text(
@@ -175,7 +185,7 @@ private val RING_INSET: Dp = 2.dp
 private val RING_WIDTH: Dp = 3.dp
 
 @Composable
-private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> Unit) {
+private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> Unit, steadiness: Float?) {
     Box(
         contentAlignment = Alignment.Center,
         modifier =
@@ -184,9 +194,14 @@ private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> U
             .border(4.dp, CalotypeColor.BorderStrong, CircleShape)
             .semantics {
                 contentDescription = "Take photo"
-                if (!enabled) stateDescription = disabledReason
+                if (!enabled) {
+                    stateDescription = disabledReason
+                } else if (steadiness != null) {
+                    stateDescription = steadyState(steadiness)
+                }
             }.clickable(enabled = enabled, role = Role.Button, onClick = onShutter)
     ) {
+        if (steadiness != null) SteadinessArc(steadiness, Modifier.requiredSize(96.dp))
         Box(
             Modifier
                 .size(72.dp)
@@ -198,3 +213,40 @@ private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> U
 @Preview
 @Composable
 private fun ShutterBarPreview() = CalotypeTheme { ShutterBar(enabled = true, status = "Saved · 12 frames merged", onShutter = {}) }
+
+/** The arc counts as steady (full ring, "Steady") from this fill up. */
+internal const val STEADY_AT = 0.9f
+
+/** The ring's state for TalkBack. */
+fun steadyState(fill: Float) = if (fill >= STEADY_AT) "Steady" else "Hold still"
+
+/** The arc eases to each new fill over this long (the fill is already a 0.3 s mean of the motion). */
+private const val ARC_MS = 150
+
+/** Whether the system's animations are off (Remove animations / animator scale 0). */
+@Composable
+fun animationsOff(): Boolean {
+    val resolver = LocalContext.current.contentResolver
+    return remember(resolver) { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+}
+
+/** Figma "steadiness ring" (node 2:97): amber, clockwise from the top, over the ring's border. */
+@Composable
+private fun SteadinessArc(fill: Float, modifier: Modifier) {
+    val shown = if (animationsOff()) fill else animateFloatAsState(fill, tween(ARC_MS), label = "steadiness").value
+    Canvas(modifier) {
+        val stroke = ARC_WIDTH.toPx()
+        drawArc(
+            CalotypeColor.AccentDefault,
+            startAngle = -QUARTER,
+            sweepAngle = FULL_TURN * shown.coerceIn(0f, 1f),
+            useCenter = false,
+            topLeft = Offset(stroke / 2, stroke / 2),
+            size = Size(size.width - stroke, size.height - stroke),
+            style = Stroke(stroke, cap = StrokeCap.Round)
+        )
+    }
+}
+
+private const val FULL_TURN = 360f
+private val ARC_WIDTH: Dp = 4.dp

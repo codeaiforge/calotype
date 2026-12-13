@@ -4,6 +4,7 @@ package com.codeaiforge.calotype.app
 import android.content.pm.ApplicationInfo
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -40,6 +41,7 @@ import com.codeaiforge.calotype.pages.viewfinder.api.ViewfinderPage
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.config.readFlag
 import com.codeaiforge.calotype.shared.hardware.HardwareProbe
+import com.codeaiforge.calotype.shared.lib.VolumeKeys
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -87,6 +89,19 @@ class MainActivity : ComponentActivity() {
                     photo(nav)
                 }
             }
+        }
+    }
+
+    /**
+     * The volume keys are the shutter while the viewfinder is shown (#102); anywhere else they stay
+     * the volume. Down and up are both taken, so the system changes nothing on either.
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (!VolumeKeys.isVolume(event.keyCode)) return super.dispatchKeyEvent(event)
+        return if (event.action == KeyEvent.ACTION_DOWN) {
+            VolumeKeys.handle(event.keyCode, event.repeatCount) || super.dispatchKeyEvent(event)
+        } else {
+            VolumeKeys.active || super.dispatchKeyEvent(event)
         }
     }
 

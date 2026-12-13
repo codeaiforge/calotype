@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.pages.viewfinder.ui
+
+import android.view.HapticFeedbackConstants.CONFIRM
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalView
+import com.codeaiforge.calotype.features.capturephoto.api.SelfTimerCapture
+import com.codeaiforge.calotype.features.capturephoto.api.VolumeShutter
+
+/**
+ * The shutter's action for the on-screen shutter and the volume keys alike (#102): the self-timer's,
+ * with a haptic tick when a photo is taken. The volume keys take it only while the shutter is [ready].
+ */
+@Composable
+internal fun rememberShoot(timer: SelfTimerCapture, choices: PhotoChoices, ready: Boolean): () -> Unit {
+    val view = LocalView.current
+    val shoot = { timer.shutter(choices.timer.seconds) { if (it) view.performHapticFeedback(CONFIRM) } }
+    VolumeShutter(ready, shoot)
+    return shoot
+}

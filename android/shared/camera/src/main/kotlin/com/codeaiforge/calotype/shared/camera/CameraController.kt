@@ -640,6 +640,15 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         return meanRateDegPerS(gyroscope.ring.between(now - MOTION_WINDOW_NS, now), now - MOTION_WINDOW_NS, now)
     }
 
+    /** The shutter ring's fill ([steadinessFill]) from the last 0.3 s of motion; null without a gyroscope or a frame. */
+    fun steadiness(): Float? {
+        if (gyroPeriodUs == null) return null
+        val now = android.os.SystemClock.elapsedRealtimeNanos()
+        val rate = meanRateDegPerS(gyroscope.ring.between(now - STEADY_WINDOW_NS, now), now - STEADY_WINDOW_NS, now)
+        val e = exposureNow() ?: return null
+        return steadinessFill(rate, e.exposureNs, e.focalPx, e.oisOn)
+    }
+
     /**
      * Takes [count] (at most the ring's capacity) frames of [exposureNs] at [iso] after the shutter (#97,
      * ADR-0035): AE off, focus and white balance held ([manualExposure]), OIS on, the preview shown

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.pages.viewfinder.api
 
-import android.view.HapticFeedbackConstants.CONFIRM
 import android.view.Surface
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.background
@@ -24,7 +23,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -41,6 +39,7 @@ import com.codeaiforge.calotype.features.capturephoto.api.DevelopProgress
 import com.codeaiforge.calotype.features.capturephoto.api.rememberAfterShutter
 import com.codeaiforge.calotype.features.capturephoto.api.rememberCapturePhoto
 import com.codeaiforge.calotype.features.capturephoto.api.rememberSelfTimer
+import com.codeaiforge.calotype.features.capturephoto.api.rememberSteadiness
 import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
 import com.codeaiforge.calotype.features.manualexposure.api.FOCUS_HINT
@@ -57,6 +56,7 @@ import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZoomControls
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberPhotoChoices
+import com.codeaiforge.calotype.pages.viewfinder.ui.rememberShoot
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderZoom
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
@@ -85,7 +85,6 @@ import kotlinx.coroutines.withContext
 @Composable
 fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenAssist: () -> Unit, onCameraBusy: () -> Unit) {
     val context = LocalContext.current
-    val activity = LocalActivity.current
     val access = rememberCameraAccess()
     // Shared with MainActivity, which may have started it (cold-start budget). An old InUse is stale: start decides afresh.
     val camera = remember { CameraController.get(context).apply { retry() } }
@@ -107,11 +106,11 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
 
     val captureStatus by capture.status.collectAsStateWithLifecycle()
     val framesReady by camera.frames.count.collectAsStateWithLifecycle()
-    val view = LocalView.current
     val latest = rememberLatestPhoto(captureStatus)
     val (progress, waits) = rememberAfterShutter(capture)
 
     val (message, action) = cameraMessage(access, state)
+    val shoot = rememberShoot(timer, choices, shutterReady(state, framesReady, waits))
     val zoomer = remember(camera) { Zoomer(camera) }
     val zoom = rememberViewfinderZoom(camera, zoomer)
     val focusSet = camera.metering.collectAsStateWithLifecycle().value.point != null
@@ -130,7 +129,8 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
             ShutterBar(
                 enabled = shutterReady(state, framesReady, waits),
                 status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
-                onShutter = { timer.shutter(choices.timer.seconds) { if (it) view.performHapticFeedback(CONFIRM) } },
+                onShutter = shoot,
+                steadiness = rememberSteadiness(camera).value,
                 thumbnail = progress?.quick ?: latest?.second,
                 onOpenPhotos = onOpenPhotos.takeIf { latest != null || progress != null },
                 processing = progress?.fraction,
@@ -142,7 +142,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         }
     ) {
         if (access.granted) {
-            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress, onFirstFrame = { activity?.reportFullyDrawn() }) {
+            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress) {
                 if (choices.timer != SelfTimer.Off) SelfTimerOverlay(choices.timer.label, countdown)
             }
         }
@@ -163,9 +163,10 @@ private fun BoxScope.CameraArea(
     zoom: ViewfinderZoom,
     zoomer: Zoomer,
     progress: DevelopProgress?,
-    onFirstFrame: () -> Unit,
     overlay: @Composable BoxScope.() -> Unit
 ) {
+    val activity = LocalActivity.current
+    val onFirstFrame: () -> Unit = { activity?.reportFullyDrawn() }
     val selected by camera.selected.collectAsStateWithLifecycle()
     val state by camera.state.collectAsStateWithLifecycle()
     val focus = state is CameraState.Previewing
