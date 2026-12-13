@@ -2,9 +2,10 @@
 name: bench
 
 # Separate from ci so its result (and the merge gate) does not wait for the ~4 min of benches.
+# Weekly and on demand, not per push: per push it cost more Actions minutes than it told us.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "0 3 * * 1"
   workflow_dispatch:
 
 permissions:

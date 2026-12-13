@@ -3,10 +3,13 @@ name: ci
 
 on:
   push:
-    # ci/** : a commit is verified there before main fast-forwards to it, so the full check set
-    # runs on GitHub instead of the desktop and main only ever gets green commits.
-    branches: [main, "ci/**"]
+    # ci/** only: a commit is verified there and main fast-forwards to that same commit, so
+    # running again on main would bill the same check twice. Docs-only commits skip CI.
+    branches: ["ci/**"]
+    paths-ignore: ["docs/**", "**/*.md"]
   pull_request:
+    paths-ignore: ["docs/**", "**/*.md"]
+  workflow_dispatch:
 
 permissions:
   contents: read
