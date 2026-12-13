@@ -23,6 +23,16 @@ object VolumeKeys {
     }
 
     /**
+     * The activity's key filter: a volume key goes down to [handle] (repeats ignored), and its up
+     * event is taken too while a handler is registered, so the system changes nothing on either.
+     */
+    fun dispatch(event: KeyEvent): Boolean = when {
+        !isVolume(event.keyCode) -> false
+        event.action == KeyEvent.ACTION_DOWN -> handle(event.keyCode, event.repeatCount)
+        else -> active
+    }
+
+    /**
      * True when the key was taken (a volume key, with a handler registered): the system then
      * does not change the volume. A held key fires once ([repeat] > 0 is taken but ignored).
      */

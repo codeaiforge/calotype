@@ -34,16 +34,17 @@ fun rememberSteadiness(camera: CameraController): State<Float?> {
 }
 
 /**
- * Makes the volume keys (up or down) the shutter while this is composed and [enabled]: [onShutter]
- * is the on-screen shutter's own action. A key that finds the shutter not ready is still taken, so
- * the volume does not change under the finger.
+ * Makes the volume keys (up or down) the shutter while this is composed and the camera is
+ * [active] (previewing, so the shutter can become ready); otherwise the keys keep changing the
+ * volume. [onShutter] is the on-screen shutter's own action and runs only when [ready]; a key that
+ * finds the shutter not ready is still taken, so the volume does not change under the finger.
  */
 @Composable
-fun VolumeShutter(enabled: Boolean, onShutter: () -> Unit) {
-    val ready by rememberUpdatedState(enabled)
+fun VolumeShutter(active: Boolean, ready: Boolean, onShutter: () -> Unit) {
+    val isReady by rememberUpdatedState(ready)
     val action by rememberUpdatedState(onShutter)
-    DisposableEffect(Unit) {
-        val off = VolumeKeys.register { if (ready) action() }
+    DisposableEffect(active) {
+        val off = if (active) VolumeKeys.register { if (isReady) action() } else ({})
         onDispose(off)
     }
 }

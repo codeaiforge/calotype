@@ -110,7 +110,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val (progress, waits) = rememberAfterShutter(capture)
 
     val (message, action) = cameraMessage(access, state)
-    val shoot = rememberShoot(timer, choices, shutterReady(state, framesReady, waits))
+    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, shutterReady(state, framesReady, waits))
     val zoomer = remember(camera) { Zoomer(camera) }
     val zoom = rememberViewfinderZoom(camera, zoomer)
     val focusSet = camera.metering.collectAsStateWithLifecycle().value.point != null

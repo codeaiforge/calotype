@@ -1,9 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.widgets.shutterbar.api
 
-import android.provider.Settings
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -23,20 +20,18 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -180,12 +175,13 @@ private fun roundedSquare(r: Rect, radius: Float) = Path().apply {
     arcTo(Rect(r.left, r.top, r.left + d, r.top + d), 2 * QUARTER, QUARTER, false)
 }
 
-private const val QUARTER = 90f
+internal const val QUARTER = 90f
 private val RING_INSET: Dp = 2.dp
 private val RING_WIDTH: Dp = 3.dp
 
 @Composable
 private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> Unit, steadiness: Float?) {
+    val steady = rememberSteady(steadiness)
     Box(
         contentAlignment = Alignment.Center,
         modifier =
@@ -196,8 +192,8 @@ private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> U
                 contentDescription = "Take photo"
                 if (!enabled) {
                     stateDescription = disabledReason
-                } else if (steadiness != null) {
-                    stateDescription = steadyState(steadiness)
+                } else if (steady != null) {
+                    stateDescription = steadyText(steady)
                 }
             }.clickable(enabled = enabled, role = Role.Button, onClick = onShutter)
     ) {
@@ -213,40 +209,3 @@ private fun Shutter(enabled: Boolean, disabledReason: String, onShutter: () -> U
 @Preview
 @Composable
 private fun ShutterBarPreview() = CalotypeTheme { ShutterBar(enabled = true, status = "Saved · 12 frames merged", onShutter = {}) }
-
-/** The arc counts as steady (full ring, "Steady") from this fill up. */
-internal const val STEADY_AT = 0.9f
-
-/** The ring's state for TalkBack. */
-fun steadyState(fill: Float) = if (fill >= STEADY_AT) "Steady" else "Hold still"
-
-/** The arc eases to each new fill over this long (the fill is already a 0.3 s mean of the motion). */
-private const val ARC_MS = 150
-
-/** Whether the system's animations are off (Remove animations / animator scale 0). */
-@Composable
-fun animationsOff(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    return remember(resolver) { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-}
-
-/** Figma "steadiness ring" (node 2:97): amber, clockwise from the top, over the ring's border. */
-@Composable
-private fun SteadinessArc(fill: Float, modifier: Modifier) {
-    val shown = if (animationsOff()) fill else animateFloatAsState(fill, tween(ARC_MS), label = "steadiness").value
-    Canvas(modifier) {
-        val stroke = ARC_WIDTH.toPx()
-        drawArc(
-            CalotypeColor.AccentDefault,
-            startAngle = -QUARTER,
-            sweepAngle = FULL_TURN * shown.coerceIn(0f, 1f),
-            useCenter = false,
-            topLeft = Offset(stroke / 2, stroke / 2),
-            size = Size(size.width - stroke, size.height - stroke),
-            style = Stroke(stroke, cap = StrokeCap.Round)
-        )
-    }
-}
-
-private const val FULL_TURN = 360f
-private val ARC_WIDTH: Dp = 4.dp

@@ -18,7 +18,7 @@ class SteadinessTest {
 
     @Test
     fun atTheBudgetIsFullAndAtThreeBudgetsEmpty() {
-        // blur = rad(rate) * focal * exposure; 6 px at 70 ms needs about 1.25 deg/s without OIS.
+        // blur = rad(rate) * focal * exposure; 6 px at 70 ms needs 1.77 deg/s without OIS (4.4 with).
         val atBudget = Math.toDegrees(6.0 / (focal * 0.07)).toFloat()
         assertEquals(1f, steadinessFill(atBudget * 0.99f, ms70, focal, false)!!, 0f)
         assertEquals(0f, steadinessFill(atBudget * 3f, ms70, focal, false)!!, 1e-3f)

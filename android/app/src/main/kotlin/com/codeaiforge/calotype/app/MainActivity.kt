@@ -96,14 +96,7 @@ class MainActivity : ComponentActivity() {
      * The volume keys are the shutter while the viewfinder is shown (#102); anywhere else they stay
      * the volume. Down and up are both taken, so the system changes nothing on either.
      */
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (!VolumeKeys.isVolume(event.keyCode)) return super.dispatchKeyEvent(event)
-        return if (event.action == KeyEvent.ACTION_DOWN) {
-            VolumeKeys.handle(event.keyCode, event.repeatCount) || super.dispatchKeyEvent(event)
-        } else {
-            VolumeKeys.active || super.dispatchKeyEvent(event)
-        }
-    }
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = VolumeKeys.dispatch(event) || super.dispatchKeyEvent(event)
 
     /** Onboarding until the camera question is answered; then the viewfinder, or Assist in "Assist mode". */
     private fun startRoute() = when (startScreen(this)) {

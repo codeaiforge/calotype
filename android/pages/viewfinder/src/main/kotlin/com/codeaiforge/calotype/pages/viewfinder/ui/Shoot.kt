@@ -9,12 +9,13 @@ import com.codeaiforge.calotype.features.capturephoto.api.VolumeShutter
 
 /**
  * The shutter's action for the on-screen shutter and the volume keys alike (#102): the self-timer's,
- * with a haptic tick when a photo is taken. The volume keys take it only while the shutter is [ready].
+ * with a haptic tick when a photo is taken. The volume keys are the shutter only while [previewing],
+ * and act only when the shutter is [ready].
  */
 @Composable
-internal fun rememberShoot(timer: SelfTimerCapture, choices: PhotoChoices, ready: Boolean): () -> Unit {
+internal fun rememberShoot(timer: SelfTimerCapture, choices: PhotoChoices, previewing: Boolean, ready: Boolean): () -> Unit {
     val view = LocalView.current
     val shoot = { timer.shutter(choices.timer.seconds) { if (it) view.performHapticFeedback(CONFIRM) } }
-    VolumeShutter(ready, shoot)
+    VolumeShutter(previewing, ready, shoot)
     return shoot
 }
