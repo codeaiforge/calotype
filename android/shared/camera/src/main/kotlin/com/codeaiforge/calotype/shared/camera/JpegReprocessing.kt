@@ -165,7 +165,8 @@ internal class JpegReprocessor(private val handler: Handler) {
             )
         val map = c.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
         val inputs = runCatching { map?.getInputSizes(ImageFormat.YUV_420_888).orEmpty() }.getOrDefault(emptyArray())
-        val jpegs = map?.getOutputSizes(ImageFormat.JPEG).orEmpty()
+        // A size slower than 20 fps is listed only as high-resolution (BURST_CAPTURE cameras, the Redmi's 12 MP).
+        val jpegs = map?.getOutputSizes(ImageFormat.JPEG).orEmpty().toList() + map?.getHighResolutionOutputSizes(ImageFormat.JPEG).orEmpty()
         val toJpeg = runCatching { map?.getValidOutputFormatsForInput(ImageFormat.YUV_420_888)?.contains(ImageFormat.JPEG) == true }
             .getOrDefault(false)
         val size = reprocessSize(raw, inputs.map { PixelSize(it.width, it.height) }, jpegs.map { PixelSize(it.width, it.height) }, toJpeg)

@@ -50,7 +50,9 @@ encoder working.
   photo declines instead of blocking in `dequeueInputImage`.
 - **Plane layout.** `writeYuv420` fills the camera's input image whatever its layout: planar, or
   NV12/NV21 (U and V buffers one byte apart, detected by writing a test byte), whole rows at a time.
-- **Off until measured.** `HARDWARE_JPEG` (features/capture-photo config) is false. A debug build
+- **Off, measured** (2026-12-13, docs/tests/hardware-jpeg.md): on the Redmi the camera's path took
+  median 291 ms against 199 ms for the software encode, and changed the picture (39 dB PSNR, errors
+  up to 72 levels). `HARDWARE_JPEG` (features/capture-photo config) stays false. A debug build
   turns it on, together with a comparison, when `files/hardware-jpeg-compare` exists: the core
   also encodes the photo in software after the record is written and hands both JPEGs to the app,
   which saves the newest five pairs in `files/hardware-jpeg/` and logs PSNR, max and mean error

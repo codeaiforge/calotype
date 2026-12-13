@@ -53,8 +53,27 @@ are not representative; the per-encoder times above are.
 
 Redmi Note 14 5G, debug build, main camera, 4000 × 3000, quality 95.
 
+2026-12-13, indoor lamp-lit desk scene, handheld-still, dim (after-press frames, camera ISO 8500–12 800).
+
 | Shot | Scene | yuv_ms | encoder_ms | Hardware total | Software encode | Hardware / software bytes | PSNR (dB) | Max error | Mean error |
 |---|---|---|---|---|---|---|---|---|---|
-| | | | | | | | | | |
+| 1 (left out of times) | indoor | 29.0 | 351.3 | 380 | 213 | 1.038 | 41.03 | 61 | 1.71 |
+| 2 | indoor | 26.4 | 261.6 | 288 | 192 | 1.041 | 40.68 | 72 | 1.78 |
+| 3 | indoor | 28.8 | 353.9 | 383 | 230 | 1.038 | 39.59 | 65 | 2.02 |
+| 4 | indoor | 29.9 | 260.7 | 291 | 236 | 1.040 | 39.17 | 57 | 2.21 |
+| 5 | indoor | 25.7 | 294.0 | 320 | 199 | 1.044 | 39.11 | 70 | 2.21 |
+| 6 | indoor | 25.3 | 200.4 | 226 | 179 | 1.050 | 39.19 | 71 | 2.13 |
+| **Median, shots 2–6** | | 26.4 | 261.6 | **291** | **199** | 1.041 | **39.2** | 70 | 2.13 |
 
-Decision: _pending the measurement._
+First the session did not offer reprocessing at all: the Redmi lists its 12 MP JPEG size only under
+`getHighResolutionOutputSizes` (slower than 20 fps on a BURST_CAPTURE camera), which the size check
+did not read. Fixed; then `jpeg reprocessing: camera 0 at 4000x3000` and `reprocess=true`.
+
+**Decision: off (`HARDWARE_JPEG = false`).** The camera's path is about 90 ms **slower** than the
+software encode (median 291 against 199 ms) and does not keep the picture: 39–41 dB PSNR with errors
+up to 72 levels means the ISP processes the reprocessed frame although noise reduction and edge
+are requested off. Files are 4–5 % larger. The cost is the round trip through the camera (input
+image, reprocess request, ISP, JPEG stall), not the encoder; Android offers no direct path to the
+JPEG hardware for an app (`YuvImage`/`Bitmap.compress` are software, MediaCodec has no JPEG
+encoder). The 16:9 decline check (step 7) was not run: the path stays off. The code stays, behind
+the switch and the debug comparison, for a phone whose camera does better.
