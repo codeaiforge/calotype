@@ -61,6 +61,13 @@ internal interface SequenceHost {
      */
     suspend fun abort(staleUntilNs: Long)
 
+    /**
+     * Gets the sequence's last images out: in brighter light the Redmi holds the newest one or two
+     * RAW images until another frame is written to the stream (measured: 10 or 11 of 12 arrived).
+     * Resumes RAW in the repeating request and drops its frames, those that started after [afterNs].
+     */
+    fun flush(afterNs: Long)
+
     /** The ring's frames that started at or after [fromNs] (the rest are closed). */
     fun take(fromNs: Long): TakenFrames
 
@@ -83,7 +90,10 @@ internal suspend fun runManualSequence(host: SequenceHost, exposureNs: Long, iso
         val ours = session != null && host.session() === session
         // A frame in flight started at most one exposure after the last start the camera reported.
         if (ours && done != true) host.abort(progress.lastStartNs.takeIf { it > 0 }?.plus(exposureNs) ?: 0L)
-        if (ours && done == true) withTimeoutOrNull(IMAGE_SLACK_MS) { host.rawArrived.first { it >= progress.lastStartNs } }
+        if (ours && done == true) {
+            host.flush(progress.lastStartNs)
+            withTimeoutOrNull(IMAGE_SLACK_MS) { host.rawArrived.first { it >= progress.lastStartNs } }
+        }
         val complete = ours && done == true && host.session() === session
         return if (complete) host.take(progress.firstStartNs) else noFrames()
     } finally {

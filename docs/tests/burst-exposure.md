@@ -148,8 +148,13 @@ the light dropped and the framing moved between the halves, so no comparison hel
 | All 10 | median **0.68** (0.29–1.13; lower in 9 of 10) | median 1.07 (0.93–1.52) |
 | 7 with the same photo brightness (within 0.01) | median **0.75** (0.40–1.13) | median **0.99** (0.93–1.13) |
 
-The model's 0.60–0.65 (12 frames) is not reached because each after-press burst arrived with
-**10 of 12 frames** ("differs from the plan: got 10 of 12 frames", every time): still to fix.
+The model's 0.60–0.65 (12 frames) was not reached because each after-press burst arrived with
+**10 of 12 frames**. Cause: in brighter light (frames at ISO ≈ 400–2100) the Redmi delivers each
+RAW image two frames after it starts and holds the last one or two back until another frame is
+written to the RAW stream; with RAW paused for the sequence they never came, and the 500 ms wait
+ran out. Fixed: once the sequence completes, RAW resumes in the repeating request to flush them,
+and frames that started after the sequence's last are dropped. Afterwards 12 of 12 in all 7
+after-press shots (frames at ISO 396 and 5376).
 
 - **Blur** (`CalotypeBlur`): after-press frames had 7 % below 0.8 of their burst's sharpest frame
   and none dropped, against 18 % and 2 dropped in the ring bursts. Sharpness is relative within

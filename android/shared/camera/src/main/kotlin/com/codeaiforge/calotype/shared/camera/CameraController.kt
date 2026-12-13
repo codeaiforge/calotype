@@ -524,11 +524,14 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /** Frames that started at or before this belong to an aborted manual sequence (camera thread). */
     private var staleUntilNs = 0L
 
+    /** While > 0, frames that started after this follow a manual sequence's last frame (camera thread). */
+    private var staleAfterNs = 0L
+
     private fun acquire(reader: ImageReader) {
         try {
             reader.acquireNextImage()?.let {
                 // A long frame of an aborted manual sequence that arrived after the abort (#97).
-                if (it.timestamp <= staleUntilNs) {
+                if (it.timestamp <= staleUntilNs || (staleAfterNs > 0 && it.timestamp > staleAfterNs)) {
                     it.close()
                     return
                 }
@@ -700,8 +703,24 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
             override fun take(fromNs: Long): TakenFrames = takeFramesFrom(fromNs)
 
+            override fun flush(afterNs: Long) {
+                handler.post {
+                    val s = session ?: return@post
+                    val request = previewRequest ?: return@post
+                    staleAfterNs = afterNs
+                    try {
+                        s.setRepeatingRequest(request, results, handler)
+                    } catch (e: CameraAccessException) {
+                        Log.w(TAG, "could not flush the manual sequence: ${e.reason}")
+                    } catch (e: IllegalStateException) {
+                        Log.w(TAG, "could not flush the manual sequence: ${e.message}")
+                    }
+                }
+            }
+
             override fun finish() {
                 handler.post {
+                    staleAfterNs = 0L
                     manualActive = false
                     activeSequence = null
                 }

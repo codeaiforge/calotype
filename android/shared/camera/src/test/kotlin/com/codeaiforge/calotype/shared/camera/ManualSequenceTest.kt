@@ -31,7 +31,8 @@ class ManualSequenceTest {
             val started = current
             progress.started(1150)
             progress.started(1000)
-            rawArrived.value = 1150
+            // The camera holds the last image back until the stream is flushed.
+            rawArrived.value = 1000
             when (ends) {
                 Ends.Complete -> progress.completed()
                 Ends.Abort -> progress.aborted()
@@ -57,6 +58,13 @@ class ManualSequenceTest {
             aborted = true
         }
 
+        var flushedAfter: Long? = null
+
+        override fun flush(afterNs: Long) {
+            flushedAfter = afterNs
+            rawArrived.value = 1150
+        }
+
         override fun take(fromNs: Long): TakenFrames {
             takenFrom = fromNs
             return noFrames()
@@ -74,6 +82,8 @@ class ManualSequenceTest {
         val host = FakeHost(Ends.Complete)
         run(host)
         assertEquals(1000L, host.takenFrom)
+        // Flushed after its last start, so the held-back last image arrives and later ones are dropped.
+        assertEquals(1150L, host.flushedAfter)
         assertFalse(host.aborted)
         assertTrue(host.finished)
     }
@@ -83,6 +93,7 @@ class ManualSequenceTest {
         val host = FakeHost(Ends.Abort)
         assertEquals(0, run(host).count)
         assertNull(host.takenFrom)
+        assertNull(host.flushedAfter)
         assertTrue(host.aborted)
         assertTrue(host.finished)
     }
