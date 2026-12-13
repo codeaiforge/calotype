@@ -98,4 +98,37 @@ class KeptBurstsTest {
         assertEquals(1, pruneKept(context))
         assertEquals(emptyList<KeptBurst>(), app.all())
     }
+
+    @Test
+    fun prune_reaps_a_burst_folder_without_metadata_once_it_is_old() {
+        val old = store.newDir("old").apply { resolve("00.dng.zst").writeText("x") }
+        val fresh = store.newDir("fresh").apply { resolve("00.dng.zst").writeText("x") }
+        val now = 10 * 60 * 1000L
+        old.setLastModified(0)
+        fresh.setLastModified(now - 1_000)
+        keep("kept", at = now)
+        store.prune(KeepPeriod.SEVEN_DAYS, now)
+        assertEquals(false, old.exists())
+        assertEquals(true, fresh.exists())
+        assertEquals(listOf("kept"), store.all().map { it.photo })
+    }
+
+    @Test
+    fun free_all_waits_for_a_keep_in_progress_and_leaves_no_folder_behind() {
+        val keeping = java.util.concurrent.CountDownLatch(1)
+        val keeper =
+            Thread {
+                store.exclusive {
+                    keeping.countDown()
+                    store.newDir("A").resolve("00.dng.zst").writeText("x")
+                    Thread.sleep(300)
+                    keep("A", at = 1_000)
+                }
+            }.also { it.start() }
+        keeping.await()
+        store.deleteAll()
+        keeper.join()
+        assertEquals(emptyList<KeptBurst>(), store.all())
+        assertEquals(0L, store.totalBytes())
+    }
 }

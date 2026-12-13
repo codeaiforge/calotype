@@ -20,13 +20,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,8 +44,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.codeaiforge.calotype.entities.burst.api.KeptBursts
+import com.codeaiforge.calotype.features.managestorage.lib.alertLevel
+import com.codeaiforge.calotype.features.managestorage.lib.alertShows
 import com.codeaiforge.calotype.features.managestorage.lib.shotsLeft
-import com.codeaiforge.calotype.features.managestorage.lib.storageIsLow
 import com.codeaiforge.calotype.shared.ui.components.CalotypeDialog
 import com.codeaiforge.calotype.shared.ui.components.DialogTone
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
@@ -78,7 +79,8 @@ fun StorageAlert(refreshKey: Any?, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val kept = remember { KeptBursts.of(context.filesDir) }
     var freed by remember { mutableIntStateOf(0) }
-    var dismissed by rememberSaveable { mutableStateOf(false) }
+    // The level the user said "Not now" at (until the app restarts); a worse level shows it again.
+    var dismissedLevel by remember { mutableIntStateOf(0) }
     var confirming by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val state by produceState<StorageAlertState?>(null, refreshKey, freed) {
@@ -89,9 +91,11 @@ fun StorageAlert(refreshKey: Any?, modifier: Modifier = Modifier) {
                 StorageAlertState(disk.availableBytes, disk.totalBytes, all.sumOf { it.bytes }, all.size)
             }
     }
-    val now = state ?: return
-    if (dismissed || !storageIsLow(now.freeBytes)) return
-    StorageAlertSheet(now, onFree = { confirming = true }, onDismiss = { dismissed = true }, modifier)
+    val shown = state?.let { alertShows(it.freeBytes, dismissedLevel) } == true
+    // The destructive dialog must not come back unasked when the sheet returns.
+    LaunchedEffect(shown) { if (!shown) confirming = false }
+    val now = state?.takeIf { shown } ?: return
+    StorageAlertSheet(now, onFree = { confirming = true }, onDismiss = { dismissedLevel = alertLevel(now.freeBytes) }, modifier)
     if (confirming) {
         FreeKeptFramesDialog(
             now,
@@ -214,7 +218,7 @@ private fun UsageBar(state: StorageAlertState) {
             if (rest > 0f) Spacer(Modifier.weight(rest))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            Text("■ Other apps", style = CalotypeType.Text11Regular, color = CalotypeColor.TextSecondary)
+            Text("■ Other", style = CalotypeType.Text11Regular, color = CalotypeColor.TextSecondary)
             Text("■ Kept raw frames", style = CalotypeType.Text11Regular, color = CalotypeColor.AccentDefault)
         }
     }

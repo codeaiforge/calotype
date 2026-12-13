@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.painterResource
@@ -22,6 +23,9 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeaiforge.calotype.entities.camerasession.api.SelfTimer
+import com.codeaiforge.calotype.features.capturephoto.api.SelfTimerCapture
 import com.codeaiforge.calotype.shared.ui.R
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
@@ -71,4 +75,11 @@ internal fun BoxScope.SelfTimerOverlay(label: String, remaining: Int?) {
             Text("$remaining", style = CalotypeType.Readout48Semibold, color = CalotypeColor.TextPrimary)
         }
     }
+}
+
+/** The countdown over the preview while a self-timer is chosen (Figma screen 32). */
+@Composable
+internal fun BoxScope.TimerOverlay(choices: PhotoChoices, timer: SelfTimerCapture) {
+    val countdown by timer.remaining.collectAsStateWithLifecycle()
+    if (choices.timer != SelfTimer.Off) SelfTimerOverlay(choices.timer.label, countdown)
 }

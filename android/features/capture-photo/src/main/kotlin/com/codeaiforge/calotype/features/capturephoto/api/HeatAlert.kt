@@ -38,7 +38,7 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 
 const val HEAT_TITLE = "Phone is warm"
-const val HEAT_BODY = "Night mode is paused and photos use fewer frames until it cools. You can keep shooting."
+const val HEAT_BODY = "Photos use fewer frames until it cools. You can keep shooting."
 
 /**
  * Screen 10's heat alert (Figma node 7:99): shown while the phone's thermal status makes a shot
@@ -66,10 +66,8 @@ fun HeatAlertCard(modifier: Modifier = Modifier) {
             .background(CalotypeColor.WarningSurface, shape)
             .border(1.dp, CalotypeColor.WarningBorder, shape)
             .padding(start = 14.dp, end = 16.dp, top = 12.dp, bottom = 14.dp)
-            .semantics(mergeDescendants = true) {
-                heading()
-                liveRegion = LiveRegionMode.Polite
-            },
+            // Announced when it appears; only the title is a heading.
+            .semantics { liveRegion = LiveRegionMode.Polite },
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(
@@ -79,7 +77,12 @@ fun HeatAlertCard(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(top = 1.dp).size(22.dp)
         )
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(HEAT_TITLE, style = CalotypeType.Text14Semibold, color = CalotypeColor.StatusWarningSubtle)
+            Text(
+                HEAT_TITLE,
+                style = CalotypeType.Text14Semibold,
+                color = CalotypeColor.StatusWarningSubtle,
+                modifier = Modifier.semantics { heading() }
+            )
             Text(HEAT_BODY, style = CalotypeType.Text12Regular.copy(lineHeight = 16.8.sp), color = CalotypeColor.WarningBody)
         }
     }

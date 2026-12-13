@@ -3,6 +3,8 @@ package com.codeaiforge.calotype.features.managestorage
 
 import com.codeaiforge.calotype.features.managestorage.lib.BYTES_PER_SHOT
 import com.codeaiforge.calotype.features.managestorage.lib.WARN_BELOW_SHOTS
+import com.codeaiforge.calotype.features.managestorage.lib.alertLevel
+import com.codeaiforge.calotype.features.managestorage.lib.alertShows
 import com.codeaiforge.calotype.features.managestorage.lib.shotsLeft
 import com.codeaiforge.calotype.features.managestorage.lib.storageIsLow
 import org.junit.Assert.assertEquals
@@ -25,6 +27,16 @@ class LowStorageTest {
         assertEquals(0, shotsLeft(123 * mb))
         assertEquals(1, shotsLeft(124 * mb))
         assertEquals(9, shotsLeft(1200 * mb))
+    }
+
+    @Test
+    fun not_now_hides_the_warning_until_fewer_than_three_shots_fit() {
+        assertTrue(alertShows(1200 * mb, dismissedLevel = 0))
+        assertFalse(alertShows(1200 * mb, dismissedLevel = alertLevel(1200 * mb)))
+        assertFalse(alertShows(BYTES_PER_SHOT * 3, dismissedLevel = 1))
+        assertTrue(alertShows(BYTES_PER_SHOT * 3 - 1, dismissedLevel = 1))
+        assertFalse(alertShows(BYTES_PER_SHOT * 2, dismissedLevel = 2))
+        assertFalse(alertShows(50L * 1024 * mb, dismissedLevel = 0))
     }
 
     @Test

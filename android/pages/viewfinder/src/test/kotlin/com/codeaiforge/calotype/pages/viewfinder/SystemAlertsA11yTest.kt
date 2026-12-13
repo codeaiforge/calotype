@@ -14,6 +14,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -62,13 +63,16 @@ class SystemAlertsA11yTest {
     }
 
     @Test
-    fun the_heat_alert_is_one_announced_stop() {
+    fun the_heat_alert_is_announced_and_only_its_title_is_a_heading() {
         compose.setContent { Screen() }
         compose
-            .onNodeWithText(HEAT_TITLE, substring = true)
+            .onNode(
+                SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite) and
+                    hasAnyDescendant(hasText(HEAT_TITLE))
+            )
             .assertIsDisplayed()
-            .assert(SemanticsMatcher.expectValue(SemanticsProperties.LiveRegion, LiveRegionMode.Polite))
-        compose.onNodeWithText(HEAT_BODY, useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText(HEAT_TITLE).assertIsDisplayed().assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Heading))
+        compose.onNodeWithText(HEAT_BODY).assertIsDisplayed().assert(SemanticsMatcher.keyNotDefined(SemanticsProperties.Heading))
         compose.onRoot().captureRoboImage("src/test/screenshots/viewfinder-heat-storage.png")
     }
 
@@ -87,7 +91,7 @@ class SystemAlertsA11yTest {
     }
 
     @Test
-    fun the_confirmation_says_what_is_lost_and_is_red() {
+    fun the_confirmation_says_what_is_lost_and_its_buttons_are_48_dp() {
         compose.setContent {
             CalotypeTheme {
                 Box(Modifier.fillMaxSize().background(CalotypeColor.Surface4)) {

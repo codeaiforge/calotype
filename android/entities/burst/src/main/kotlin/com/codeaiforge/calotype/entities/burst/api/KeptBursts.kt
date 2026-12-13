@@ -30,7 +30,16 @@ data class KeptBurst(
     fun frame(index: Int): File? = File(dir, "%02d.dng.zst".format(Locale.ROOT, index)).takeIf(File::exists)
 }
 
+private const val META_FILE = "kept.json"
+private const val ORPHAN_AGE_MS = 5 * 60 * 1000L
+
+/** Deletes burst folders without metadata untouched for [ORPHAN_AGE_MS]: a keep that died, never listed. */
+private fun reapOrphans(root: File, now: Long) = root.listFiles().orEmpty()
+    .filter { it.isDirectory && !File(it, META_FILE).exists() && now - it.lastModified() > ORPHAN_AGE_MS }
+    .forEach { it.deleteRecursively() }
+
 /** Kept bursts in app-private storage, `files/kept/<photo>/`. Not in the gallery, not backed up. */
+@Suppress("TooManyFunctions") // The store is one small API over one folder.
 class KeptBursts(private val root: File) {
     /** The folder for [photo]'s frames, created empty. */
     fun newDir(photo: String): File = File(root, photo).apply {
@@ -67,10 +76,19 @@ class KeptBursts(private val root: File) {
 
     fun delete(photo: String) = File(root, photo).deleteRecursively()
 
-    fun deleteAll() = root.deleteRecursively()
+    /** Deletes every burst, waiting for a keep in progress ([exclusive]) so none is left half deleted. */
+    fun deleteAll() = exclusive { root.deleteRecursively() }
+
+    /**
+     * Runs [block] while no other [exclusive] block runs, in this process: a burst's keep (folder,
+     * frames, metadata) and "free all" must not interleave, or frames could be left in a folder
+     * without metadata, which nothing lists.
+     */
+    fun <T> exclusive(block: () -> T): T = synchronized(LOCK, block)
 
     /** Drops bursts kept longer than [period] (only raw frames: finished photos stay); returns how many. */
     fun prune(period: KeepPeriod, now: Long = System.currentTimeMillis()): Int {
+        exclusive { reapOrphans(root, now) }
         val old = expired(period, now)
         old.forEach { delete(it.photo) }
         return old.size
@@ -92,7 +110,8 @@ class KeptBursts(private val root: File) {
     }.getOrNull()
 
     companion object {
-        private const val META = "kept.json"
+        private const val META = META_FILE
+        private val LOCK = Any()
 
         /** The app's store. */
         fun of(filesDir: File) = KeptBursts(File(filesDir, "kept"))

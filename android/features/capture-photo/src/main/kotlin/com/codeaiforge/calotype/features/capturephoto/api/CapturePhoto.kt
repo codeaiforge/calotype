@@ -178,6 +178,14 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     private val pending = AtomicInteger(0)
     val status: StateFlow<CaptureStatus> = mutableStatus.asStateFlow()
 
+    private val mutableKeeps = MutableStateFlow(0)
+
+    /**
+     * Counts finished keeps of a photo's raw burst (on disk, or failed). Storage changes here, not
+     * when [status] says Saved.
+     */
+    val keeps: StateFlow<Int> = mutableKeeps.asStateFlow()
+
     /** The last develop's phase times, the estimate for the next one's progress. */
     @Volatile private var expected = PhaseEnds()
 
@@ -372,29 +380,36 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
      */
     private fun keepBurst(frames: CopiedFrames, photo: Photo, rotation: UShort, record: JSONObject) {
         try {
-            val dir = kept.newDir(photo.name)
-            val bytes = frames.keepBurst(dir.path)
-            kept.saved(
-                KeptBurst(
-                    photo = photo.name,
-                    dir = dir,
-                    frames = frames.count().toInt(),
-                    bytes = bytes.toLong(),
-                    keptAt = System.currentTimeMillis(),
-                    rotation = rotation.toInt(),
-                    device = record.getString("device"),
-                    cameraId = camera.selected.value,
-                    pipelineVersion = record.getString("pipeline_version")
+            // Exclusive: "free kept raw frames" must not delete a burst that is being written.
+            kept.exclusive {
+                val dir = kept.newDir(photo.name)
+                val bytes = frames.keepBurst(dir.path)
+                kept.saved(
+                    KeptBurst(
+                        photo = photo.name,
+                        dir = dir,
+                        frames = frames.count().toInt(),
+                        bytes = bytes.toLong(),
+                        keptAt = System.currentTimeMillis(),
+                        rotation = rotation.toInt(),
+                        device = record.getString("device"),
+                        cameraId = camera.selected.value,
+                        pipelineVersion = record.getString("pipeline_version")
+                    )
                 )
-            )
-            Log.i(
-                TAG,
-                "capture: kept ${frames.count()} frames, ${bytes.toLong() / BYTES_PER_MB} MB; pruned ${kept.prune(keepPeriod(appContext))}"
-            )
+                Log.i(
+                    TAG,
+                    "capture: kept ${frames.count()} frames, ${bytes.toLong() / BYTES_PER_MB} MB; pruned ${kept.prune(
+                        keepPeriod(appContext)
+                    )}"
+                )
+            }
         } catch (
             @Suppress("TooGenericExceptionCaught") e: Exception
         ) {
             Log.w(TAG, "keeping the burst failed", e)
+        } finally {
+            mutableKeeps.update { it + 1 }
         }
     }
 

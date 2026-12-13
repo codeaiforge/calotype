@@ -28,7 +28,6 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.codeaiforge.calotype.entities.camerasession.api.PhotoAspect
-import com.codeaiforge.calotype.entities.camerasession.api.SelfTimer
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.loadOverlaySettings
 import com.codeaiforge.calotype.entities.overlaysettings.api.saveOverlaySettings
@@ -50,8 +49,8 @@ import com.codeaiforge.calotype.features.switchlens.api.pinchToZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.AspectMask
 import com.codeaiforge.calotype.pages.viewfinder.ui.CANCEL_CAPTION
 import com.codeaiforge.calotype.pages.viewfinder.ui.PhotoOptions
-import com.codeaiforge.calotype.pages.viewfinder.ui.SelfTimerOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.SystemAlerts
+import com.codeaiforge.calotype.pages.viewfinder.ui.TimerOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
@@ -95,7 +94,6 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val timer = rememberSelfTimer(capture, camera)
     // Photo options (Figma screen 33): aspect and self-timer, opened by the top bar's settings button.
     val choices = rememberPhotoChoices()
-    val countdown by timer.remaining.collectAsStateWithLifecycle()
     val counting by timer.running.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
     val state by camera.state.collectAsStateWithLifecycle()
@@ -143,12 +141,12 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     ) {
         if (access.granted) {
             CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress) {
-                if (choices.timer != SelfTimer.Off) SelfTimerOverlay(choices.timer.label, countdown)
+                TimerOverlay(choices, timer)
             }
         }
     }
     PhotoOptions(choices, selected, onOpenSettings)
-    SystemAlerts((captureStatus as? CaptureStatus.Saved)?.photo)
+    SystemAlerts(capture)
 }
 
 /**
