@@ -9,7 +9,7 @@ Measured on the first target device, Redmi Note 14 5G. A change that breaks a bu
 | Shutter → "ready for next shot" | ≤ 150 ms | Trace section `capture.ready` in `features/capture-photo` |
 | Shutter → first image on screen | ≤ 500 ms | Log `capture: first image after … ms` (quick preview in the thumbnail slot, #95), median of ≥ 5 settled shots |
 | "Hold still" after the press (dim, steady, #97) | ≤ 2 s of frames (12 × at most 167 ms) + 1.5 s slack before it is given up; the two budgets above then count from the last frame | `CalotypeExposure` log line (frames × chosen exposure); ADR-0035 |
-| Develop 12 × 12 MP burst | ≤ 4.5 s (GPU merge, CPU align; was 2.0 s until M6.1), ≤ 10 s (CPU fallback) | `calotype bench` on device; criterion `align_merge` on desktop for trends |
+| Develop 12 × 12 MP burst | ≤ 4.5 s (GPU merge overlapped with CPU align, ADR-0042; was 2.0 s until M6.1), ≤ 10 s (CPU fallback) | `calotype bench` on device; criterion `align_merge` on desktop for trends |
 | Viewfinder overlays cost | ≤ 2 ms per frame | GPU timer queries in `shared/gl` |
 | Peak native memory during develop | ≤ 700 MB | `dumpsys meminfo` native heap peak during `develop` |
 
@@ -416,3 +416,17 @@ The `jpeg` step can hand the photo to the camera's hardware encoder through YUV 
 the record's `jpeg` → `hardware.yuv_ms` (RGBA → YUV in the core) + `hardware.encoder_ms` (FFI copy,
 input image, reprocess request, JPEG back), against ~230 ms for `AndroidBitmap_compress` after #93.
 Method and results: [tests/hardware-jpeg.md](tests/hardware-jpeg.md).
+
+### Redmi Note 14 5G, 2026-12-13 (#93, align overlapped with merge)
+Debug build, main camera, phone flat in a dark room (12 frames after the press, 167 ms at ISO 5376,
+or 11), six back-to-back shots, each taken when the previous one was developed; thermal status
+none throughout. ADR-0042.
+
+| | Sequential (before) | Overlapped |
+|---|---|---|
+| align (CPU) | 1,356–1,617 ms | 1,403–1,649 ms |
+| merge (wall time not hidden behind align) | 1,069–1,229 ms | 493–586 ms |
+| **Develop** | **4.37–4.91 s** (median 4.66, 5 shots) | **3.80–4.25 s** (median 4.15, 6 shots) |
+| Peak native heap | ~557 MB | 556–593 MB |
+
+The hardware JPEG encoder (#112) was measured the same day and stays off (docs/tests/hardware-jpeg.md).

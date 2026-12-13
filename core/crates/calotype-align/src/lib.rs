@@ -239,21 +239,53 @@ pub fn align_burst(
     reference: usize,
     params: &AlignParams,
 ) -> Vec<TileOffsets> {
-    let levels = params.levels.max(1);
-    let r = &planes[reference];
-    let rp = pyramid(r, levels);
+    let aligner = Aligner::new(&planes[reference], params);
     planes
         .iter()
         .enumerate()
         .map(|(i, f)| {
             if i == reference {
-                TileOffsets::zero(r.width, r.height, params.tile)
+                aligner.zero()
             } else {
-                assert_eq!((r.width, r.height), (f.width, f.height), "size mismatch");
-                align_pyramids(&rp, &pyramid(f, levels), params)
+                aligner.align(f)
             }
         })
         .collect()
+}
+
+/// Aligns frames to one reference one at a time, its pyramid built once: the same offsets as
+/// [`align_burst`], for a caller that merges each frame while the next is aligned (ADR-0042).
+pub struct Aligner {
+    rp: Vec<Plane<f32>>,
+    params: AlignParams,
+}
+
+impl Aligner {
+    pub fn new(reference: &Plane<f32>, params: &AlignParams) -> Self {
+        Self {
+            rp: pyramid(reference, params.levels.max(1)),
+            params: params.clone(),
+        }
+    }
+
+    /// The reference's own offsets: zero everywhere.
+    pub fn zero(&self) -> TileOffsets {
+        TileOffsets::zero(self.rp[0].width, self.rp[0].height, self.params.tile)
+    }
+
+    pub fn align(&self, frame: &Plane<f32>) -> TileOffsets {
+        let r = &self.rp[0];
+        assert_eq!(
+            (r.width, r.height),
+            (frame.width, frame.height),
+            "size mismatch"
+        );
+        align_pyramids(
+            &self.rp,
+            &pyramid(frame, self.params.levels.max(1)),
+            &self.params,
+        )
+    }
 }
 
 fn align_pyramids(rp: &[Plane<f32>], fp: &[Plane<f32>], params: &AlignParams) -> TileOffsets {

@@ -113,12 +113,12 @@ the GPU merge does one more interpolation per pixel. Earlier versions were slowe
 wrote a per-pixel energy plane took 1.6–1.9 s, one that read every row 11–27 % of the CPU align.
 Criterion (`align_merge --quick`, 12 × 2 MP) measured the every-row version at 8.3 ms.
 
-## Still to measure on the phone
+## On the phone (2026-12-13)
 
-Develop time of a 12-frame dim burst on the Redmi with this change (budget 4.5 s,
-[performance-budgets.md](../performance-budgets.md), already met on some runs and not on others).
-At 7–11 % of the CPU align (1.2–1.5 s for 12 frames on the phone) the weights should add
-0.1–0.15 s to the `merge` step; the record shows it.
+Develop time of 12-frame dim bursts on the Redmi with the weights in: **3.80–4.25 s** over six
+back-to-back shots, within the 4.5 s budget ([performance-budgets.md](../performance-budgets.md)).
+That is with alignment overlapped with the merge (ADR-0042): the weights are now worked out per
+frame while the GPU merges the frame before, inside the `merge` step's 0.49–0.59 s.
 
 ## Limits
 

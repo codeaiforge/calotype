@@ -193,35 +193,65 @@ pub fn sharpness_weights(
     offsets: &[TileOffsets],
     params: &MergeParams,
 ) -> Vec<Vec<f32>> {
-    let (ref_energy, level) = tile_energy(&lumas[reference], &offsets[reference], false);
+    let sharp = SharpnessRef::new(&lumas[reference], &offsets[reference], params);
     lumas
         .iter()
         .zip(offsets)
         .enumerate()
         .map(|(i, (l, off))| {
-            if i == reference || params.sharpness_power <= 0.0 {
-                return vec![1.0; off.offsets.len()];
+            if i == reference {
+                vec![1.0; off.offsets.len()]
+            } else {
+                sharp.weights(l, off)
             }
-            let (energy, _) = tile_energy(l, off, true);
-            energy
-                .iter()
-                .zip(&ref_energy)
-                .zip(&level)
-                .map(|((&ef, &er), &lv)| {
-                    // Luma noise variance is model / 4; gx² + gy² of central differences
-                    // carries four times that.
-                    let n = (params.noise[0] * lv.max(0.0) + params.noise[1]).max(1e-12);
-                    let (sr, sf) = ((er - n).max(0.0), (ef - n).max(0.0));
-                    if sr <= 0.0 {
-                        return 1.0;
-                    }
-                    let ratio = (sf / sr).min(1.0);
-                    let c = sr / (sr + n);
-                    1.0 - c * (1.0 - ratio.powf(params.sharpness_power))
-                })
-                .collect()
         })
         .collect()
+}
+
+/// [`sharpness_weights`] one frame at a time: the reference's tile energy is computed once
+/// (ADR-0042, merging each frame while the next is aligned).
+pub struct SharpnessRef {
+    energy: Vec<f32>,
+    level: Vec<f32>,
+    noise: [f32; 2],
+    power: f32,
+}
+
+impl SharpnessRef {
+    pub fn new(reference: &Plane<f32>, offsets: &TileOffsets, params: &MergeParams) -> Self {
+        let (energy, level) = tile_energy(reference, offsets, false);
+        Self {
+            energy,
+            level,
+            noise: params.noise,
+            power: params.sharpness_power,
+        }
+    }
+
+    /// One frame's weight per tile, from its luma and offsets.
+    pub fn weights(&self, luma: &Plane<f32>, offsets: &TileOffsets) -> Vec<f32> {
+        if self.power <= 0.0 {
+            return vec![1.0; offsets.offsets.len()];
+        }
+        let (energy, _) = tile_energy(luma, offsets, true);
+        energy
+            .iter()
+            .zip(&self.energy)
+            .zip(&self.level)
+            .map(|((&ef, &er), &lv)| {
+                // Luma noise variance is model / 4; gx² + gy² of central differences
+                // carries four times that.
+                let n = (self.noise[0] * lv.max(0.0) + self.noise[1]).max(1e-12);
+                let (sr, sf) = ((er - n).max(0.0), (ef - n).max(0.0));
+                if sr <= 0.0 {
+                    return 1.0;
+                }
+                let ratio = (sf / sr).min(1.0);
+                let c = sr / (sr + n);
+                1.0 - c * (1.0 - ratio.powf(self.power))
+            })
+            .collect()
+    }
 }
 
 /// Weights of 1 everywhere: the merge without sharpness weighting.

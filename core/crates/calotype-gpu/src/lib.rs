@@ -56,6 +56,25 @@ pub trait Backend: Send + Sync {
         sharp: &[Vec<f32>],
         params: &MergeParams,
     ) -> MergedRaw;
+    /// [`Backend::merge`], asking for each frame's offsets and sharpness weights (`next(i)`)
+    /// just before it merges frame `i`: the reference first, then the others in order. A GPU
+    /// backend merges frame `i` while `next` works out the following frame on the CPU
+    /// (ADR-0042). This default asks for all of them first.
+    fn merge_streamed(
+        &self,
+        frames: &[&RawFrame],
+        reference: usize,
+        next: &mut dyn FnMut(usize) -> (TileOffsets, Vec<f32>),
+        params: &MergeParams,
+    ) -> MergedRaw {
+        let (offsets, sharp): (Vec<_>, Vec<_>) = (0..frames.len()).map(next).unzip();
+        self.merge(frames, reference, &offsets, &sharp, params)
+    }
+    /// Whether [`Backend::align`] would align these frames on the CPU, so the caller can align
+    /// them one by one during [`Backend::merge_streamed`] instead.
+    fn aligns_on_cpu(&self, _params: &AlignParams, _frames: usize) -> bool {
+        true
+    }
 }
 
 /// Reference implementation on the CPU.

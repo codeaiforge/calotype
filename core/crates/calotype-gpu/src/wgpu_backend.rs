@@ -647,6 +647,10 @@ impl Backend for WgpuBackend {
         self.align_gpu(lumas, reference, params)
     }
 
+    fn aligns_on_cpu(&self, params: &AlignParams, frames: usize) -> bool {
+        !self.align_on_gpu || !gpu_align_supports(params) || frames < 2
+    }
+
     fn merge(
         &self,
         frames: &[&RawFrame],
@@ -660,12 +664,31 @@ impl Backend for WgpuBackend {
             offsets.len(),
             "one set of sharpness weights per frame"
         );
+        self.merge_streamed(
+            frames,
+            reference,
+            &mut |i| (offsets[i].clone(), sharp[i].clone()),
+            params,
+        )
+    }
+
+    fn merge_streamed(
+        &self,
+        frames: &[&RawFrame],
+        reference: usize,
+        next: &mut dyn FnMut(usize) -> (TileOffsets, Vec<f32>),
+        params: &MergeParams,
+    ) -> MergedRaw {
         // Per tile: offset and sharpness weight, as one vec4 (merge.wgsl `offsets`).
-        let tiles = |i: usize| -> Vec<[f32; 4]> {
-            offsets[i]
-                .offsets
+        let tiles = |o: &TileOffsets, sharp: &[f32]| -> Vec<[f32; 4]> {
+            assert_eq!(
+                sharp.len(),
+                o.offsets.len(),
+                "one sharpness weight per tile"
+            );
+            o.offsets
                 .iter()
-                .zip(&sharp[i])
+                .zip(sharp)
                 .map(|(&[dx, dy], &s)| [dx, dy, s, 0.0])
                 .collect()
         };
@@ -764,24 +787,24 @@ impl Backend for WgpuBackend {
 
         // The prepare and normalise passes use only params, ref, acc, wsum and ref_l; the
         // other slots get stand-ins.
-        let ubuf = params_buf(&offsets[reference], frames[reference]);
+        let (ref_offsets, ref_sharp) = next(reference);
+        let ubuf = params_buf(&ref_offsets, frames[reference]);
         let ob = self.storage(
             "offsets",
-            bytemuck::cast_slice(&tiles(reference)),
+            bytemuck::cast_slice(&tiles(&ref_offsets, &ref_sharp)),
             wgpu::BufferUsages::empty(),
         );
         let bg_ref = bind(&ubuf, &ref_buf, &ob);
         self.run(&self.prepare, &bg_ref, ((n as u32).div_ceil(64), 1));
 
-        for (i, o) in offsets.iter().enumerate() {
-            if i == reference {
-                continue;
-            }
-            let ubuf = params_buf(o, frames[i]);
+        // Submitted without waiting: the GPU merges frame i while `next` aligns frame i + 1.
+        for i in (0..frames.len()).filter(|&i| i != reference) {
+            let (o, sharp) = next(i);
+            let ubuf = params_buf(&o, frames[i]);
             let raw = upload(frames[i]);
             let ob = self.storage(
                 "offsets",
-                bytemuck::cast_slice(&tiles(i)),
+                bytemuck::cast_slice(&tiles(&o, &sharp)),
                 wgpu::BufferUsages::empty(),
             );
             let bg = bind(&ubuf, &raw, &ob);

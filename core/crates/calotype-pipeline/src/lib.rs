@@ -13,11 +13,11 @@ pub mod burst_exposure;
 
 use std::sync::OnceLock;
 
-use calotype_align::AlignParams;
+use calotype_align::{AlignParams, Aligner};
 use calotype_finish::local;
 use calotype_gpu::{Backend, CpuBackend, GpuReport};
 use calotype_image::{Cfa, Plane, RawFrame};
-use calotype_merge::MergeParams;
+use calotype_merge::{MergeParams, SharpnessRef};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -104,6 +104,12 @@ impl ProcessingRecord {
     fn step<T>(&mut self, name: &str, f: impl FnOnce() -> (T, Value)) -> T {
         let t = Instant::now();
         let (out, params) = f();
+        self.push_step(name, t.elapsed().as_secs_f64() * 1e3, params);
+        out
+    }
+
+    /// Appends a step timed by the caller (steps that overlap, ADR-0042).
+    fn push_step(&mut self, name: &str, duration_ms: f64, params: Value) {
         let params = match params {
             Value::Object(m) => m,
             Value::Null => Map::new(),
@@ -112,9 +118,8 @@ impl ProcessingRecord {
         self.steps.push(Step {
             name: name.into(),
             params,
-            duration_ms: t.elapsed().as_secs_f64() * 1e3,
+            duration_ms,
         });
-        out
     }
 }
 
@@ -603,47 +608,95 @@ pub fn develop_late(
                 .position(|&i| i == r)
                 .expect("reference is used");
             let params = AlignParams::default();
-            // The GPU backend aligns on the GPU when its alignment self-test passed, on the CPU
-            // otherwise (ADR-0033); the record says which ran, and the GPU's time split.
-            let offsets: Vec<_> = rec.step("align", || {
-                let run = be.align(&lumas, r, &params);
-                let split: Map<String, Value> = run
-                    .timings_ms
-                    .iter()
-                    .map(|&(k, v)| (k.to_string(), json!((v * 10.0).round() / 10.0)))
-                    .collect();
-                (
-                    run.offsets,
-                    json!({
-                        "levels": params.levels,
-                        "tile_px": params.tile * 2,
-                        "domain": "half-resolution luma",
-                        "backend": run.backend,
-                        "timings_ms": split,
-                    }),
-                )
-            });
-            let merged = rec.step("merge", move || {
-                let params = MergeParams::with_noise(noise);
-                let sharp = calotype_merge::sharpness_weights(&lumas, r, &offsets, &params);
-                // Only alignment and the sharpness weights need the lumas; free them before
-                // merge allocates.
-                drop(lumas);
-                let m = be.merge(burst, r, &offsets, &sharp, &params);
-                let p = json!({
+            let mparams = MergeParams::with_noise(noise);
+            let merge_json = |m: &calotype_merge::MergedRaw,
+                              sharp: &[Vec<f32>],
+                              overlapped: bool| {
+                json!({
                     "method": "robust spatial weights × per-tile sharpness relative to the reference",
                     "backend": be.name(),
                     "noise_model": noise,
                     "noise_source": if burst[r].noise.is_some() { "dng_noise_profile" } else { "estimated" },
-                    "sharpness_power": params.sharpness_power,
-                    "sharpness_weights": calotype_merge::mean_weights(&sharp)
+                    "sharpness_power": mparams.sharpness_power,
+                    "sharpness_weights": calotype_merge::mean_weights(sharp)
                         .iter()
                         .map(|&w| (f64::from(w) * 1000.0).round() / 1000.0)
                         .collect::<Vec<_>>(),
                     "effective_frames": m.effective_frames,
+                    "overlapped_with_align": overlapped,
+                })
+            };
+            let align_json = |backend: String, split: Map<String, Value>, overlapped: bool| {
+                json!({
+                    "levels": params.levels,
+                    "tile_px": params.tile * 2,
+                    "domain": "half-resolution luma",
+                    "backend": backend,
+                    "timings_ms": split,
+                    "overlapped_with_merge": overlapped,
+                })
+            };
+            let merged = if be.aligns_on_cpu(&params, lumas.len()) {
+                // Align on the CPU, one frame at a time, while the GPU merges the frame before
+                // (ADR-0042). `align` is the CPU time aligning; `merge` the rest of the wall time
+                // (sharpness weights, the merge not hidden behind align, the read-back).
+                let t = Instant::now();
+                let aligner = Aligner::new(&lumas[r], &params);
+                let zero = aligner.zero();
+                let sharpness = SharpnessRef::new(&lumas[r], &zero, &mparams);
+                // Each luma is freed once its frame is aligned and weighted.
+                let mut lumas: Vec<Option<_>> = lumas.into_iter().map(Some).collect();
+                lumas[r] = None;
+                let mut sharp = vec![Vec::new(); burst.len()];
+                let mut align_ms = 0.0;
+                let m = be.merge_streamed(
+                    burst,
+                    r,
+                    &mut |i| {
+                        let (o, w) = if i == r {
+                            (zero.clone(), vec![1.0; zero.offsets.len()])
+                        } else {
+                            let l = lumas[i].take().expect("each frame is asked for once");
+                            let ta = Instant::now();
+                            let o = aligner.align(&l);
+                            align_ms += ta.elapsed().as_secs_f64() * 1e3;
+                            let w = sharpness.weights(&l, &o);
+                            (o, w)
+                        };
+                        sharp[i] = w.clone();
+                        (o, w)
+                    },
+                    &mparams,
+                );
+                let total_ms = t.elapsed().as_secs_f64() * 1e3;
+                rec.push_step(
+                    "align",
+                    align_ms,
+                    align_json("cpu".into(), Map::new(), true),
+                );
+                rec.push_step("merge", total_ms - align_ms, merge_json(&m, &sharp, true));
+                m
+            } else {
+                // The GPU aligns (ADR-0033): the record says so, with the GPU's time split.
+                let offsets: Vec<_> = rec.step("align", || {
+                    let run = be.align(&lumas, r, &params);
+                    let split: Map<String, Value> = run
+                        .timings_ms
+                        .iter()
+                        .map(|&(k, v)| (k.to_string(), json!((v * 10.0).round() / 10.0)))
+                        .collect();
+                    (run.offsets, align_json(run.backend, split, false))
                 });
-                (m, p)
-            });
+                rec.step("merge", || {
+                    let sharp = calotype_merge::sharpness_weights(&lumas, r, &offsets, &mparams);
+                    // Only alignment and the sharpness weights need the lumas; free them before
+                    // merge allocates.
+                    drop(lumas);
+                    let m = be.merge(burst, r, &offsets, &sharp, &mparams);
+                    let p = merge_json(&m, &sharp, false);
+                    (m, p)
+                })
+            };
             rec.frames_merged = burst.len().min(u8::MAX as usize) as u8;
             rec.exposure_ns = burst[r].exposure_ns;
             rec.iso = burst[r].iso;
