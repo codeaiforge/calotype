@@ -540,11 +540,12 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     /**
      * Takes every RAW frame in the ring, with its capture result, and pauses the RAW stream so
      * the preview keeps running while the frames are held. Call [resumeRaw] once they are closed.
+     * At most [limit] frames, the newest (a hot phone takes fewer, ADR-0039); the rest are closed.
      */
-    fun takeFrames(): TakenFrames = takeFramesFrom(null)
+    fun takeFrames(limit: Int = Int.MAX_VALUE): TakenFrames = takeFramesFrom(null, limit)
 
     /** [takeFrames]; with [fromNs], a manual sequence's frames: those started from then on. */
-    private fun takeFramesFrom(fromNs: Long?): TakenFrames {
+    private fun takeFramesFrom(fromNs: Long?, limit: Int = Int.MAX_VALUE): TakenFrames {
         val all = frames.takeAll()
         val found = synchronized(recentResults) { all.map { recentResults[it.timestamp] } }
         // A frame without its capture result has no exposure, levels or noise model: merging it
@@ -552,7 +553,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         // Frames left in the ring from before a pause can be seconds old (measured: 7.2-7.5 s): a
         // burst is the moment of the shutter, so only frames within MAX_BURST_SPAN_NS of the newest
         // count; a manual sequence keeps its own frames, however long it ran ([framesToKeep]).
-        val keep = framesToKeep(all.map { it.timestamp }, found.map { it != null }, fromNs, MAX_BURST_SPAN_NS)
+        val keep = framesToKeep(all.map { it.timestamp }, found.map { it != null }, fromNs, MAX_BURST_SPAN_NS).takeLast(limit)
         all.indices.minus(keep.toSet()).forEach { all[it].close() }
         if (keep.size < all.size) Log.w(TAG, "${all.size - keep.size} RAW frames left out (too old, or no capture result)")
         val images = keep.map { all[it] }

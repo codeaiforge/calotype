@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+<!-- Figma: icon/thermometer (node 7:100), 22×22. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="22dp"
+    android:height="22dp"
+    android:viewportWidth="22"
+    android:viewportHeight="22">
+    <path android:pathData="M12.8333 13.5667V3.66667C12.8333 3.18044 12.6402 2.71412 12.2964 2.3703C11.9525 2.02649 11.4862 1.83333 11 1.83333C10.5138 1.83333 10.0475 2.02649 9.70364 2.3703C9.35982 2.71412 9.16667 3.18044 9.16667 3.66667V13.5667C8.46765 13.9702 7.92133 14.5932 7.61244 15.3389C7.30355 16.0846 7.24936 16.9114 7.45827 17.6911C7.66718 18.4708 8.12751 19.1597 8.76788 19.6511C9.40824 20.1424 10.1928 20.4088 11 20.4088C11.8072 20.4088 12.5918 20.1424 13.2321 19.6511C13.8725 19.1597 14.3328 18.4708 14.5417 17.6911C14.7506 16.9114 14.6964 16.0846 14.3876 15.3389C14.0787 14.5932 13.5324 13.9702 12.8333 13.5667Z" android:strokeWidth="1.83333" android:strokeColor="#FDBA74" android:strokeLineCap="round" android:strokeLineJoin="round" />
+</vector>

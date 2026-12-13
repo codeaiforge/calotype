@@ -51,6 +51,7 @@ import com.codeaiforge.calotype.pages.viewfinder.ui.AspectMask
 import com.codeaiforge.calotype.pages.viewfinder.ui.CANCEL_CAPTION
 import com.codeaiforge.calotype.pages.viewfinder.ui.PhotoOptions
 import com.codeaiforge.calotype.pages.viewfinder.ui.SelfTimerOverlay
+import com.codeaiforge.calotype.pages.viewfinder.ui.SystemAlerts
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
@@ -97,7 +98,6 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val countdown by timer.remaining.collectAsStateWithLifecycle()
     val counting by timer.running.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
-
     val state by camera.state.collectAsStateWithLifecycle()
     LaunchedEffect(state) { if (state == CameraState.InUse) onCameraBusy() } // Figma screen 36
     val facing by camera.facing.collectAsStateWithLifecycle()
@@ -148,6 +148,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         }
     }
     PhotoOptions(choices, selected, onOpenSettings)
+    SystemAlerts((captureStatus as? CaptureStatus.Saved)?.photo)
 }
 
 /**

@@ -38,7 +38,10 @@ import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
 import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.gl.rgbImage
+import com.codeaiforge.calotype.shared.hardware.FULL_FRAMES
 import com.codeaiforge.calotype.shared.hardware.HardwareProbe
+import com.codeaiforge.calotype.shared.hardware.framesForThermalStatus
+import com.codeaiforge.calotype.shared.hardware.thermalStatus
 import com.codeaiforge.calotype.shared.lib.GeoFix
 import com.codeaiforge.calotype.shared.ml.FrameModels
 import com.codeaiforge.calotype.shared.nativebridge.CalotypeCore
@@ -144,6 +147,14 @@ sealed interface CaptureStatus {
 
 private const val MS_PER_S = 1000.0
 
+/** The most frames a shot may use now: fewer when the phone is hot (ADR-0039). The status is in the record's thermal reading. */
+private fun frameCap(context: Context): Int {
+    val status = thermalStatus(context)
+    val cap = framesForThermalStatus(status)
+    if (cap < FULL_FRAMES) Log.i(TAG, "capture: thermal status $status, at most $cap frames")
+    return cap
+}
+
 /**
  * Shutter → photo (overview §5.3). [capture] returns as soon as the RAW frames are taken from the
  * ring ("ready for the next shot"); copying, developing and saving run in the background, one
@@ -207,7 +218,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         if (holding || !gate.fits(pending.get())) return false
         val start = SystemClock.elapsedRealtimeNanos()
         val plan = planExposure(camera, EXPOSURE_AFTER_PRESS)
-        if (plan?.afterPress != true) return take(camera.takeFrames(), plan, start)
+        if (plan?.afterPress != true) return take(camera.takeFrames(frameCap(appContext)), plan, start)
         // Dim and steady (#97): the planned frames after the press, "Hold still" meanwhile, then
         // developed as usual (the same merge fallback, #83).
         holding = true
