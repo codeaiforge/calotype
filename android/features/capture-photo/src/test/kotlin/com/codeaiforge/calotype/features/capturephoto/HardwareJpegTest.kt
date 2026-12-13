@@ -2,12 +2,15 @@
 package com.codeaiforge.calotype.features.capturephoto
 
 import com.codeaiforge.calotype.features.capturephoto.config.HARDWARE_JPEG
+import com.codeaiforge.calotype.features.capturephoto.lib.declineOnError
 import com.codeaiforge.calotype.features.capturephoto.lib.fidelity
 import com.codeaiforge.calotype.features.capturephoto.lib.hardwareJpegOn
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import uniffi.calotype_ffi.JpegOutcome
 
 /** #112: the camera's JPEG encoder stays off unless asked for, and the comparison's numbers. */
 class HardwareJpegTest {
@@ -42,5 +45,16 @@ class HardwareJpegTest {
         assertEquals(1.0, f.meanError, 1e-9)
         assertEquals(10 * kotlin.math.log10(255.0 * 255.0 / 6.0), f.psnrDb, 1e-9)
         assertEquals("PSNR 40.35 dB, max error 6, mean error 1.000", f.toString())
+    }
+
+    @Test
+    fun camera_side_errors_decline_instead_of_reaching_the_core() {
+        val ok = JpegOutcome.Declined("size")
+        assertSame(ok, declineOnError { ok })
+        val failed = declineOnError { throw IllegalArgumentException("bad planes") }
+        assertEquals(JpegOutcome.Declined("camera encoder error: IllegalArgumentException: bad planes"), failed)
+        val interrupted = declineOnError { throw InterruptedException("stop") }
+        assertTrue(interrupted is JpegOutcome.Declined)
+        assertTrue("the interrupt is kept", Thread.interrupted())
     }
 }

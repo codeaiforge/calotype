@@ -42,6 +42,12 @@ encoder working.
   JPEG_ORIENTATION 0, no thumbnail. Tone map, colour and the other ISP controls do not apply to YUV
   reprocessing (Camera2: only `jpeg.*`, noise reduction, edge and the effective exposure factor do),
   so nothing else is set. The caller waits up to 3 s; a capture failure or a timeout declines.
+  Answers are matched to their request by that result's sensor timestamp (the JPEG's timestamp,
+  the request's tag for a failure); a late JPEG or failure of a timed-out request is dropped, and
+  each request needs a newer result than the last. Filling the input image through submitting the
+  request holds one lock that closing the writer also takes, so an image is never filled after
+  its writer closed. Input images the camera has not released yet are counted; with both out, the
+  photo declines instead of blocking in `dequeueInputImage`.
 - **Plane layout.** `writeYuv420` fills the camera's input image whatever its layout: planar, or
   NV12/NV21 (U and V buffers one byte apart, detected by writing a test byte), whole rows at a time.
 - **Off until measured.** `HARDWARE_JPEG` (features/capture-photo config) is false. A debug build

@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -110,5 +111,42 @@ class JpegReprocessingTest {
         writeYuv420(yuv(), PlaneTarget(ByteBuffer.allocate(12), 4, 1), u, v)
         assertArrayEquals(bytes(100, 0, 101, 0, 102, 0, 103, 0), u.buffer.array())
         assertArrayEquals(bytes(200, 0, 201, 0, 202, 0, 203, 0), v.buffer.array())
+    }
+
+    @Test
+    fun only_the_awaited_requests_answer_is_taken() {
+        val answers = ReprocessAnswers()
+        val late = CameraJpeg.Encoded(bytes(1), "camera")
+        // Nothing awaited: a stray JPEG is dropped.
+        assertFalse(answers.offer(10, late))
+        answers.expect(20)
+        // The timed-out request 10's JPEG and a late failure of it arrive while 20 is awaited.
+        assertFalse(answers.offer(10, late))
+        assertFalse(answers.offer(10, CameraJpeg.Declined("failed")))
+        assertNull("nothing for 20 yet", answers.await(1))
+        val mine = CameraJpeg.Encoded(bytes(2), "camera")
+        assertTrue(answers.offer(20, mine))
+        assertFalse("only the first answer counts", answers.offer(20, CameraJpeg.Declined("failed")))
+        assertSame(mine, answers.await(1))
+        answers.expect(null)
+        assertFalse(answers.offer(20, mine))
+    }
+
+    @Test
+    fun an_answer_from_another_thread_wakes_the_wait() {
+        val answers = ReprocessAnswers()
+        answers.expect(5)
+        val jpeg = CameraJpeg.Encoded(bytes(3), "camera")
+        Thread { answers.offer(5, jpeg) }.start()
+        assertSame(jpeg, answers.await(5_000))
+    }
+
+    @Test
+    fun a_request_needs_a_newer_result_and_a_free_input_image() {
+        assertNull(submitRefusal(open = true, key = 2, lastKey = 1, inFlight = 1))
+        assertEquals("camera closed", submitRefusal(open = false, key = 2, lastKey = 1, inFlight = 0))
+        assertEquals("the capture result has no timestamp", submitRefusal(open = true, key = null, lastKey = 1, inFlight = 0))
+        assertEquals("no new capture result since the last request", submitRefusal(open = true, key = 1, lastKey = 1, inFlight = 0))
+        assertEquals("the camera still holds earlier input images", submitRefusal(open = true, key = 2, lastKey = 1, inFlight = 2))
     }
 }

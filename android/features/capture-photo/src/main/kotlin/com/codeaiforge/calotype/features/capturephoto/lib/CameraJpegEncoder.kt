@@ -52,9 +52,10 @@ internal fun cameraJpegEncoder(camera: CameraController, filesDir: File, debug: 
 internal class CameraJpegEncoder(private val camera: CameraController, private val compareDir: File?) : JpegEncoder {
     override fun declines(width: UInt, height: UInt): String? = camera.jpegDeclines(width.toInt(), height.toInt())
 
-    override fun encode(image: YuvImage, quality: UByte): JpegOutcome {
+    /** Never throws into the core (a throw would fail the develop): any error declines. */
+    override fun encode(image: YuvImage, quality: UByte): JpegOutcome = declineOnError {
         val yuv = Yuv420(image.width.toInt(), image.height.toInt(), image.y, image.u, image.v)
-        return when (val r = camera.encodeJpeg(yuv, quality.toInt())) {
+        when (val r = camera.encodeJpeg(yuv, quality.toInt())) {
             is CameraJpeg.Encoded -> JpegOutcome.Encoded(r.jpeg, r.encoder)
             is CameraJpeg.Declined -> JpegOutcome.Declined(r.reason).also { Log.i(TAG, "camera declined: ${r.reason}") }
         }
@@ -95,6 +96,22 @@ internal class CameraJpegEncoder(private val camera: CameraController, private v
     private companion object {
         val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     }
+}
+
+/**
+ * [block]'s outcome, or Declined with the error when it throws; an interrupt is declined too and
+ * the thread's interrupt flag set again, so the caller still sees it.
+ */
+internal fun declineOnError(block: () -> JpegOutcome): JpegOutcome = try {
+    block()
+} catch (e: InterruptedException) {
+    Thread.currentThread().interrupt()
+    JpegOutcome.Declined("interrupted: ${e.message}")
+} catch (
+    // Whatever the camera side throws must not reach the core: the photo falls back to software.
+    @Suppress("TooGenericExceptionCaught") e: Exception
+) {
+    JpegOutcome.Declined("camera encoder error: ${e.javaClass.simpleName}: ${e.message}")
 }
 
 /** How far two decoded images differ over their RGB channels: PSNR in dB (infinite when equal), the largest error, the mean error. */
