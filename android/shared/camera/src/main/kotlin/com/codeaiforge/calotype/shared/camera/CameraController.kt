@@ -105,6 +105,9 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     private val handler = Handler(thread.looper)
     private val executor = Executor { handler.post(it) }
 
+    /** The camera's JPEG encoder through YUV reprocessing, when wanted (#112, ADR-0041). */
+    private val reprocessor = JpegReprocessor(handler)
+
     private val mutableState = MutableStateFlow<CameraState>(CameraState.Closed)
     val state: StateFlow<CameraState> = mutableState.asStateFlow()
 
@@ -510,6 +513,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         object : CameraCaptureSession.CaptureCallback() {
             override fun onCaptureCompleted(session: CameraCaptureSession, request: CaptureRequest, result: TotalCaptureResult) {
                 result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { synchronized(recentResults) { recentResults[it] = result } }
+                reprocessor.result(session, result)
                 result.get(CaptureResult.SCALER_CROP_REGION)?.let { lastCrop = Region(it.left, it.top, it.right, it.bottom) }
             }
         }
@@ -806,7 +810,28 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
     }
     private var opening = false
 
-    private fun configure(camera: CameraDevice, withRaw: Boolean) {
+    /**
+     * Adds (or drops) the reprocessable input and JPEG output that let [encodeJpeg] use the
+     * camera's JPEG encoder (#112, ADR-0041). Off by default; an open camera is reconfigured.
+     */
+    fun useJpegReprocessing(on: Boolean) {
+        if (reprocessor.wanted == on) return
+        reprocessor.wanted = on
+        handler.post { device?.takeIf { session != null }?.let { configure(it, withRaw = rawReader != null) } }
+    }
+
+    /** Why the camera would not encode a [width] × [height] image now, or null if it would. */
+    fun jpegDeclines(width: Int, height: Int): String? = reprocessor.declines(width, height)
+
+    /**
+     * [yuv] encoded by the camera's JPEG encoder at [quality] through YUV reprocessing (noise
+     * reduction and edge enhancement off), or why not; never throws. Blocks up to [timeoutMs]:
+     * call it off the camera and main threads.
+     */
+    fun encodeJpeg(yuv: Yuv420, quality: Int, timeoutMs: Long = REPROCESS_TIMEOUT_MS): CameraJpeg =
+        reprocessor.encode(yuv, quality, timeoutMs)
+
+    private fun configure(camera: CameraDevice, withRaw: Boolean, withReprocess: Boolean = true) {
         session?.close()
         session = null
         finalized = false
@@ -814,6 +839,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         rawReader?.close()
         rawReader = null
         val raw = if (withRaw) rawSize() else null
+        val rawPx = raw?.let { PixelSize(it.width, it.height) }
+        val reprocess = if (withReprocess) reprocessor.prepare(camera.id, characteristics, rawPx) else null
         val reader =
             raw?.let {
                 // Ring capacity + 2: one image arriving, one being evicted.
@@ -824,19 +851,24 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         rawReader = reader
         val previewConfig = OutputConfiguration(previewSize, SurfaceTexture::class.java)
         pendingConfig = previewConfig
-        val outputs = listOfNotNull(previewConfig, reader?.let { OutputConfiguration(it.surface) })
+        val outputs = listOfNotNull(previewConfig, reader?.let { OutputConfiguration(it.surface) }, reprocess?.output)
         val callback =
             object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(s: CameraCaptureSession) {
-                    mark("session configured (raw=${raw != null})")
+                    mark("session configured (raw=${raw != null}, reprocess=${reprocess != null})")
                     session = s
+                    reprocess?.let { reprocessor.configured(s, camera, it) }
                     attachIfReady(camera)
                 }
 
                 override fun onConfigureFailed(s: CameraCaptureSession) {
                     reader?.close()
                     rawReader = null
-                    if (withRaw) {
+                    if (reprocess != null) {
+                        // Never lose capture to the encoder: the same session without reprocessing.
+                        reprocessor.refused("the camera refused the session with reprocessing")
+                        configure(camera, withRaw, withReprocess = false)
+                    } else if (withRaw) {
                         // Graceful degradation: preview without the RAW ring.
                         Log.w(TAG, "RAW + preview session refused; continuing with preview only")
                         configure(camera, withRaw = false)
@@ -845,11 +877,36 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                     }
                 }
             }
+        val config = SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor, callback)
+        if (reprocess != null) {
+            config.inputConfiguration = reprocess.input
+            if (!combinationSupported(camera, config)) {
+                reprocessor.refused("stream combination with reprocessing not supported")
+                return configure(camera, withRaw, withReprocess = false)
+            }
+        }
         try {
-            camera.createCaptureSession(SessionConfiguration(SessionConfiguration.SESSION_REGULAR, outputs, executor, callback))
+            camera.createCaptureSession(config)
         } catch (e: CameraAccessException) {
             fail("The camera is not available: ${e.reason}.")
         }
+    }
+
+    /**
+     * The camera's own check of a session with reprocessing; when it cannot answer (not
+     * implemented, or the deferred preview output), the session is tried and a refusal falls back.
+     */
+    private fun combinationSupported(camera: CameraDevice, config: SessionConfiguration): Boolean = try {
+        camera.isSessionConfigurationSupported(config)
+    } catch (e: UnsupportedOperationException) {
+        Log.i(TAG, "session check not available: ${e.message}")
+        true
+    } catch (e: IllegalArgumentException) {
+        Log.i(TAG, "session check refused the query: ${e.message}")
+        true
+    } catch (e: CameraAccessException) {
+        Log.w(TAG, "session check failed: ${e.reason}")
+        false
     }
 
     /** Once both the session and the surface exist: finalise the deferred output and stream. */
@@ -921,6 +978,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         frames.clear()
         rawReader?.close()
         rawReader = null
+        reprocessor.close("camera closed")
         // Closing does not free a camera another app holds: InUse stays until it is available.
         mutableState.update { stateAfter(it, CameraEvent.Close) }
     }

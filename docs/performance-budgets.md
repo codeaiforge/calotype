@@ -409,3 +409,10 @@ The `align` record step now names the backend that aligned and, on the GPU, spli
 - `calotype bench --frames 12` and `--frames 3` built for arm64 and run over adb (as in M6.1): the
   CPU and GPU lines come from the same run, the GPU line with its time split.
 - The capability report's `align on the GPU (self-test … px)`.
+
+### The camera's JPEG encoder (#112)
+The `jpeg` step can hand the photo to the camera's hardware encoder through YUV reprocessing
+([ADR-0041](adr/0041-hardware-jpeg-through-yuv-reprocessing.md)); off until measured. Its time is
+the record's `jpeg` → `hardware.yuv_ms` (RGBA → YUV in the core) + `hardware.encoder_ms` (FFI copy,
+input image, reprocess request, JPEG back), against ~230 ms for `AndroidBitmap_compress` after #93.
+Method and results: [tests/hardware-jpeg.md](tests/hardware-jpeg.md).

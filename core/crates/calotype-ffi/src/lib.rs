@@ -12,6 +12,9 @@ use calotype_image::{Cfa, Plane, RawFrame};
 use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, PixelFormat, Pixels, Settings};
 use std::sync::Arc;
 
+mod hardware_jpeg;
+pub use hardware_jpeg::{JpegEncoder, JpegOutcome, YuvImage};
+
 #[derive(Debug, thiserror::Error, uniffi::Error)]
 pub enum FfiError {
     #[error("invalid input: {msg}")]
@@ -387,6 +390,7 @@ fn develop_frames(
         max_side,
         aspect,
         Measured::default(),
+        None,
     )
 }
 
@@ -406,7 +410,9 @@ impl<'a> Burst<'a> {
     }
 }
 
-/// [`develop_frames`] with the models' findings asked for after merge.
+/// [`develop_frames`] with the models' findings asked for after merge; a full-size photo goes
+/// through `hardware` when given (#112), the software encoder otherwise or if it declines.
+#[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
 fn develop_frames_late(
     burst: Burst<'_>,
     aux: impl FnOnce() -> Result<AuxInputs, FfiError>,
@@ -415,6 +421,7 @@ fn develop_frames_late(
     max_side: Option<u32>,
     aspect: Option<PhotoAspect>,
     measured: Measured,
+    hardware: Option<Arc<dyn JpegEncoder>>,
 ) -> Result<DevelopResult, FfiError> {
     let entered = std::time::Instant::now();
     let settings = Settings {
@@ -470,7 +477,34 @@ fn develop_frames_late(
         Pixels::Rgb16(img) if factor > 1 => Pixels::Rgb16(box_downscale(img, factor)),
         _ => dev.image,
     };
-    let (jpeg, encoder, w, h) = encode_jpeg(&image, JPEG_QUALITY)?;
+    // The camera's encoder when the app gives one (#112, ADR-0041); the record names which one
+    // made the photo, and why the camera's did not when it declined.
+    let mut hw_params = serde_json::Map::new();
+    let hardware = hardware.filter(|_| max_side.is_none());
+    let hw = hardware.as_deref().map(|encoder| {
+        let rgba = rgba_pixels(&image);
+        let (w, h) = (image.width(), image.height());
+        hardware_jpeg::encode(encoder, &rgba, w, h, JPEG_QUALITY, &mut hw_params)
+    });
+    let (jpeg, encoder, w, h, hw_bits) = match hw {
+        Some(Ok((bits, name))) => {
+            let (w, h) = (image.width() as u32, image.height() as u32);
+            (
+                bits.clone(),
+                std::borrow::Cow::Owned(name),
+                w,
+                h,
+                Some(bits),
+            )
+        }
+        other => {
+            if let Some(Err(reason)) = other {
+                hw_params.insert("declined".into(), reason.into());
+            }
+            let (j, e, w, h) = encode_jpeg(&image, JPEG_QUALITY)?;
+            (j, std::borrow::Cow::Borrowed(e), w, h, None)
+        }
+    };
     // The pixels are in the sensor's orientation; the tag turns them upright (the record's
     // "orient" step). It is written before the place and the Content Credentials, so the
     // signature covers it.
@@ -511,6 +545,9 @@ fn develop_frames_late(
     params.insert("downscale_factor".into(), factor.into());
     params.insert("exif_orientation".into(), orientation.into());
     params.insert("ultra_hdr".into(), ultra_hdr);
+    if hardware.is_some() {
+        params.insert("hardware".into(), hw_params.into());
+    }
     dev.record.steps.push(calotype_pipeline::Step {
         name: "jpeg".into(),
         params,
@@ -518,12 +555,23 @@ fn develop_frames_late(
     });
     let record_json =
         serde_json::to_string(&dev.record).map_err(|e| FfiError::Develop { msg: e.to_string() })?;
+    let core_ms = entered.elapsed().as_secs_f64() * 1e3;
+    // Debug comparison (docs/tests/hardware-jpeg.md): the same pixels through the software
+    // encoder too, after the record is written, so its time is not the photo's.
+    if let (Some(encoder), Some(bits)) = (hardware.as_deref(), hw_bits)
+        && encoder.compare()
+    {
+        let started = std::time::Instant::now();
+        if let Ok((software, _, _, _)) = encode_jpeg(&image, JPEG_QUALITY) {
+            encoder.compared(bits, software, started.elapsed().as_secs_f64() * 1e3);
+        }
+    }
     Ok(DevelopResult {
         width: w,
         height: h,
         jpeg,
         record_json,
-        core_ms: entered.elapsed().as_secs_f64() * 1e3,
+        core_ms,
     })
 }
 
@@ -576,10 +624,7 @@ fn encode_jpeg(img: &Pixels, quality: u8) -> Result<(Vec<u8>, &'static str, u32,
     let (w, h) = (img.width(), img.height());
     #[cfg(target_os = "android")]
     {
-        let rgba = match img {
-            Pixels::Rgba8(p) => std::borrow::Cow::Borrowed(&p.data),
-            _ => std::borrow::Cow::Owned(rgba8(img)),
-        };
+        let rgba = rgba_pixels(img);
         if let Some(j) = android_jpeg::encode(rgba.as_flattened(), w, h, quality) {
             return Ok((
                 j,
@@ -602,8 +647,15 @@ fn encode_jpeg(img: &Pixels, quality: u8) -> Result<(Vec<u8>, &'static str, u32,
     Ok((jpeg, "image crate", w as u32, h as u32))
 }
 
+/// The photo's 8-bit RGBA pixels: as the pipeline wrote them (Android) or converted.
+fn rgba_pixels(img: &Pixels) -> std::borrow::Cow<'_, [[u8; 4]]> {
+    match img {
+        Pixels::Rgba8(p) => std::borrow::Cow::Borrowed(&p.data),
+        _ => std::borrow::Cow::Owned(rgba8(img)),
+    }
+}
+
 /// 8-bit RGBA pixels of a photo developed in another format (a downscaled one).
-#[cfg(target_os = "android")]
 fn rgba8(img: &Pixels) -> Vec<[u8; 4]> {
     img.to_rgb8_bytes()
         .as_chunks::<3>()
@@ -708,7 +760,8 @@ impl CopiedFrames {
     /// `aspect` crops the upright photo to the user's shape (#73); None keeps the sensor's.
     /// `thermal` is the phone's thermal state, written into the record as is (#109).
     /// `exposure` is the burst's exposure plan (#97), recorded as is.
-    #[uniffi::method(default(aspect = None, thermal = None, exposure = None))]
+    /// `jpeg` is the camera's encoder (#112, ADR-0041); None, or a refusal, encodes in software.
+    #[uniffi::method(default(aspect = None, thermal = None, exposure = None, jpeg = None))]
     #[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
     pub fn develop(
         &self,
@@ -719,6 +772,7 @@ impl CopiedFrames {
         aspect: Option<PhotoAspect>,
         thermal: Option<ThermalReading>,
         exposure: Option<BurstExposurePlan>,
+        jpeg: Option<Arc<dyn JpegEncoder>>,
     ) -> Result<DevelopResult, FfiError> {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
@@ -733,14 +787,15 @@ impl CopiedFrames {
             None,
             aspect,
             Measured { thermal, exposure },
+            jpeg,
         )
     }
 
     /// When [`Self::develop`] failed with `reason` (#83, ADR-0037): the sharpest frame developed
     /// on its own, full size, so the shot still gives a photo. Without the models' findings (they
     /// may be what failed); the record's "merge_fallback" step says why it was not merged.
-    /// `exposure` is the burst's exposure plan (#97), recorded as is.
-    #[uniffi::method(default(aspect = None, thermal = None, exposure = None))]
+    /// `exposure` is the burst's exposure plan (#97), recorded as is; `jpeg` as in [`Self::develop`].
+    #[uniffi::method(default(aspect = None, thermal = None, exposure = None, jpeg = None))]
     #[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
     pub fn develop_fallback(
         &self,
@@ -751,6 +806,7 @@ impl CopiedFrames {
         aspect: Option<PhotoAspect>,
         thermal: Option<ThermalReading>,
         exposure: Option<BurstExposurePlan>,
+        jpeg: Option<Arc<dyn JpegEncoder>>,
     ) -> Result<DevelopResult, FfiError> {
         let aux = AuxInputs {
             lens: lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 }),
@@ -767,6 +823,7 @@ impl CopiedFrames {
             None,
             aspect,
             Measured { thermal, exposure },
+            jpeg,
         )
     }
 
@@ -1336,13 +1393,13 @@ mod tests {
         frames.extend(synth::burst(&Waves::new(2), &spec(128)).0);
         let copied = CopiedFrames { frames };
         let err = copied
-            .develop(0, ready(None), None, 1.0, None, None, None)
+            .develop(0, ready(None), None, 1.0, None, None, None, None)
             .err();
         let Some(FfiError::Develop { msg }) = err else {
             panic!("mismatched frames must not develop together")
         };
         let r = copied
-            .develop_fallback(msg.clone(), 0, None, 1.0, None, None, None)
+            .develop_fallback(msg.clone(), 0, None, 1.0, None, None, None, None)
             .unwrap();
         assert_eq!(&r.jpeg[..2], &[0xFF, 0xD8]);
         let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
@@ -1418,7 +1475,16 @@ mod tests {
         };
         let rec: serde_json::Value = serde_json::from_str(
             &copied
-                .develop(90, ready(Some(ml.clone())), None, 1.0, None, None, None)
+                .develop(
+                    90,
+                    ready(Some(ml.clone())),
+                    None,
+                    1.0,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
                 .unwrap()
                 .record_json,
         )
@@ -1461,6 +1527,7 @@ mod tests {
                         iso_min: 50,
                         exposure_max_ns: 16_000_000_000,
                     })),
+                    None,
                 )
                 .unwrap()
                 .record_json,
@@ -1496,7 +1563,7 @@ mod tests {
         };
         assert!(
             copied
-                .develop(90, ready(Some(bad)), None, 1.0, None, None, None)
+                .develop(90, ready(Some(bad)), None, 1.0, None, None, None, None)
                 .is_err()
         );
         let b = copied.develop_single(1, 90, 1.0, 40, None).unwrap();
@@ -1506,10 +1573,10 @@ mod tests {
         assert!(copied.develop_single(3, 90, 1.0, 40, None).is_err());
         // Zoom: the JPEG is the centre crop at its own size, and the record says so.
         let full = copied
-            .develop(90, ready(None), None, 1.0, None, None, None)
+            .develop(90, ready(None), None, 1.0, None, None, None, None)
             .unwrap();
         let zoomed = copied
-            .develop(90, ready(None), None, 2.0, None, None, None)
+            .develop(90, ready(None), None, 2.0, None, None, None, None)
             .unwrap();
         assert_eq!(
             (zoomed.width * 2, zoomed.height * 2),
@@ -1530,7 +1597,7 @@ mod tests {
         // gets the same shape, so the review's comparison lines up.
         let square = Some(PhotoAspect { long: 1, short: 1 });
         let sq = copied
-            .develop(90, ready(None), None, 1.0, square, None, None)
+            .develop(90, ready(None), None, 1.0, square, None, None, None)
             .unwrap();
         assert_eq!((sq.width, sq.height), (64, 64));
         let rec: serde_json::Value = serde_json::from_str(&sq.record_json).unwrap();
@@ -1547,7 +1614,7 @@ mod tests {
         let bad_shape = Some(PhotoAspect { long: 0, short: 9 });
         assert!(
             copied
-                .develop(90, ready(None), None, 1.0, bad_shape, None, None)
+                .develop(90, ready(None), None, 1.0, bad_shape, None, None, None)
                 .is_err()
         );
     }
@@ -1605,6 +1672,174 @@ mod tests {
         let before =
             develop_frames(&frames, &AuxInputs::default(), 90, 1.0, Some(40), None).unwrap();
         assert_eq!(calotype_finish::ultra_hdr::gain_map_of(&before.jpeg), None);
+    }
+
+    /// A stand-in for the camera's encoder: a grey JPEG of the Y plane behind a camera-style
+    /// EXIF segment, or a refusal, or bytes that are not a JPEG.
+    struct FakeCamera {
+        answer: &'static str,
+        compare: bool,
+        seen: std::sync::Mutex<Vec<(u32, u32, usize, usize)>>,
+        compared: std::sync::Mutex<Option<(Vec<u8>, Vec<u8>)>>,
+    }
+
+    impl FakeCamera {
+        fn new(answer: &'static str, compare: bool) -> Arc<Self> {
+            Arc::new(Self {
+                answer,
+                compare,
+                seen: Default::default(),
+                compared: Default::default(),
+            })
+        }
+    }
+
+    impl JpegEncoder for FakeCamera {
+        fn declines(&self, width: u32, _height: u32) -> Option<String> {
+            (self.answer == "too small" || width < 8).then(|| "size".to_string())
+        }
+
+        fn encode(&self, image: YuvImage, quality: u8) -> JpegOutcome {
+            assert_eq!(quality, JPEG_QUALITY);
+            self.seen.lock().unwrap().push((
+                image.width,
+                image.height,
+                image.u.len(),
+                image.v.len(),
+            ));
+            match self.answer {
+                "decline" => JpegOutcome::Declined {
+                    reason: "camera closed".into(),
+                },
+                "garbage" => JpegOutcome::Encoded {
+                    jpeg: vec![1, 2, 3],
+                    encoder: "fake".into(),
+                },
+                _ => {
+                    let grey =
+                        image::GrayImage::from_raw(image.width, image.height, image.y).unwrap();
+                    let mut bits = Vec::new();
+                    grey.write_to(
+                        &mut std::io::Cursor::new(&mut bits),
+                        image::ImageFormat::Jpeg,
+                    )
+                    .unwrap();
+                    let mut jpeg = vec![0xFF, 0xD8, 0xFF, 0xE1, 0x00, 0x08];
+                    jpeg.extend_from_slice(b"CAMERA");
+                    jpeg.extend_from_slice(&bits[2..]);
+                    JpegOutcome::Encoded {
+                        jpeg,
+                        encoder: "fake camera".into(),
+                    }
+                }
+            }
+        }
+
+        fn compare(&self) -> bool {
+            self.compare
+        }
+
+        fn compared(&self, hardware: Vec<u8>, software: Vec<u8>, _software_ms: f64) {
+            *self.compared.lock().unwrap() = Some((hardware, software));
+        }
+    }
+
+    /// The lamp-lit burst of [`a_photo_with_highlights_carries_a_gain_map`].
+    fn lamp_burst() -> Vec<RawFrame> {
+        let spec = BurstSpec {
+            width: 96,
+            height: 64,
+            frames: 3,
+            cfa: Cfa::Rggb,
+            max_shift: 2.0,
+            exposure: 0.9,
+            noise: [0.002, 0.0004],
+            seed: 5,
+            moving_square: false,
+        };
+        let (mut frames, _) = synth::burst(&Waves::new(2), &spec);
+        for f in &mut frames {
+            for y in 20..26 {
+                f.data.data[y * 96 + 40..][..6].fill(f.white as u16);
+            }
+        }
+        frames
+    }
+
+    fn develop_with(frames: &[RawFrame], camera: Arc<FakeCamera>) -> DevelopResult {
+        develop_frames_late(
+            Burst::together(frames),
+            || Ok(AuxInputs::default()),
+            90,
+            1.0,
+            None,
+            None,
+            Measured::default(),
+            Some(camera),
+        )
+        .unwrap()
+    }
+
+    fn jpeg_step(r: &DevelopResult) -> serde_json::Value {
+        let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
+        rec["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["name"] == "jpeg")
+            .unwrap()["params"]
+            .clone()
+    }
+
+    /// The camera's JPEG (#112) goes into the same container as the software one: its own EXIF
+    /// dropped, the orientation tag and the Ultra HDR gain map added; the record names it.
+    #[test]
+    fn the_camera_encoder_makes_the_same_ultra_hdr_container() {
+        let frames = lamp_burst();
+        let camera = FakeCamera::new("encode", true);
+        let r = develop_with(&frames, camera.clone());
+        assert_eq!(
+            *camera.seen.lock().unwrap(),
+            vec![(96, 64, 48 * 32, 48 * 32)],
+            "sensor orientation, chroma halved"
+        );
+        assert!(!r.jpeg.windows(6).any(|w| w == b"CAMERA"));
+        assert!(calotype_finish::ultra_hdr::gain_map_of(&r.jpeg).is_some());
+        let shown = decode_jpeg(r.jpeg.clone(), 96).unwrap();
+        assert_eq!((shown.width, shown.height), (64, 96), "upright by its tag");
+        let step = jpeg_step(&r);
+        assert_eq!(step["encoder"], "fake camera");
+        assert!(step["hardware"]["yuv_ms"].as_f64().is_some());
+        assert!(step["hardware"]["encoder_ms"].as_f64().is_some());
+        assert!(step["hardware"].get("declined").is_none());
+        let (hardware, software) = camera.compared.lock().unwrap().clone().unwrap();
+        assert_eq!(hardware[..2], [0xFF, 0xD8]);
+        assert!(image::load_from_memory(&software).is_ok());
+    }
+
+    /// A refusal or a broken answer falls back to the software encoder; the record says why.
+    #[test]
+    fn a_declining_or_broken_camera_encoder_falls_back_to_software() {
+        let frames = lamp_burst();
+        for (answer, reason) in [
+            ("decline", "camera closed"),
+            ("garbage", "the encoder's output is not a JPEG"),
+            ("too small", "size"),
+        ] {
+            let camera = FakeCamera::new(answer, true);
+            let r = develop_with(&frames, camera.clone());
+            let step = jpeg_step(&r);
+            assert_ne!(step["encoder"], "fake camera");
+            assert_eq!(step["hardware"]["declined"], reason);
+            assert!(calotype_finish::ultra_hdr::gain_map_of(&r.jpeg).is_some());
+            assert!(
+                camera.compared.lock().unwrap().is_none(),
+                "nothing to compare"
+            );
+        }
+        // Without an encoder the record has no hardware entry.
+        let r = develop_frames(&frames, &AuxInputs::default(), 90, 1.0, None, None).unwrap();
+        assert!(jpeg_step(&r).get("hardware").is_none());
     }
 
     #[test]

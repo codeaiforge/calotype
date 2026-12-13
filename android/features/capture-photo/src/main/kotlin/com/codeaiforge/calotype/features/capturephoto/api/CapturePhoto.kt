@@ -27,6 +27,7 @@ import com.codeaiforge.calotype.features.capturephoto.config.EXPOSURE_AFTER_PRES
 import com.codeaiforge.calotype.features.capturephoto.lib.NextShotGate
 import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
 import com.codeaiforge.calotype.features.capturephoto.lib.blurLine
+import com.codeaiforge.calotype.features.capturephoto.lib.cameraJpegEncoder
 import com.codeaiforge.calotype.features.capturephoto.lib.developOrKeepOne
 import com.codeaiforge.calotype.features.capturephoto.lib.exposureLine
 import com.codeaiforge.calotype.features.capturephoto.lib.holdStill
@@ -90,11 +91,11 @@ private const val BEFORE_MAX_SIDE = 1600u
 private const val QUICK_SIDE = 208u
 
 /** "normalize 562 ms, align 2159 ms (backend), …" from a ProcessingRecord. */
-/** The mask-guided steps' parameters (white balance, skin tone, sharpening), for on-device checks. */
+/** The mask-guided steps' parameters (white balance, skin tone, sharpening) and the JPEG encoder's, for on-device checks. */
 private fun decisions(record: JSONObject): String {
     val steps = record.getJSONArray("steps")
     return (0 until steps.length()).map(steps::getJSONObject)
-        .filter { it.getString("name") in setOf("white_balance_ccm", "tone_skin", "sharpen") }
+        .filter { it.getString("name") in setOf("white_balance_ccm", "tone_skin", "sharpen", "jpeg") }
         .joinToString("; ") { "${it.getString("name")} ${it.getJSONObject("params")}" }
 }
 
@@ -213,6 +214,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     }
 
     private val debug = appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0
+
+    /** The camera's JPEG encoder (#112, ADR-0041), or null: off by default (config/HardwareJpeg.kt). */
+    private val hardwareJpeg = cameraJpegEncoder(camera, appContext.filesDir, debug)
 
     /** True while frames are being taken after the press; another shutter press waits for it. */
     @Volatile private var holding = false
@@ -353,8 +357,10 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         framing: Framing,
         thermal: ThermalReading
     ): DevelopResult = developOrKeepOne(
-        develop = { frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal, framing.exposure) },
-        fallback = { reason -> frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal, framing.exposure) },
+        develop = { frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal, framing.exposure, hardwareJpeg) },
+        fallback = { reason ->
+            frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal, framing.exposure, hardwareJpeg)
+        },
         failed = { Log.w(TAG, "develop failed; keeping the sharpest frame", it) }
     )
 

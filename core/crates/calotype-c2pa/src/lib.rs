@@ -235,6 +235,38 @@ mod tests {
         assert!(ultra_hdr::gain_map_of(&signed).is_some());
     }
 
+    /// The camera's encoder (#112) gives a bare bitstream: no APP0 or APP1 at all before the
+    /// orientation tag and the gain map go in. Such a file signs and verifies the same way.
+    #[test]
+    fn an_ultra_hdr_jpeg_without_app_segments_verifies() {
+        use calotype_finish::{hdr::GainMap, ultra_hdr};
+        let mut bare = jpeg();
+        assert_eq!(bare[2..4], [0xFF, 0xE0], "the test JPEG starts with JFIF");
+        let app0 = 2 + usize::from(u16::from_be_bytes([bare[4], bare[5]]));
+        bare.drain(2..2 + app0);
+        assert!(image::load_from_memory(&bare).is_ok());
+        let map = GainMap {
+            image: calotype_image::Plane::from_vec(16, 12, vec![[9000; 3]; 192]),
+            max_log2: 1.0,
+        };
+        let gain_map = ultra_hdr::encode_gain_map(&map).unwrap();
+        let file = ultra_hdr::assemble(&bare, &gain_map, map.max_log2).unwrap();
+        let key = Arc::new(TestKey(
+            p256::ecdsa::SigningKey::from_slice(&[7; 32]).unwrap(),
+        ));
+        let cert = certificate(key.as_ref()).unwrap();
+        let signed = sign_jpeg(&file, r#"{"generative":false}"#, &cert, key).unwrap();
+        let reader = Reader::default()
+            .with_stream("image/jpeg", Cursor::new(&signed))
+            .unwrap();
+        assert_eq!(
+            reader.validation_state(),
+            ValidationState::Valid,
+            "{reader}"
+        );
+        assert!(ultra_hdr::gain_map_of(&signed).is_some());
+    }
+
     #[test]
     fn a_key_that_is_not_p256_is_refused() {
         struct Rsa;
