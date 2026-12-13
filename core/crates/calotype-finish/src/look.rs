@@ -199,14 +199,21 @@ fn pixel(p: [u16; 3], detail: f32, skin: f32) -> [u16; 3] {
 /// elsewhere (x86 without FMA, where `mul_add` is a library call) it stays a division.
 #[inline]
 fn unit(v: u16) -> f32 {
-    let v = f32::from(v);
     if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
-        const R: f32 = 1.0 / 65535.0;
-        let q = v * R;
-        (-q).mul_add(65535.0, v).mul_add(R, q)
+        unit_fma(v)
     } else {
-        v / 65535.0
+        f32::from(v) / 65535.0
     }
+}
+
+/// [unit]'s FMA path, always compiled so its exhaustive test runs on every host (`mul_add` is
+/// correctly rounded whether it is an instruction or a library call).
+#[inline]
+fn unit_fma(v: u16) -> f32 {
+    const R: f32 = 1.0 / 65535.0;
+    let v = f32::from(v);
+    let q = v * R;
+    (-q).mul_add(65535.0, v).mul_add(R, q)
 }
 
 #[cfg(test)]
@@ -421,7 +428,11 @@ mod tests {
     #[test]
     fn unit_is_the_division_for_every_16_bit_value() {
         for v in 0..=u16::MAX {
-            assert_eq!(unit(v).to_bits(), (f32::from(v) / 65535.0).to_bits(), "{v}");
+            assert_eq!(
+                unit_fma(v).to_bits(),
+                (f32::from(v) / 65535.0).to_bits(),
+                "{v}"
+            );
         }
     }
 
