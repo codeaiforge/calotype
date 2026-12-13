@@ -23,7 +23,7 @@ import com.codeaiforge.calotype.entities.photo.api.Photo
 import com.codeaiforge.calotype.entities.photo.api.PhotoLibrary
 import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.entities.processingrecord.api.RecordSummary
-import com.codeaiforge.calotype.features.capturephoto.config.EXPOSURE_AFTER_PRESS
+import com.codeaiforge.calotype.features.capturephoto.config.exposureAfterPress
 import com.codeaiforge.calotype.features.capturephoto.lib.NextShotGate
 import com.codeaiforge.calotype.features.capturephoto.lib.PlaceFinder
 import com.codeaiforge.calotype.features.capturephoto.lib.blurLine
@@ -229,7 +229,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
     fun capture(): Boolean {
         if (holding || !gate.fits(pending.get())) return false
         val start = SystemClock.elapsedRealtimeNanos()
-        val plan = planExposure(camera, EXPOSURE_AFTER_PRESS)
+        val plan = planExposure(camera, exposureAfterPress(appContext))
         if (plan?.afterPress != true) return take(camera.takeFrames(frameCap(appContext)), plan, start)
         // Dim and steady (#97): the planned frames after the press, "Hold still" meanwhile, then
         // developed as usual (the same merge fallback, #83).

@@ -1,13 +1,24 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.features.capturephoto.config
 
+import android.content.Context
+import android.content.pm.ApplicationInfo
+import java.io.File
+
 /**
- * A/B switch for the frames' exposure rule (#97, ADR-0035). On: when the rule picks frames longer
- * than the preview's (dim and steady only), they are taken after the press ("Hold still"). Off:
- * every burst comes from the ring at the camera's own exposure; the rule's choice is still
- * logged and recorded, marked as switched off, so the two can be compared on the phone.
+ * Switch for the frames' exposure rule (#97, ADR-0035). On: when the rule picks frames longer than
+ * the preview's (dim and steady only), they are taken after the press ("Hold still"). Off: every
+ * burst comes from the ring at the camera's own exposure; the rule's choice is still logged and
+ * recorded, marked as switched off.
  *
- * Off until the OIS share and blur budget are measured on the phone with gyro data
- * (docs/tests/burst-exposure.md, "To do on the Redmi"); a build with it on does that.
+ * On since the phone A/B (docs/tests/burst-exposure.md): less noise, the same detail.
  */
-internal const val EXPOSURE_AFTER_PRESS = false
+internal const val EXPOSURE_AFTER_PRESS = true
+
+/**
+ * The switch for one shot. Debug builds turn it off while `files/after-press-off` exists
+ * (`adb shell run-as <package> touch files/after-press-off`), so an A/B run can alternate shot by
+ * shot in the same light and framing without reinstalling.
+ */
+internal fun exposureAfterPress(context: Context): Boolean = EXPOSURE_AFTER_PRESS &&
+    !(context.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 && File(context.filesDir, "after-press-off").exists())

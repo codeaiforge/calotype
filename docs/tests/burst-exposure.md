@@ -130,14 +130,35 @@ adb logcat -s CalotypeExposure CalotypeBlur
 burst source=after_press motion=2.20deg/s ois=on ae=70.0ms/ISO6000 chosen=141.0ms/ISO2980 frames=12 blur_px=6.0 noise=0.70 rule=dim, steady: longest frames the motion allows
 ```
 
-To do on the Redmi (coordinator):
+## On the phone: alternating A/B (2026-12-13)
 
-1. Same dim scene (lamp-lit room, ISO ≥ 3000 in the camera's choice), handheld: 10 shots with
-   `EXPOSURE_AFTER_PRESS = true`, 10 with `false`. Expect `source=after_press` and ~140 ms on most
-   of the first; `source=ring` and "switched off" on the second.
-2. Develop both sets' kept bursts with `calotype develop`; shadow noise and detail per contrast as
-   in sharp-tile-merge.md. Done when shadow noise is lower with the switch on and detail is within
-   the frame-count rule's 0.1 level of noise / 5 % of detail.
-3. From the `CalotypeBlur` lines of the after-press bursts: the predicted blur against sharpness at
-   ~140 ms, to confirm the OIS share (0.4) and whether the press shakes the first frames.
-4. Daylight: 5 shots, expect `source=ring` and the camera's exposure.
+Redmi Note 14 5G, handheld in a lamp-lit room, one subject, 20 shots 13 s apart alternating off,
+on, off, on (debug marker file, no reinstall). A first try, 10 shots then 10, was thrown away:
+the light dropped and the framing moved between the halves, so no comparison held.
+
+- **Switch on, every time**: `source=after_press`, 110–167 ms at ISO 593–1863 against the
+  camera's 50–70 ms at ISO 1648–5775; "dim, steady" (two "dim, moving" picks took 110 and 151 ms).
+- **Method**: each burst developed on the desktop (`calotype develop`); on the photo's half-size
+  luma, residual = luma − 5×5 box blur, in 32 px tiles. Noise: median residual / mean over the
+  15 % flattest tiles. Detail: the residual above that noise over the 15 % most textured tiles.
+  Each "on" photo is compared with the "off" shot just before it.
+
+| Pairs | Noise, on ÷ off | Detail, on ÷ off |
+|---|---|---|
+| All 10 | median **0.68** (0.29–1.13; lower in 9 of 10) | median 1.07 (0.93–1.52) |
+| 7 with the same photo brightness (within 0.01) | median **0.75** (0.40–1.13) | median **0.99** (0.93–1.13) |
+
+The model's 0.60–0.65 (12 frames) is not reached because each after-press burst arrived with
+**10 of 12 frames** ("differs from the plan: got 10 of 12 frames", every time): still to fix.
+
+- **Blur** (`CalotypeBlur`): after-press frames had 7 % below 0.8 of their burst's sharpest frame
+  and none dropped, against 18 % and 2 dropped in the ring bursts. Sharpness is relative within
+  a burst, so this does not give the OIS share directly; it shows the 0.4 share is not too
+  optimistic at these motions (1.3–2.9 deg/s).
+- **Press shake**: the first two frames after the press median 0.95 sharpness, the rest 0.94: none.
+- **Develop on the phone**: 4.4–5.2 s on (10 frames), 4.7–6.1 s off (11–12 frames).
+- **Daylight**: 10 shots on 2026-12-13, `source=ring` at the camera's exposure: the rule stays out of the way.
+
+Result: the switch is on (`EXPOSURE_AFTER_PRESS = true`). Debug builds turn it off per shot while
+`files/after-press-off` exists (`adb shell run-as com.codeaiforge.calotype touch
+files/after-press-off`), for the next A/B.
