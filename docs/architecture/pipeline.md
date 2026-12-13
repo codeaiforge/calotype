@@ -18,7 +18,7 @@ For the stage diagram see [overview §5.4](overview.md#54-processing-pipeline-ru
 | `calotype-gpu` | Compute backends behind one trait | `trait Backend { fn align(..); fn merge(..); ... }`, `WgpuBackend`, `CpuBackend` (Rayon + NEON) |
 | `calotype-pipeline` | Orchestration; writes the `ProcessingRecord` | `develop(burst, aux: AuxInputs, settings) -> Developed { image, record }` |
 | `calotype-ffi` | UniFFI interface for Android | `develop_from_hardware_buffers(...)`, `capabilities() -> GpuReport`, `version()` |
-| `calotype-cli` | Desktop tool | `calotype develop`, `calotype bench`, `calotype compare a.jpg b.jpg --metrics psnr,ssim` |
+| `calotype-cli` | Desktop tool | `calotype develop`, `calotype bench`, `calotype compare a.jpg b.jpg --metrics psnr,ssim`, `calotype verify photo.jpg` (credentials, gain map) |
 
 Dependency direction: `calotype-image` ← `calotype-dng`, `calotype-align`, `calotype-merge`, `calotype-finish` ← `calotype-gpu` ← `calotype-pipeline` ← `calotype-cli`, `calotype-ffi`.
 No crate depends on a crate to its right.

@@ -15,6 +15,7 @@ calotype-align = { workspace = true }
 calotype-finish = { workspace = true }
 calotype-merge = { workspace = true }
 calotype-gpu = { workspace = true }
+calotype-c2pa = { workspace = true }
 anyhow = { workspace = true }
 clap = { workspace = true }
 image = { workspace = true }

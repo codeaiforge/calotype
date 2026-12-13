@@ -143,6 +143,16 @@ pub fn sign_jpeg(
     Ok(out.into_inner())
 }
 
+/// Reads `jpeg`'s manifest: the validation state (`Valid` for our self-signed key, `Trusted` only
+/// once it chains to a trust list) and the carried ProcessingRecord, if any.
+pub fn verify(jpeg: &[u8]) -> Result<(c2pa::ValidationState, Option<serde_json::Value>), Error> {
+    let reader = c2pa::Reader::default().with_stream("image/jpeg", Cursor::new(jpeg))?;
+    let record = reader
+        .active_manifest()
+        .and_then(|m| m.find_assertion(RECORD_LABEL).ok());
+    Ok((reader.validation_state(), record))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,14 +230,9 @@ mod tests {
         ));
         let cert = certificate(key.as_ref()).unwrap();
         let signed = sign_jpeg(&file, r#"{"generative":false}"#, &cert, key).unwrap();
-        let reader = Reader::default()
-            .with_stream("image/jpeg", Cursor::new(&signed))
-            .unwrap();
-        assert_eq!(
-            reader.validation_state(),
-            ValidationState::Valid,
-            "{reader}"
-        );
+        let (state, record) = verify(&signed).unwrap();
+        assert_eq!(state, ValidationState::Valid);
+        assert_eq!(record.unwrap()["generative"], false);
         assert_eq!(
             ultra_hdr::gain_map_of(&signed),
             ultra_hdr::gain_map_of(&file)

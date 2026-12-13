@@ -356,9 +356,15 @@ builds), with and without the map (`CALOTYPE_NO_HDR=1`):
 | Without | 233 ms | — | — | 8.40 MB (desktop q95) |
 | With | 244 ms | 1.3 ms | 8.0 ms (1000 × 750 grey, q85) | +28.8 KB (+0.34 %), max boost 1.46× |
 
-The SDR pixels are identical (same pixel hash). Expected on the phone: encode +4–5 %, the gain map
-JPEG (image crate, in the `jpeg` step) some tens of ms; to be read from the record's `encode`,
-`hdr_gain_map` and `jpeg` steps.
+The SDR pixels are identical (same pixel hash).
+
+On the phone (2026-12-13, 11 indoor shots under a lamp, records' steps, min / median / max):
+`hdr_gain_map` 4.2 / 6.8 / 12.4 ms; `encode` 332 / 355 / 454 ms; `jpeg` (platform encode + gain
+map JPEG + container) 477 / 493 / 556 ms; gain map 17–26 KB (median 24 KB, ~0.2 % of a 12.9 MB
+photo); largest boost 6.5–8× (cap 8×). `calotype verify` on every file: credentials Valid,
+`generative` false, gain map found. Google Photos puts the photo on an extended-range sRGB layer
+(dataspace `0x188a0000`) with desired HDR/SDR ratio 5.0 (`dumpsys SurfaceFlinger`); the same
+file with the gain map cut off gets no HDR layer.
 
 ### Next shot when memory allows (#74)
 While a photo develops, another shot is taken only if the system can spare one develop at the

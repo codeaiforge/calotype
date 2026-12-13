@@ -56,6 +56,8 @@ enum Cmd {
         #[arg(long, default_value = "psnr,ssim", value_delimiter = ',')]
         metrics: Vec<String>,
     },
+    /// Check a photo's Content Credentials and Ultra HDR gain map (e.g. one pulled from the phone).
+    Verify { photo: PathBuf },
     /// Time align (median of three runs) + merge on a synthetic burst (default 12 × 12 MP)
     /// for each backend.
     Bench {
@@ -69,6 +71,19 @@ enum Cmd {
         #[arg(long, default_value = "all")]
         backend: String,
     },
+}
+
+fn verify(photo: &std::path::Path) -> Result<()> {
+    let bytes = std::fs::read(photo).with_context(|| format!("reading {}", photo.display()))?;
+    let (state, record) = calotype_c2pa::verify(&bytes)?;
+    println!("credentials {state:?}");
+    let generative = record.as_ref().map(|r| r["generative"].clone());
+    println!("generative {}", generative.unwrap_or_default());
+    match calotype_finish::ultra_hdr::gain_map_of(&bytes) {
+        Some(gm) => println!("gain map {} bytes", gm.len()),
+        None => println!("gain map none"),
+    }
+    Ok(())
 }
 
 fn parse_aspect(s: &str) -> Result<Aspect, String> {
@@ -90,6 +105,7 @@ fn main() -> Result<()> {
             no_ois,
         } => exposure::run(&inputs, motion, !no_ois),
         Cmd::Compare { a, b, metrics } => compare(&a, &b, &metrics),
+        Cmd::Verify { photo } => verify(&photo),
         Cmd::Bench {
             frames,
             width,

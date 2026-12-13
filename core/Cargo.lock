@@ -669,6 +669,7 @@ version = "0.10.0"
 dependencies = [
  "anyhow",
  "calotype-align",
+ "calotype-c2pa",
  "calotype-dng",
  "calotype-finish",
  "calotype-gpu",
