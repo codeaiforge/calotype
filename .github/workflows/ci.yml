@@ -32,9 +32,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # rust-toolchain.toml pins the version; rustup installs it on first use.
+      # cache-bin false: on the desktop runner the cleanup would delete the binaries already in
+      # ~/.cargo/bin (rustup, sccache, cargo-ndk), which are the desktop's own.
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: core
+          cache-bin: "false"
       # Software Vulkan (lavapipe), so the GPU-vs-CPU parity test runs without a GPU.
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mesa-vulkan-drivers
         working-directory: .
@@ -57,6 +60,7 @@ jobs:
         with:
           workspaces: core
           key: android
+          cache-bin: "false"
       # NDK and cargo-ndk versions: docs/VERSIONS.md.
       - uses: android-actions/setup-android@v4
         with:
