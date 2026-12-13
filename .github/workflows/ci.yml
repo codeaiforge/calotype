@@ -85,6 +85,10 @@ jobs:
         with:
           # The on-device models in models/ are Git LFS files (shared/ml copies them into the app).
           lfs: true
+      # On the desktop runner the jobs share one workspace: an earlier job's checkout without LFS
+      # leaves pointer files that checkout does not replace when the commit is unchanged.
+      - run: git lfs checkout
+        working-directory: .
       - uses: actions/download-artifact@v8
         with:
           name: native-android
