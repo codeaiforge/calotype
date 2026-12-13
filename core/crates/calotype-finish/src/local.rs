@@ -79,6 +79,45 @@ impl Sampler {
     }
 }
 
+/// [`Sampler`] for whole image rows, with each row of the plane interpolated across the image's
+/// width once, up front: a row of samples is then two contiguous rows blended, which vectorises,
+/// instead of a gather of four plane values per pixel (#93). The same arithmetic in the same
+/// order as [`Sampler::at`], so the same values bit for bit.
+pub struct WideSampler {
+    /// Plane row `py`, interpolated at every image column: `w` values per plane row.
+    across: Vec<f32>,
+    rows: Vec<(usize, usize, f32)>,
+    w: usize,
+}
+
+impl WideSampler {
+    /// For `p`, covering a `w` × `h` image.
+    pub fn new(p: &Plane<f32>, w: usize, h: usize) -> Self {
+        let s = Sampler::of(p, w, h);
+        let mut across = vec![0.0f32; p.height * w];
+        across.par_chunks_mut(w).enumerate().for_each(|(py, out)| {
+            for (o, &(x0, x1, ax)) in out.iter_mut().zip(&s.cols) {
+                *o = p.get(x0, py) * (1.0 - ax) + p.get(x1, py) * ax;
+            }
+        });
+        Self {
+            across,
+            rows: s.rows,
+            w,
+        }
+    }
+
+    /// Row `y` of the samples, into `out` (`w` long).
+    pub fn row(&self, y: usize, out: &mut [f32]) {
+        let (y0, y1, ay) = self.rows[y];
+        let w = self.w;
+        let (a, b) = (&self.across[y0 * w..][..w], &self.across[y1 * w..][..w]);
+        for ((o, u), v) in out.iter_mut().zip(a).zip(b) {
+            *o = u * (1.0 - ay) + v * ay;
+        }
+    }
+}
+
 /// [`sample`] for whole rows: the column weights are computed once per image and each small
 /// plane row is interpolated once per image row, so a pixel costs two multiply-adds.
 pub struct RowSampler {
@@ -220,8 +259,72 @@ pub fn blur(p: &Plane<f32>, radius: usize) -> Plane<f32> {
 /// where `core` shrinks the difference towards 0 by [`SHARPEN_CORING`]. The same everywhere,
 /// faces included.
 pub fn sharpen(img: &mut Rgb16Image) {
-    sharpen_with(img, None);
+    *img = sharpen_into(img, [0; 3], |p| p);
 }
+
+/// [`sharpen`], each sharpened pixel written to a new image through `store` (16-bit as it is, or
+/// the 8 bits a JPEG takes, #93). Bands of [`BAND_ROWS`] rows run in parallel; in each, the
+/// rows' luma is blurred across as they come, kept in a ring as tall as the blur, and a row is
+/// sharpened as soon as the rows below it are in. The blurred luma never exists at full size, and
+/// the image is read once.
+pub fn sharpen_into<P: Copy + Send + Sync>(
+    img: &Rgb16Image,
+    fill: P,
+    store: impl Fn([u16; 3]) -> P + Sync,
+) -> Plane<P> {
+    let (w, h) = (img.width, img.height);
+    if w < 3 || h < 3 {
+        // Too small to sharpen.
+        return img.map(store);
+    }
+    let k = sharpen_kernel();
+    let r = k.len() / 2;
+    let n = 2 * r + 1;
+    let mut out = Plane::new(w, h, fill);
+    out.data
+        .par_chunks_mut(w * BAND_ROWS)
+        .enumerate()
+        // The horizontal blur of row y lives in slot y % n of the ring; the scratch rows are
+        // allocated once per worker, not per band.
+        .for_each_init(
+            || {
+                (
+                    vec![0.0f32; w * n],
+                    vec![0.0f32; w + 2 * r],
+                    vec![0.0f32; w],
+                )
+            },
+            |(horiz, padded, blurred), (band, dst)| {
+                let y0 = band * BAND_ROWS;
+                let y1 = (y0 + BAND_ROWS).min(h);
+                let (lo, hi) = (y0.saturating_sub(r), (y1 + r).min(h));
+                for y in lo..hi + r {
+                    if y < hi {
+                        let s = y % n;
+                        let row = &img.data[y * w..(y + 1) * w];
+                        blur_row(&k, row, padded, &mut horiz[s * w..(s + 1) * w]);
+                    }
+                    // Row c has every row its blur needs (y = c + r, or the last row of the image).
+                    let Some(c) = y.checked_sub(r).filter(|c| (y0..y1).contains(c)) else {
+                        continue;
+                    };
+                    blur_column(&k, c, h, |sy| &horiz[sy % n * w..][..w], blurred);
+                    let row = &img.data[c * w..(c + 1) * w];
+                    let o = &mut dst[(c - y0) * w..(c - y0 + 1) * w];
+                    for ((o, p), b) in o.iter_mut().zip(row).zip(blurred.iter()) {
+                        *o = store(sharpened(*p, *b));
+                    }
+                }
+            },
+        );
+    out
+}
+
+/// Rows per band of [`sharpen_into`]. Each band also blurs the luma of the blur radius (5 rows)
+/// above and below it, which the bands next to it blur too: 64 rows keep that extra work small
+/// and leave ~47 bands for a 12 MP photo, enough to keep the phone's two fast and six slow cores
+/// busy to the end.
+pub const BAND_ROWS: usize = 64;
 
 /// The Gaussian taps of the sharpening blur, normalised.
 fn sharpen_kernel() -> Vec<f32> {
@@ -233,69 +336,51 @@ fn sharpen_kernel() -> Vec<f32> {
     k.into_iter().map(|v| v / norm).collect()
 }
 
-/// The sharpening's first pass for one row: the horizontal blur of its luma into `out` (zeroed,
-/// as long as the row). A pass that already has the row in cache (look) runs it there (#93).
-pub struct SharpenRows {
-    k: Vec<f32>,
-}
-
-impl Default for SharpenRows {
-    fn default() -> Self {
-        Self {
-            k: sharpen_kernel(),
+/// The horizontal blur (taps `k`) of the luma of one row `px` into `out` (as long as the row).
+/// `padded` is scratch, `px.len() + k.len() - 1` long: the luma with the end samples repeated.
+/// Each tap is multiply-adds over a contiguous run, which vectorise.
+fn blur_row(k: &[f32], px: &[[u16; 3]], padded: &mut [f32], out: &mut [f32]) {
+    let (w, r) = (px.len(), k.len() / 2);
+    for (o, p) in padded[r..r + w].iter_mut().zip(px) {
+        *o = luma(p.map(f32::from));
+    }
+    let (first, last) = (padded[r], padded[r + w - 1]);
+    padded[..r].fill(first);
+    padded[r + w..].fill(last);
+    out.fill(0.0);
+    for (j, kj) in k.iter().enumerate() {
+        for (o, v) in out.iter_mut().zip(&padded[j..j + w]) {
+            *o += kj * v;
         }
     }
 }
 
-impl SharpenRows {
-    pub fn row(&self, px: &[[u16; 3]], out: &mut [f32]) {
-        let (w, r) = (px.len(), self.k.len() / 2);
-        // The row's luma, padded by r clamped samples at each end. Each tap is multiply-adds over
-        // a contiguous run, which vectorise.
-        let padded: Vec<f32> = (0..w + 2 * r)
-            .map(|i| luma(px[i.saturating_sub(r).min(w - 1)].map(f32::from)))
-            .collect();
-        for (j, kj) in self.k.iter().enumerate() {
-            for (o, v) in out.iter_mut().zip(&padded[j..j + w]) {
-                *o += kj * v;
-            }
-        }
-    }
-}
-
-/// [`sharpen`], given the horizontal pass ([`SharpenRows`] over every row) if it was already done.
-pub fn sharpen_with(img: &mut Rgb16Image, horiz: Option<Vec<f32>>) {
-    let (w, h) = (img.width, img.height);
-    if w < 3 || h < 3 {
-        return;
-    }
-    let k = sharpen_kernel();
+/// The vertical blur (taps `k`) at row `y` of an image `h` rows tall, whose horizontally blurred
+/// rows `row` gives (edges clamped), into `out`.
+#[inline]
+fn blur_column<'a>(
+    k: &[f32],
+    y: usize,
+    h: usize,
+    row: impl Fn(usize) -> &'a [f32],
+    out: &mut [f32],
+) {
     let r = k.len() / 2;
-    // One full-size buffer only (memory traffic is the cost on the phone): the horizontal blur
-    // of the luma.
-    let horiz = horiz.filter(|b| b.len() == w * h).unwrap_or_else(|| {
-        let rows = SharpenRows::default();
-        let mut b = vec![0.0f32; w * h];
-        b.par_chunks_mut(w)
-            .zip(img.data.par_chunks(w))
-            .for_each(|(out, px)| rows.row(px, out));
-        b
-    });
-    // Vertical blur of one row at a time, applied to that row straight away.
-    img.data.par_chunks_mut(w).enumerate().for_each(|(yy, px)| {
-        let mut blurred = vec![0.0f32; w];
-        for (j, kj) in k.iter().enumerate() {
-            let sy = (yy + j).saturating_sub(r).min(h - 1);
-            for (o, v) in blurred.iter_mut().zip(&horiz[sy * w..(sy + 1) * w]) {
-                *o += kj * v;
-            }
+    out.fill(0.0);
+    for (j, kj) in k.iter().enumerate() {
+        let sy = (y + j).saturating_sub(r).min(h - 1);
+        for (o, v) in out.iter_mut().zip(row(sy)) {
+            *o += kj * v;
         }
-        for (p, b) in px.iter_mut().zip(&blurred) {
-            let diff = luma(p.map(f32::from)) - b;
-            let d = SHARPEN * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0);
-            *p = p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16);
-        }
-    });
+    }
+}
+
+/// Pixel `p` sharpened, given the blurred luma `b` around it.
+#[inline]
+fn sharpened(p: [u16; 3], b: f32) -> [u16; 3] {
+    let diff = luma(p.map(f32::from)) - b;
+    let d = SHARPEN * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0);
+    p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16)
 }
 
 #[cfg(test)]

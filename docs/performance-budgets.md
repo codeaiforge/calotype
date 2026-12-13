@@ -337,6 +337,14 @@ capture log adds `develop … = steps + core between steps + FFI and Kotlin` fro
 Expected on the phone: orient −180 ms, look and sharpen about −150 ms, and the first shot no
 longer pays the GPU self-test inside develop.
 
+### Desktop, 2026-12-13 (#93, finishing rework)
+encode works each row in runs, stage by stage; look samples its masks from rows interpolated once;
+sharpen runs in bands with an 11-row blur ring and writes the 8-bit RGBA the platform JPEG encoder
+takes, so the `jpeg` step no longer converts the 16-bit photo. Same pixels bit for bit. encode +
+look + sharpen + RGBA conversion: −17 to −18 % on the default x86-64 build, −28 to −31 % on an
+x86-64-v3 build (FMA and rounding instructions, as on arm64), at 1, 2 and 8 threads. Table, method
+and the phone column: [tests/develop-finishing.md](tests/develop-finishing.md).
+
 ### Ultra HDR gain map (#110)
 The photo's JPEG carries a 1/4-size gain map when the tone curve rolled highlights off
 ([ADR-0034](adr/0034-ultra-hdr-gain-map.md)). Desktop, `cargo bench -p calotype-pipeline --bench

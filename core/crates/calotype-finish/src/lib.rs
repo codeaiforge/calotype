@@ -422,18 +422,36 @@ fn encode(
             s.row(&m.a, y, &mut ar);
             s.row(&m.b, y, &mut br);
         }
-        for (x, (o, p)) in dst.iter_mut().zip(src).enumerate() {
-            let mut g = boost_rows
-                .as_ref()
-                .map_or(gain, |(s, _, b)| gain * (1.0 + (b - 1.0) * s.at(&wr, x)));
-            let c = apply_clipped(colour, p);
-            if let Some((s, m)) = &ltm_rows {
-                g *= m.gain(s.at(&ar, x), s.at(&br, x), luma(c));
+        // Each stage runs over a run of pixels before the next starts: the pixels of a run are
+        // independent, so the core overlaps them (and vectorises the plain arithmetic) instead of
+        // waiting on one pixel's long chain of dependent operations. The same operations per
+        // pixel, so the same bits.
+        let (mut cs, mut gs) = ([[0.0f32; 3]; RUN], [0.0f32; RUN]);
+        for (run, (dst, src)) in dst.chunks_mut(RUN).zip(src.chunks(RUN)).enumerate() {
+            let x0 = run * RUN;
+            let (cs, gs) = (&mut cs[..src.len()], &mut gs[..src.len()]);
+            for (c, p) in cs.iter_mut().zip(src) {
+                *c = apply_clipped(colour, p);
             }
-            let toned = c.map(|v| tone_curve(v, g));
-            *o = toned.map(|v| (srgb_encode_fast(lut, v) * 65535.0).round() as u16);
-            if let Some(l) = lum.get_mut(x) {
-                *l = [luma(c.map(|v| (v * g).max(0.0))), luma(toned)];
+            match &boost_rows {
+                Some((s, _, b)) => {
+                    for (i, g) in gs.iter_mut().enumerate() {
+                        *g = gain * (1.0 + (b - 1.0) * s.at(&wr, x0 + i));
+                    }
+                }
+                None => gs.fill(gain),
+            }
+            if let Some((s, m)) = &ltm_rows {
+                for (i, (g, c)) in gs.iter_mut().zip(cs.iter()).enumerate() {
+                    *g *= m.gain(s.at(&ar, x0 + i), s.at(&br, x0 + i), luma(*c));
+                }
+            }
+            for (i, ((o, c), &g)) in dst.iter_mut().zip(cs.iter()).zip(gs.iter()).enumerate() {
+                let toned = c.map(|v| tone_curve(v, g));
+                *o = toned.map(|v| (srgb_encode_fast(lut, v) * 65535.0).round() as u16);
+                if let Some(l) = lum.get_mut(x0 + i) {
+                    *l = [luma(c.map(|v| (v * g).max(0.0))), luma(toned)];
+                }
             }
         }
     };
@@ -459,12 +477,10 @@ fn encode(
         .zip(small.data.par_chunks_mut(w.div_ceil(s)))
         .zip(ratio.par_chunks_mut(per_strip))
         .enumerate()
-        .for_each(|(strip, (((dst, src), lumas), ratios))| {
-            let mut lum = if hdr {
-                vec![[0.0f32; 2]; src.len()]
-            } else {
-                Vec::new()
-            };
+        // The strip's luminances: one buffer per worker, not one allocation per strip (#93).
+        .for_each_init(Vec::new, |lum, (strip, (((dst, src), lumas), ratios))| {
+            // Every value is written by encode_row before block_ratios reads it.
+            lum.resize(if hdr { src.len() } else { 0 }, [0.0f32; 2]);
             for (i, (d, r)) in dst.chunks_mut(w).zip(src.chunks(w)).enumerate() {
                 let l = if hdr { &mut lum[i * w..][..w] } else { &mut [] };
                 encode_row(strip * s + i, d, r, l);
@@ -474,7 +490,7 @@ fn encode(
                 *l = look::block_luma(dst.chunks(w), x0, x1);
             }
             if hdr {
-                hdr::block_ratios(&lum, w, ratios);
+                hdr::block_ratios(&lum[..src.len()], w, ratios);
             }
         });
     let ratio = if hdr {
@@ -496,6 +512,9 @@ pub fn srgb_encode(v: f32) -> f32 {
         1.055 * v.powf(1.0 / 2.4) - 0.055
     }
 }
+
+/// Pixels per run of encode's stages: their working values stay in the L1 cache.
+const RUN: usize = 256;
 
 const LUT_SIZE: usize = 4096;
 

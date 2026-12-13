@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use calotype_pipeline::{Aspect, AuxInputs, Settings};
+use calotype_pipeline::{Aspect, AuxInputs, PixelFormat, Pixels, Settings};
 use clap::{Parser, Subcommand};
 
 mod exposure;
@@ -122,6 +122,12 @@ fn develop(
         crop_zoom: zoom,
         aspect,
         hdr_gain_map: is_jpeg,
+        // A JPEG takes 8 bits, which the last finishing pass writes itself (#93); a PNG keeps 16.
+        output: if is_jpeg {
+            PixelFormat::Rgb8
+        } else {
+            PixelFormat::Rgb16
+        },
         ..Settings::default()
     };
     let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &settings)?;
@@ -151,32 +157,31 @@ fn develop(
         "{} → {} ({}×{}, {} of {} frames merged, {total:.0} ms)",
         inputs.len(),
         output.display(),
-        dev.image.width,
-        dev.image.height,
+        dev.image.width(),
+        dev.image.height(),
         dev.record.frames_merged,
         dev.record.frames_captured
     );
     Ok(())
 }
 
-fn write_image(img: &calotype_image::Rgb16Image, path: &std::path::Path) -> Result<()> {
+fn write_image(img: &Pixels, path: &std::path::Path) -> Result<()> {
     let ext = path
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase);
-    let (w, h) = (img.width as u32, img.height as u32);
+    let (w, h) = (img.width() as u32, img.height() as u32);
     match ext.as_deref() {
         Some("jpg" | "jpeg") => {
-            let bytes: Vec<u8> = img
-                .data
-                .iter()
-                .flat_map(|p| p.map(|v| (v >> 8) as u8))
-                .collect();
+            let bytes = img.to_rgb8_bytes();
             let buf = image::RgbImage::from_raw(w, h, bytes).context("image buffer")?;
             let mut f = std::io::BufWriter::new(std::fs::File::create(path)?);
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut f, 95).encode_image(&buf)?;
         }
         Some("png") => {
+            let img = img
+                .as_rgb16()
+                .context("a PNG is written from 16-bit pixels")?;
             let data: Vec<u16> = img.data.iter().flat_map(|p| *p).collect();
             let buf = image::ImageBuffer::<image::Rgb<u16>, _>::from_raw(w, h, data)
                 .context("image buffer")?;

@@ -6,6 +6,8 @@ use std::time::Instant;
 
 mod aspect;
 pub use aspect::Aspect;
+mod pixels;
+pub use pixels::{PixelFormat, Pixels};
 
 pub mod burst_exposure;
 
@@ -14,7 +16,7 @@ use std::sync::OnceLock;
 use calotype_align::AlignParams;
 use calotype_finish::local;
 use calotype_gpu::{Backend, CpuBackend, GpuReport};
-use calotype_image::{Cfa, Plane, RawFrame, Rgb16Image};
+use calotype_image::{Cfa, Plane, RawFrame};
 use calotype_merge::MergeParams;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -366,6 +368,9 @@ pub struct Settings {
     pub exif_orientation: bool,
     /// Measure the HDR gain map for an Ultra HDR JPEG ([`Developed::gain_map`], #110).
     pub hdr_gain_map: bool,
+    /// The layout of [`Developed::image`]: 8-bit for a JPEG is written by the last finishing
+    /// pass itself (#93).
+    pub output: PixelFormat,
 }
 
 /// The most the viewfinder zooms: a 12 MP frame cropped 5× keeps 0.48 MP.
@@ -402,8 +407,8 @@ fn backend(choice: BackendChoice) -> Result<&'static dyn Backend, DevelopError> 
 }
 
 pub struct Developed {
-    /// sRGB-encoded, 16 bits per channel.
-    pub image: Rgb16Image,
+    /// sRGB-encoded, in [`Settings::output`].
+    pub image: Pixels,
     /// Clockwise rotation still to apply to `image` to show it upright: the EXIF Orientation the
     /// file must carry. 0 unless [`Settings::exif_orientation`] is set.
     pub orientation_degrees: u16,
@@ -772,9 +777,10 @@ pub fn develop_late(
     if ltm.is_some() {
         applies.push("tone_local");
     }
-    // Encode, look and sharpen read and write the full image three times instead of six (#93):
-    // encode also measures look's 1/8 luma, and look runs sharpen's horizontal pass on each row
-    // it writes. Bit for bit the same photo; each stage keeps its own record entry.
+    // Three passes over the full image after demosaic (#93): encode, which also measures look's
+    // 1/8 luma and the HDR gain map's ratios; look, in place; sharpen, in bands, writing the photo
+    // in the output's format (8 bits for a JPEG) with no full-size blur buffer. Bit for bit the
+    // same photo as separate passes; each stage keeps its own record entry.
     let hdr = settings.hdr_gain_map;
     let (mut image, small_luma, ratio) = rec.step("encode", move || {
         let out = if hdr {
@@ -821,17 +827,15 @@ pub fn develop_late(
         })
         .flatten();
     drop(ratio);
-    let sharpen_rows = local::SharpenRows::default();
-    let horiz = rec.step("look", || {
-        let protect = guides.as_ref().map(|g| &g.weight);
-        let horiz = calotype_finish::look::apply_measured(
-            &mut image,
-            protect,
-            small_luma,
-            Some(&sharpen_rows),
-        );
+    let protect = guides.as_ref().map(|g| &g.weight);
+    rec.step("look", || {
+        if let Some(look) =
+            calotype_finish::look::Look::new(small_luma, protect, image.width, image.height)
+        {
+            look.apply(&mut image);
+        }
         (
-            horiz,
+            (),
             json!({
                 "local_contrast": {
                     "method": "self-guided filter base (fast guided filter), mid-tone weighted",
@@ -846,42 +850,55 @@ pub fn develop_late(
             }),
         )
     });
-    rec.step("sharpen", || {
-        let fused = horiz.is_some();
-        local::sharpen_with(&mut image, horiz);
+    // Lens correction resamples, so it takes the 16-bit pixels and converts after.
+    let format = if aux.lens.is_some() {
+        PixelFormat::Rgb16
+    } else {
+        settings.output
+    };
+    let image = rec.step("sharpen", move || {
+        let sharpened = match format {
+            PixelFormat::Rgb16 => Pixels::Rgb16(local::sharpen_into(&image, [0; 3], |p| p)),
+            PixelFormat::Rgb8 => Pixels::Rgb8(local::sharpen_into(&image, [0; 3], pixels::to_rgb8)),
+            PixelFormat::Rgba8 => {
+                Pixels::Rgba8(local::sharpen_into(&image, [0; 4], pixels::to_rgba8))
+            }
+        };
         (
-            (),
+            sharpened,
             json!({
-                "horizontal_pass": if fused { "in look's pass" } else { "own pass" },
                 "method": "unsharp mask on sRGB luma, same on faces",
                 "amount": local::SHARPEN,
                 "sigma_px": local::SHARPEN_SIGMA,
                 "coring_16bit": local::SHARPEN_CORING,
                 "skin_smoothing": false,
+                "pass": "bands of rows, the blurred luma kept for the blur's height only",
+                "output": format!("{format:?}"),
             }),
         )
     });
 
     // The gain map follows the photo through every geometric step below (its own pixels scaled:
     // decoders stretch it over the whole photo).
-    let image = match aux.lens {
-        Some(profile) => rec.step("lens_correct", || {
+    let image = match (aux.lens, image) {
+        (Some(profile), Pixels::Rgb16(image)) => rec.step("lens_correct", || {
             let (straight, zoom) = calotype_finish::lens::lens_correct(&image, &profile);
             if let Some(m) = gain_map.as_mut() {
                 m.image = calotype_finish::lens::lens_correct(&m.image, &profile).0;
             }
             (
-                straight,
+                Pixels::from_rgb16(straight, settings.output),
                 json!({
                     "source": "in-app calibration",
                     "model": "radial, d = u (1 + k1 r² + k2 r⁴)",
                     "k1": profile.k1,
                     "k2": profile.k2,
                     "zoom": zoom,
+                    "output": format!("{:?}", settings.output),
                 }),
             )
         }),
-        None => image,
+        (_, image) => image,
     };
 
     let degrees = settings.rotation_degrees % 360;
@@ -912,11 +929,11 @@ pub fn develop_late(
 
     // Last: the viewfinder's zoom is a centre crop of what it showed. Centred, so it is the same
     // crop whether the pixels were turned or carry the EXIF Orientation tag.
-    let image = match crop_rect(image.width, image.height, settings.crop_zoom) {
+    let image = match crop_rect(image.width(), image.height(), settings.crop_zoom) {
         Some((x, y, w, h)) => rec.step("crop", || {
-            let source = [image.width, image.height];
+            let source = [image.width(), image.height()];
             if let Some(m) = gain_map.as_mut() {
-                m.image = crop_scaled(&m.image, (x, y, w, h), (image.width, image.height));
+                m.image = crop_scaled(&m.image, (x, y, w, h), (image.width(), image.height()));
             }
             (
                 image.cropped(x, y, w, h),
@@ -939,14 +956,23 @@ pub fn develop_late(
     // A shape the photo already has (4:3 on a 4:3 sensor) is no crop: skipped, not copied (it
     // cost 130-150 ms on the Redmi for nothing).
     let image = match settings.aspect {
-        Some(a) if a.window(image.width, image.height) != (0, 0, image.width, image.height) => rec
-            .step("aspect_crop", || {
+        Some(a)
+            if a.window(image.width(), image.height()) != (0, 0, image.width(), image.height()) =>
+        {
+            rec.step("aspect_crop", || {
                 if let Some(m) = gain_map.as_mut() {
-                    let window = a.window(image.width, image.height);
-                    m.image = crop_scaled(&m.image, window, (image.width, image.height));
+                    let window = a.window(image.width(), image.height());
+                    m.image = crop_scaled(&m.image, window, (image.width(), image.height()));
                 }
-                aspect::aspect_crop(&image, a)
-            }),
+                let params;
+                let cropped = pixels::each!(&image, p => {
+                    let (c, v) = aspect::aspect_crop(p, a);
+                    params = v;
+                    c
+                });
+                (cropped, params)
+            })
+        }
         _ => image,
     };
 
@@ -1061,7 +1087,7 @@ mod tests {
             json!(1),
             "the textured frame"
         );
-        assert_eq!((d.image.width, d.image.height), (16, 12));
+        assert_eq!((d.image.width(), d.image.height()), (16, 12));
         assert!(d.record.steps.iter().all(|s| s.name != "merge"));
         assert!(develop_sharpest(&[], &AuxInputs::default(), &Settings::default(), "").is_err());
     }
@@ -1140,7 +1166,7 @@ mod tests {
         );
         assert_eq!(d.record.frames_captured, 1);
         assert_eq!(d.record.device, "Test Cam");
-        assert_eq!((d.image.width, d.image.height), (16, 12));
+        assert_eq!((d.image.width(), d.image.height()), (16, 12));
     }
 
     /// #73: the chosen shape is the last step, on the upright photo, and only removes pixels.
@@ -1157,7 +1183,7 @@ mod tests {
         assert_eq!(last.params["aspect"], "16:9");
         assert_eq!(last.params["from"], json!([12, 16]));
         // Upright 12 × 16 (3:4) to 9:16: 9 wide, the full 16 tall.
-        assert_eq!((d.image.width, d.image.height), (9, 16));
+        assert_eq!((d.image.width(), d.image.height()), (9, 16));
         assert_eq!(last.params["to"], json!([9, 16]));
         assert_eq!(last.params["upscaled"], Value::Bool(false));
     }
@@ -1318,7 +1344,7 @@ mod tests {
         };
         let d = develop(&[f.clone()], &AuxInputs::default(), &settings).unwrap();
         assert_eq!(
-            (d.image.width, d.image.height),
+            (d.image.width(), d.image.height()),
             (8, 6),
             "half each side, not upscaled"
         );
@@ -1348,6 +1374,41 @@ mod tests {
         );
     }
 
+    /// The 8-bit outputs (#93) are the high byte of the 16-bit photo, through rotation, crops,
+    /// the aspect window and lens correction alike.
+    #[test]
+    fn eight_bit_output_is_the_high_byte_of_the_16_bit_photo() {
+        let mut f = frame(0);
+        f.data = Plane::from_vec(
+            16,
+            12,
+            (0..192).map(|i| 100 + (i * 37 % 191) as u16 * 4).collect(),
+        );
+        for lens in [
+            None,
+            Some(calotype_finish::lens::LensProfile { k1: 0.05, k2: 0.0 }),
+        ] {
+            let aux = AuxInputs {
+                lens,
+                ..AuxInputs::default()
+            };
+            let set = |output| Settings {
+                rotation_degrees: 90,
+                crop_zoom: 1.5,
+                aspect: Aspect::parse("1:1"),
+                output,
+                ..Settings::default()
+            };
+            let wide = develop(&[f.clone()], &aux, &set(PixelFormat::Rgb16)).unwrap();
+            let wide = wide.image.as_rgb16().unwrap();
+            let rgb = develop(&[f.clone()], &aux, &set(PixelFormat::Rgb8)).unwrap();
+            assert_eq!(rgb.image, Pixels::Rgb8(wide.map(pixels::to_rgb8)));
+            let rgba = develop(&[f.clone()], &aux, &set(PixelFormat::Rgba8)).unwrap();
+            assert_eq!(rgba.image, Pixels::Rgba8(wide.map(pixels::to_rgba8)));
+            assert_eq!(rgba.image.to_rgb8_bytes(), rgb.image.to_rgb8_bytes());
+        }
+    }
+
     /// With the EXIF tag the pixels stay put and the record says so; turned by the tag's angle
     /// they are the very pixels the rotating develop gives.
     #[test]
@@ -1366,7 +1427,7 @@ mod tests {
                 (rotated.orientation_degrees, tagged.orientation_degrees),
                 (0, degrees)
             );
-            assert_eq!((tagged.image.width, tagged.image.height), (16, 12));
+            assert_eq!((tagged.image.width(), tagged.image.height()), (16, 12));
             assert_eq!(tagged.image.rotated(degrees), rotated.image);
             let orient = tagged
                 .record
@@ -1436,7 +1497,7 @@ mod tests {
                 ..Settings::default()
             };
             let d = develop(&[f.clone()], &aux, &settings).unwrap();
-            let img = &d.image;
+            let img = d.image.as_rgb16().unwrap();
             let mean = |ys: std::ops::Range<usize>| {
                 let (xs, n) = (img.width / 4..img.width * 3 / 4, ys.len() * img.width / 2);
                 ys.flat_map(|y| xs.clone().map(move |x| (x, y)))

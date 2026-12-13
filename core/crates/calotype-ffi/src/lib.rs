@@ -9,7 +9,7 @@ uniffi::setup_scaffolding!();
 
 use calotype_finish::lens::LensProfile;
 use calotype_image::{Cfa, Plane, RawFrame};
-use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, Settings};
+use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, PixelFormat, Pixels, Settings};
 use std::sync::Arc;
 
 #[derive(Debug, thiserror::Error, uniffi::Error)]
@@ -423,6 +423,15 @@ fn develop_frames_late(
         aspect: aspect.map(PhotoAspect::checked).transpose()?,
         exif_orientation: true,
         hdr_gain_map: max_side.is_none(),
+        // The 8 bits the JPEG encoder takes, written by the last finishing pass itself (#93);
+        // a downscaled develop averages the 16-bit pixels first.
+        output: if max_side.is_some() {
+            PixelFormat::Rgb16
+        } else if cfg!(target_os = "android") {
+            PixelFormat::Rgba8
+        } else {
+            PixelFormat::Rgb8
+        },
         ..Settings::default()
     };
     // A malformed mask from the app is an error; it is reported after the develop.
@@ -455,12 +464,11 @@ fn develop_frames_late(
     });
     // Downscaling and JPEG encoding are a step too: the record's times add up to the develop.
     let started = std::time::Instant::now();
-    let longer = dev.image.width.max(dev.image.height);
+    let longer = dev.image.width().max(dev.image.height());
     let factor = max_side.map_or(1, |m| longer.div_ceil(m.max(1) as usize));
-    let image = if factor > 1 {
-        box_downscale(&dev.image, factor)
-    } else {
-        dev.image
+    let image = match &dev.image {
+        Pixels::Rgb16(img) if factor > 1 => Pixels::Rgb16(box_downscale(img, factor)),
+        _ => dev.image,
     };
     let (jpeg, encoder, w, h) = encode_jpeg(&image, JPEG_QUALITY)?;
     // The pixels are in the sensor's orientation; the tag turns them upright (the record's
@@ -499,6 +507,7 @@ fn develop_frames_late(
     let mut params = serde_json::Map::new();
     params.insert("quality".into(), JPEG_QUALITY.into());
     params.insert("encoder".into(), encoder.into());
+    params.insert("pixels".into(), format!("{:?}", image.format()).into());
     params.insert("downscale_factor".into(), factor.into());
     params.insert("exif_orientation".into(), orientation.into());
     params.insert("ultra_hdr".into(), ultra_hdr);
@@ -560,45 +569,28 @@ fn with_orientation(jpeg: Vec<u8>, orientation: u16) -> Vec<u8> {
 
 const JPEG_QUALITY: u8 = 95;
 
-/// 8-bit pixels of `img`, `alpha` adding an opaque fourth channel.
-fn to_8bit(img: &calotype_image::Rgb16Image, alpha: bool) -> Vec<u8> {
-    use rayon::prelude::*;
-    let n = if alpha { 4 } else { 3 };
-    let mut out = vec![0u8; img.data.len() * n];
-    out.par_chunks_mut(n * 4096)
-        .zip(img.data.par_chunks(4096))
-        .for_each(|(o, p)| {
-            for (px, p) in o.chunks_exact_mut(n).zip(p) {
-                px[0] = (p[0] >> 8) as u8;
-                px[1] = (p[1] >> 8) as u8;
-                px[2] = (p[2] >> 8) as u8;
-                if alpha {
-                    px[3] = 255;
-                }
-            }
-        });
-    out
-}
-
 /// The photo as a JPEG, which encoder made it, and its size. On Android: the platform's encoder
-/// (`AndroidBitmap_compress`, libjpeg-turbo with NEON, #93); elsewhere, or if that fails: the
-/// `image` crate's.
-fn encode_jpeg(
-    img: &calotype_image::Rgb16Image,
-    quality: u8,
-) -> Result<(Vec<u8>, &'static str, u32, u32), FfiError> {
-    let (w, h) = (img.width, img.height);
+/// (`AndroidBitmap_compress`, libjpeg-turbo with NEON, #93), given the RGBA pixels the pipeline
+/// wrote; elsewhere, or if that fails: the `image` crate's.
+fn encode_jpeg(img: &Pixels, quality: u8) -> Result<(Vec<u8>, &'static str, u32, u32), FfiError> {
+    let (w, h) = (img.width(), img.height());
     #[cfg(target_os = "android")]
-    if let Some(j) = android_jpeg::encode(&to_8bit(img, true), w, h, quality) {
-        return Ok((
-            j,
-            "android platform (AndroidBitmap_compress)",
-            w as u32,
-            h as u32,
-        ));
+    {
+        let rgba = match img {
+            Pixels::Rgba8(p) => std::borrow::Cow::Borrowed(&p.data),
+            _ => std::borrow::Cow::Owned(rgba8(img)),
+        };
+        if let Some(j) = android_jpeg::encode(rgba.as_flattened(), w, h, quality) {
+            return Ok((
+                j,
+                "android platform (AndroidBitmap_compress)",
+                w as u32,
+                h as u32,
+            ));
+        }
     }
     let buf =
-        image::RgbImage::from_raw(w as u32, h as u32, to_8bit(img, false)).ok_or_else(|| {
+        image::RgbImage::from_raw(w as u32, h as u32, img.to_rgb8_bytes()).ok_or_else(|| {
             FfiError::Develop {
                 msg: "image buffer".into(),
             }
@@ -608,6 +600,17 @@ fn encode_jpeg(
         .encode_image(&buf)
         .map_err(|e| FfiError::Develop { msg: e.to_string() })?;
     Ok((jpeg, "image crate", w as u32, h as u32))
+}
+
+/// 8-bit RGBA pixels of a photo developed in another format (a downscaled one).
+#[cfg(target_os = "android")]
+fn rgba8(img: &Pixels) -> Vec<[u8; 4]> {
+    img.to_rgb8_bytes()
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[r, g, b]| [r, g, b, 255])
+        .collect()
 }
 
 #[cfg(target_os = "android")]

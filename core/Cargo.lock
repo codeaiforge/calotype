@@ -760,6 +760,7 @@ dependencies = [
  "calotype-image",
  "calotype-merge",
  "image",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

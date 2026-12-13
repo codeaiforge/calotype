@@ -8,7 +8,10 @@
 //! the phone's core count.
 
 use calotype_image::Plane;
-use calotype_pipeline::{AuxInputs, BackendChoice, FaceBox, Settings, develop};
+use calotype_pipeline::{
+    AuxInputs, BackendChoice, FaceBox, PixelFormat, Pixels, Settings, develop,
+};
+use rayon::prelude::*;
 
 fn main() {
     let runs: usize = std::env::args()
@@ -36,6 +39,7 @@ fn main() {
         }],
         ..Default::default()
     };
+    let rgb16 = std::env::var_os("CALOTYPE_RGB16").is_some();
     let settings = Settings {
         backend: BackendChoice::Cpu,
         rotation_degrees: 90,
@@ -43,6 +47,14 @@ fn main() {
         exif_orientation: std::env::var_os("CALOTYPE_ROTATE_PIXELS").is_none(),
         // As the app develops: CALOTYPE_NO_HDR=1 leaves the gain map out (#110).
         hdr_gain_map: std::env::var_os("CALOTYPE_NO_HDR").is_none(),
+        // As the app develops (the 8-bit RGBA the platform's JPEG encoder takes):
+        // CALOTYPE_RGB16=1 keeps 16 bits, as before #93's finishing rework, and also times the
+        // conversion to 8-bit RGBA the app's "jpeg" step then made.
+        output: if rgb16 {
+            PixelFormat::Rgb16
+        } else {
+            PixelFormat::Rgba8
+        },
         ..Settings::default()
     };
     let mut times: Vec<(String, Vec<f64>)> = Vec::new();
@@ -57,19 +69,13 @@ fn main() {
             );
             if let Some(m) = &d.gain_map {
                 // What the Ultra HDR container adds to the photo's JPEG (#110).
-                let rgb: Vec<u8> = d
-                    .image
-                    .data
-                    .iter()
-                    .flatten()
-                    .map(|v| (v >> 8) as u8)
-                    .collect();
+                let rgb = d.image.to_rgb8_bytes();
                 let mut sdr = Vec::new();
                 image::codecs::jpeg::JpegEncoder::new_with_quality(&mut sdr, 95)
                     .encode(
                         &rgb,
-                        d.image.width as u32,
-                        d.image.height as u32,
+                        d.image.width() as u32,
+                        d.image.height() as u32,
                         image::ExtendedColorType::Rgb8,
                     )
                     .expect("jpeg");
@@ -95,15 +101,29 @@ fn main() {
                 None => times.push((s.name.clone(), vec![s.duration_ms])),
             }
         }
-        // FNV-1a over the pixels.
-        hash = d
-            .image
-            .data
-            .iter()
-            .flatten()
-            .fold(0xcbf2_9ce4_8422_2325u64, |h, &v| {
-                (h ^ u64::from(v)).wrapping_mul(0x100_0000_01b3)
-            });
+        if let Some(img) = d.image.as_rgb16() {
+            // What the app's "jpeg" step did before the finishing pass wrote 8 bits itself.
+            let t = std::time::Instant::now();
+            let rgba: Vec<[u8; 4]> = img
+                .data
+                .par_iter()
+                .map(|p| [(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255])
+                .collect();
+            std::hint::black_box(rgba);
+            let ms = t.elapsed().as_secs_f64() * 1e3;
+            match times.iter_mut().find(|(n, _)| n == "(to_rgba8)") {
+                Some((_, v)) => v.push(ms),
+                None => times.push(("(to_rgba8)".into(), vec![ms])),
+            }
+        }
+        // FNV-1a over the pixels: 16-bit values, or 8-bit ones.
+        let fnv = |h: u64, v: u64| (h ^ v).wrapping_mul(0x100_0000_01b3);
+        let seed = 0xcbf2_9ce4_8422_2325u64;
+        hash = match &d.image {
+            Pixels::Rgb16(p) => p.data.iter().flatten().fold(seed, |h, &v| fnv(h, v.into())),
+            Pixels::Rgb8(p) => p.data.iter().flatten().fold(seed, |h, &v| fnv(h, v.into())),
+            Pixels::Rgba8(p) => p.data.iter().flatten().fold(seed, |h, &v| fnv(h, v.into())),
+        };
     }
     // The fastest run is the least disturbed by other work on the machine; the median is shown too.
     let (mut fastest, mut middle) = (0.0, 0.0);

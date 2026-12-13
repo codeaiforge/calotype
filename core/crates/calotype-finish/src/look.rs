@@ -127,57 +127,86 @@ fn detail(y: Plane<f32>) -> Plane<f32> {
 /// Local contrast and vibrance in one pass, in place. `protect` is a small plane covering the
 /// image (the skin weight, 0..1) where vibrance is left out: skin keeps its colour.
 pub fn apply(img: &mut Rgb16Image, protect: Option<&Plane<f32>>) {
-    if img.width >= CLARITY_SCALE && img.height >= CLARITY_SCALE {
-        let small = small_luma(img);
-        apply_measured(img, protect, small, None);
+    if let Some(look) = Look::new(small_luma(img), protect, img.width, img.height) {
+        look.apply(img);
     }
 }
 
-/// [`apply`] given the image's [`small_luma`], and with `sharpen` also the sharpening's first
-/// pass over each row just written ([`local::SharpenRows`]), returned for
-/// [`local::sharpen_with`]: one read and write of the image instead of three (#93). None (and
-/// the image left as it is) when the image is smaller than a block.
-pub fn apply_measured(
-    img: &mut Rgb16Image,
-    protect: Option<&Plane<f32>>,
-    small: Plane<f32>,
-    sharpen: Option<&local::SharpenRows>,
-) -> Option<Vec<f32>> {
-    let (w, h) = (img.width, img.height);
-    if w < CLARITY_SCALE || h < CLARITY_SCALE {
-        return None;
-    }
-    let detail = detail(small);
-    let at_detail = local::Sampler::of(&detail, w, h);
-    let at_protect = protect.map(|m| (local::Sampler::of(m, w, h), m));
-    let one_row = |(y, row): (usize, &mut [[u16; 3]]), out: Option<&mut [f32]>| {
-        for (x, p) in row.iter_mut().enumerate() {
-            let c = p.map(|v| f32::from(v) / 65535.0);
-            let yl = luma(c);
-            // Mid-tone weight: 1 at 0.5, 0 at black and white.
-            let d = CLARITY * at_detail.at(&detail, x, y) * 4.0 * yl * (1.0 - yl);
-            let lo = c[0].min(c[1]).min(c[2]);
-            let hi = c[0].max(c[1]).max(c[2]);
-            let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
-            let skin = at_protect.as_ref().map_or(0.0, |(s, m)| s.at(m, x, y));
-            let v = 1.0 + VIBRANCE * (1.0 - sat) * (1.0 - skin);
-            *p = c.map(|ch| {
-                (s_curve((yl + (ch - yl) * v + d).clamp(0.0, 1.0)) * 65535.0).round() as u16
-            });
+/// The look's per-pixel rule for one image, given its [`small_luma`] (which the encode pass
+/// measures, #93, so the look need not read the image for it).
+pub struct Look {
+    detail: local::WideSampler,
+    /// Where vibrance is left out (skin).
+    protect: Option<local::WideSampler>,
+}
+
+impl Look {
+    /// For a `w` × `h` image whose [`small_luma`] is `small`; None (the look leaves the image as
+    /// it is) when the image is smaller than a block.
+    pub fn new(
+        small: Plane<f32>,
+        protect: Option<&Plane<f32>>,
+        w: usize,
+        h: usize,
+    ) -> Option<Self> {
+        if w < CLARITY_SCALE || h < CLARITY_SCALE {
+            return None;
         }
-        if let (Some(rows), Some(out)) = (sharpen, out) {
-            rows.row(row, out);
-        }
-    };
-    let rows = img.data.par_chunks_mut(w).enumerate();
-    if sharpen.is_none() {
-        rows.for_each(|r| one_row(r, None));
-        return None;
+        Some(Self {
+            detail: local::WideSampler::new(&detail(small), w, h),
+            protect: protect.map(|m| local::WideSampler::new(m, w, h)),
+        })
     }
-    let mut horiz = vec![0.0f32; w * h];
-    rows.zip(horiz.par_chunks_mut(w))
-        .for_each(|(r, out)| one_row(r, Some(out)));
-    Some(horiz)
+
+    /// Local contrast and vibrance on `img` (the size given to [`Self::new`]), in place. Each
+    /// row's mask samples are taken for the whole row first (contiguous, vectorised), then the
+    /// pixels worked out (#93).
+    pub fn apply(&self, img: &mut Rgb16Image) {
+        let w = img.width;
+        img.data.par_chunks_mut(w).enumerate().for_each_init(
+            || (vec![0.0f32; w], vec![0.0f32; w]),
+            |(detail, skin), (y, row)| {
+                self.detail.row(y, detail);
+                match &self.protect {
+                    Some(s) => s.row(y, skin),
+                    None => skin.fill(0.0),
+                }
+                for ((p, &detail), &skin) in row.iter_mut().zip(detail.iter()).zip(skin.iter()) {
+                    *p = pixel(*p, detail, skin);
+                }
+            },
+        );
+    }
+}
+
+/// A pixel after local contrast, vibrance and the toe, given the detail and skin weight there.
+#[inline]
+fn pixel(p: [u16; 3], detail: f32, skin: f32) -> [u16; 3] {
+    let c = p.map(unit);
+    let yl = luma(c);
+    // Mid-tone weight: 1 at 0.5, 0 at black and white.
+    let d = CLARITY * detail * 4.0 * yl * (1.0 - yl);
+    let lo = c[0].min(c[1]).min(c[2]);
+    let hi = c[0].max(c[1]).max(c[2]);
+    let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
+    let v = 1.0 + VIBRANCE * (1.0 - sat) * (1.0 - skin);
+    c.map(|ch| (s_curve((yl + (ch - yl) * v + d).clamp(0.0, 1.0)) * 65535.0).round() as u16)
+}
+
+/// `v / 65535`, bit for bit, without a division where the CPU fuses multiply-adds (every arm64
+/// phone): the product with the reciprocal, corrected by one fused multiply-add (exact for every
+/// u16, tested exhaustively). Three divisions per pixel were a large share of the look's time;
+/// elsewhere (x86 without FMA, where `mul_add` is a library call) it stays a division.
+#[inline]
+fn unit(v: u16) -> f32 {
+    let v = f32::from(v);
+    if cfg!(any(target_arch = "aarch64", target_feature = "fma")) {
+        const R: f32 = 1.0 / 65535.0;
+        let q = v * R;
+        (-q).mul_add(65535.0, v).mul_add(R, q)
+    } else {
+        v / 65535.0
+    }
 }
 
 #[cfg(test)]
@@ -271,7 +300,7 @@ mod tests {
     }
 
     /// The fused passes (#93) give the same bits as the separate ones: encode's measured luma is
-    /// look's, and look's horizontal sharpening rows are sharpen's.
+    /// look's, and the banded sharpening is the full-size one, 16 or 8 bits out.
     #[test]
     fn fused_passes_match_the_separate_ones_bit_for_bit() {
         let rgb = textured(203, 141);
@@ -292,12 +321,108 @@ mod tests {
         let mut separate = img.clone();
         apply(&mut separate, Some(&protect));
         local::sharpen(&mut separate);
-        let mut fused = img;
-        let rows = local::SharpenRows::default();
-        let horiz = apply_measured(&mut fused, Some(&protect), small, Some(&rows));
-        assert!(horiz.is_some());
-        local::sharpen_with(&mut fused, horiz);
+        let mut reference = img.clone();
+        apply(&mut reference, Some(&protect));
+        sharpen_as_before(&mut reference);
+        assert_eq!(separate, reference);
+        let look = Look::new(small, Some(&protect), img.width, img.height);
+        assert!(look.is_some());
+        let mut looked = img;
+        look.unwrap().apply(&mut looked);
+        let fused = local::sharpen_into(&looked, [0u16; 3], |p| p);
         assert_eq!(fused, separate);
+        // The 8 bits the JPEG takes, written straight from the pass.
+        let eight = local::sharpen_into(&looked, [0u8; 4], |p| {
+            [(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255]
+        });
+        assert_eq!(
+            eight.data,
+            separate
+                .data
+                .iter()
+                .map(|p| [(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255])
+                .collect::<Vec<_>>()
+        );
+    }
+
+    /// Images too small for the look, the sharpening or a whole band.
+    #[test]
+    fn look_and_banded_sharpening_match_the_reference_at_any_size() {
+        let colour = crate::Colour::new([1.0; 3], &crate::mat_inv(&crate::SRGB_TO_XYZ).unwrap());
+        for (w, h) in [
+            (1, 1),
+            (2, 9),
+            (9, 2),
+            (7, 7),
+            (8, 8),
+            (40, 5),
+            (13, 64),
+            (11, 70),
+            (17, 133),
+        ] {
+            let img = crate::finish_srgb16(&textured(w, h), &colour, 2.0);
+            let mut separate = img.clone();
+            apply(&mut separate, None);
+            sharpen_as_before(&mut separate);
+            let mut fused = img.clone();
+            if let Some(look) = Look::new(small_luma(&img), None, w, h) {
+                look.apply(&mut fused);
+            }
+            let fused = local::sharpen_into(&fused, [0u16; 3], |p| p);
+            assert_eq!(fused, separate, "{w}×{h}");
+        }
+    }
+
+    /// The sharpening as it was before the fused pass (#93), verbatim: the reference the fused
+    /// pass must equal bit for bit.
+    fn sharpen_as_before(img: &mut Rgb16Image) {
+        let (w, h) = (img.width, img.height);
+        if w < 3 || h < 3 {
+            return;
+        }
+        let r = ((3.0 * local::SHARPEN_SIGMA).ceil() as usize).max(1);
+        let k: Vec<f32> = (0..=2 * r)
+            .map(|i| {
+                (-((i as f32 - r as f32).powi(2))
+                    / (2.0 * local::SHARPEN_SIGMA * local::SHARPEN_SIGMA))
+                    .exp()
+            })
+            .collect();
+        let norm: f32 = k.iter().sum();
+        let k: Vec<f32> = k.into_iter().map(|v| v / norm).collect();
+        let mut horiz = vec![0.0f32; w * h];
+        for (out, px) in horiz.chunks_mut(w).zip(img.data.chunks(w)) {
+            let padded: Vec<f32> = (0..w + 2 * r)
+                .map(|i| luma(px[i.saturating_sub(r).min(w - 1)].map(f32::from)))
+                .collect();
+            for (j, kj) in k.iter().enumerate() {
+                for (o, v) in out.iter_mut().zip(&padded[j..j + w]) {
+                    *o += kj * v;
+                }
+            }
+        }
+        for (yy, px) in img.data.chunks_mut(w).enumerate() {
+            let mut blurred = vec![0.0f32; w];
+            for (j, kj) in k.iter().enumerate() {
+                let sy = (yy + j).saturating_sub(r).min(h - 1);
+                for (o, v) in blurred.iter_mut().zip(&horiz[sy * w..(sy + 1) * w]) {
+                    *o += kj * v;
+                }
+            }
+            for (p, b) in px.iter_mut().zip(&blurred) {
+                let diff = luma(p.map(f32::from)) - b;
+                let d =
+                    local::SHARPEN * diff.signum() * (diff.abs() - local::SHARPEN_CORING).max(0.0);
+                *p = p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16);
+            }
+        }
+    }
+
+    #[test]
+    fn unit_is_the_division_for_every_16_bit_value() {
+        for v in 0..=u16::MAX {
+            assert_eq!(unit(v).to_bits(), (f32::from(v) / 65535.0).to_bits(), "{v}");
+        }
     }
 
     #[test]
@@ -305,12 +430,14 @@ mod tests {
         let p = Plane::from_vec(13, 7, (0..91).map(|i| (i * 37 % 91) as f32 / 9.0).collect());
         for (w, h) in [(203, 141), (13, 7), (5, 3), (1000, 17)] {
             let s = local::Sampler::of(&p, w, h);
+            let wide = local::WideSampler::new(&p, w, h);
+            let mut row = vec![0.0; w];
             for y in 0..h {
-                for x in 0..w {
-                    assert_eq!(
-                        s.at(&p, x, y).to_bits(),
-                        local::sample(&p, x, y, w, h).to_bits()
-                    );
+                wide.row(y, &mut row);
+                for (x, wide) in row.iter().enumerate() {
+                    let exact = local::sample(&p, x, y, w, h).to_bits();
+                    assert_eq!(s.at(&p, x, y).to_bits(), exact);
+                    assert_eq!(wide.to_bits(), exact);
                 }
             }
         }
