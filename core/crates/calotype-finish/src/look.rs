@@ -443,9 +443,12 @@ mod tests {
                 }
             }
             for (p, b) in px.iter_mut().zip(&blurred) {
-                let diff = luma(p.map(f32::from)) - b;
-                let d =
-                    local::SHARPEN * diff.signum() * (diff.abs() - local::SHARPEN_CORING).max(0.0);
+                let l = luma(p.map(f32::from));
+                let diff = l - b;
+                let d = (local::SHARPEN
+                    * diff.signum()
+                    * (diff.abs() - local::SHARPEN_CORING).max(0.0))
+                .max(-local::SHARPEN_MAX_DARKEN * l);
                 *p = p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16);
             }
         }

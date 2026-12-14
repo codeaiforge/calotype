@@ -711,7 +711,8 @@ pub fn develop_late(
             let mut merged = merged;
             rec.step("hot_pixels", || {
                 use calotype_merge::hot_pixels::{
-                    HOT_MIN_EXPOSURE_NS, HOT_SIGMA, find_hot_pixels, fix_hot_pixels, landing_sites,
+                    COLD_SIGMA, HOT_MIN_EXPOSURE_NS, HOT_SIGMA, find_hot_pixels, fix_cold_sites,
+                    fix_hot_pixels, landing_sites,
                 };
                 let applied = burst[r].exposure_ns >= HOT_MIN_EXPOSURE_NS;
                 let sites = if applied {
@@ -723,6 +724,8 @@ pub fn develop_late(
                 let (w, h) = (merged.data.width, merged.data.height);
                 let fixed = landing_sites(&sites, &offsets, r, w, h);
                 fix_hot_pixels(&mut merged.data, &fixed);
+                // At any exposure: a dead site goes black once the shadows are lifted (#122).
+                let cold = fix_cold_sites(&mut merged.data, noise, merged.effective_frames);
                 (
                     (),
                     json!({
@@ -732,6 +735,9 @@ pub fn develop_late(
                         "sigma": HOT_SIGMA,
                         "min_exposure_ms": HOT_MIN_EXPOSURE_NS / 1_000_000,
                         "rule": "above 4 same-colour neighbours' median by 8 sigma in every frame, next sites not raised; fixed where each frame's copy landed",
+                        "cold_sites_fixed": cold,
+                        "cold_sigma": COLD_SIGMA,
+                        "cold_rule": "merged site below 4 same-colour neighbours' median by 8 merge sigma, next sites not lowered by 3; set to that median",
                     }),
                 )
             });
@@ -1387,6 +1393,30 @@ mod tests {
             .find(|s| s.name == "hot_pixels")
             .expect("hot_pixels");
         assert_eq!(step.params["applied"], false);
+    }
+
+    /// #122: a dead site (at black in every frame) is lifted in the merge, at any exposure.
+    #[test]
+    fn a_dead_site_is_lifted_in_the_merge() {
+        let dead = |v: u16| {
+            let mut f = frame(v);
+            f.data.set(8, 6, 64);
+            f
+        };
+        let d = develop(
+            &[dead(500), dead(510), dead(490)],
+            &AuxInputs::default(),
+            &Settings::default(),
+        )
+        .unwrap();
+        let step = d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "hot_pixels")
+            .expect("hot_pixels");
+        assert_eq!(step.params["cold_sites_fixed"], 1);
+        assert_eq!(step.params["cold_sigma"], 8.0);
     }
 
     #[test]

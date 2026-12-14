@@ -137,6 +137,49 @@ pub fn fix_hot_pixels(mosaic: &mut BayerPlane<f32>, sites: &[(u32, u32)]) {
     }
 }
 
+/// How far below its neighbours' median a merged site must be, in the merge's noise σ, to be
+/// a cold site (#122).
+pub const COLD_SIGMA: f32 = 8.0;
+
+/// Lifts cold sites in the merged mosaic of `frames` (effective) frames to their same-colour
+/// neighbours' median: far below them by [`COLD_SIGMA`] × the merge's σ (the variance model
+/// `noise` ÷ `frames`), with no next site (another colour) below its own by [`SPREAD_SIGMA`].
+/// One dark site is the sensor; demosaic would spread it into a dark cross that the shadow lift
+/// turns black (#122). Returns how many were lifted.
+pub fn fix_cold_sites(mosaic: &mut BayerPlane<f32>, noise: [f32; 2], frames: f32) -> usize {
+    let (w, h) = (mosaic.width, mosaic.height);
+    let frames = frames.max(1.0);
+    let src = &*mosaic;
+    let at = |x: usize, y: usize| src.get(x, y);
+    let below = |x: usize, y: usize, k: f32| {
+        let m = neighbour_median(at, w, h, x, y);
+        let sd = ((noise[0] * m.max(0.0) + noise[1]).max(0.0) / frames).sqrt();
+        (at(x, y) < m - k * sd).then_some(m)
+    };
+    let fixes: Vec<(usize, f32)> = (0..w * h)
+        .into_par_iter()
+        .filter_map(|i| {
+            let (x, y) = (i % w, i / w);
+            let m = below(x, y, COLD_SIGMA)?;
+            let spread = [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)]
+                .iter()
+                .any(|&(dx, dy)| {
+                    let (nx, ny) = (x as isize + dx, y as isize + dy);
+                    nx >= 0
+                        && ny >= 0
+                        && (nx as usize) < w
+                        && (ny as usize) < h
+                        && below(nx as usize, ny as usize, SPREAD_SIGMA).is_some()
+                });
+            (!spread).then_some((i, m))
+        })
+        .collect();
+    for &(i, m) in &fixes {
+        mosaic.data[i] = m;
+    }
+    fixes.len()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +379,48 @@ mod tests {
         m.set(63, 63, 0.9);
         fix_hot_pixels(&mut m, &sites);
         assert!((m.get(0, 0) - LEVEL).abs() < 1e-6 && (m.get(63, 63) - LEVEL).abs() < 1e-6);
+    }
+
+    /// A merged mosaic of `frames` frames: flat at LEVEL with the merge's noise.
+    fn merged(frames: f32) -> Plane<f32> {
+        let mut rng = Rng(11);
+        let sd = sigma() / frames.sqrt();
+        Plane::from_vec(W, W, (0..W * W).map(|_| LEVEL + sd * rng.gauss()).collect())
+    }
+
+    /// #122: one site far below its neighbours in the merge is the sensor, not the scene; left
+    /// in, demosaic spreads it into a dark cross that the shadow lift turns black.
+    #[test]
+    fn a_dark_site_in_the_merge_is_lifted() {
+        let mut m = merged(6.0);
+        let sd = sigma() / 6f32.sqrt();
+        m.set(21, 30, LEVEL - 12.0 * sd);
+        assert_eq!(fix_cold_sites(&mut m, NOISE, 6.0), 1);
+        assert!(
+            (m.get(21, 30) - LEVEL).abs() < 3.0 * sd,
+            "{}",
+            m.get(21, 30)
+        );
+    }
+
+    #[test]
+    fn merge_noise_alone_is_left_alone() {
+        let mut m = merged(6.0);
+        let before = m.clone();
+        assert_eq!(fix_cold_sites(&mut m, NOISE, 6.0), 0);
+        assert_eq!(m.data, before.data);
+    }
+
+    /// A dark detail is wider than one site: its other-colour neighbours are dark too.
+    #[test]
+    fn a_dark_spot_wider_than_one_site_stays() {
+        let mut m = merged(6.0);
+        let sd = sigma() / 6f32.sqrt();
+        for (x, y) in [(20, 30), (21, 30), (20, 31), (21, 31)] {
+            m.set(x, y, LEVEL - 12.0 * sd);
+        }
+        let before = m.clone();
+        assert_eq!(fix_cold_sites(&mut m, NOISE, 6.0), 0);
+        assert_eq!(m.data, before.data);
     }
 }

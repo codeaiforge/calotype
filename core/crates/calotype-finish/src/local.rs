@@ -31,6 +31,9 @@ pub const SHARPEN_SIGMA: f32 = 1.5;
 /// Coring: luma differences below this (16-bit; about 1.5 of 255 levels) are grain, not detail,
 /// and are left alone, so sharpening does not amplify the noise the merge left.
 pub const SHARPEN_CORING: f32 = 385.0;
+/// Sharpening darkens a pixel by at most this share of its luma: in a lifted dim shadow the
+/// undershoot beside an edge outweighs the pixel, and clipped every channel to black (#122).
+pub const SHARPEN_MAX_DARKEN: f32 = 0.5;
 
 /// Bilinear sample of `p`, which covers a `w` × `h` image, at that image's pixel (x, y).
 #[inline]
@@ -379,8 +382,10 @@ fn blur_column<'a>(
 /// Pixel `p` sharpened, given the blurred luma `b` around it.
 #[inline]
 fn sharpened(p: [u16; 3], b: f32) -> [u16; 3] {
-    let diff = luma(p.map(f32::from)) - b;
-    let d = SHARPEN * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0);
+    let l = luma(p.map(f32::from));
+    let diff = l - b;
+    let d = (SHARPEN * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0))
+        .max(-SHARPEN_MAX_DARKEN * l);
     p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16)
 }
 
@@ -422,6 +427,22 @@ mod tests {
         let img = Plane::new(64, 64, [0.15f32; 3]);
         let e = skin_exposure(&img, &identity_colour(), 1.0, &Plane::new(8, 8, 0.95));
         assert_eq!(e.boost, 1.0);
+    }
+
+    /// #122: in a lifted dim shadow the undershoot beside a bright edge is larger than the
+    /// pixel itself; subtracted from every channel it clipped them to 0, a black speck on
+    /// eyebrows and glasses frames. Sharpening darkens a pixel by at most half.
+    #[test]
+    fn sharpen_never_turns_a_dark_pixel_black() {
+        let mut img = Plane::new(16, 16, [40000u16; 3]);
+        img.set(8, 8, [3000, 2000, 1500]);
+        sharpen(&mut img);
+        let p = img.get(8, 8);
+        assert!(p.iter().all(|&c| c > 0), "{p:?}");
+        assert!(
+            luma(p.map(f32::from)) >= 0.5 * luma([3000.0, 2000.0, 1500.0]) - 1.0,
+            "{p:?}"
+        );
     }
 
     #[test]
