@@ -26,7 +26,9 @@ class ExposurePlanTest {
             oisOn = true,
             predictedBlurPx = 5.0f,
             predictedNoiseRatio = 0.71f,
-            rule = "dim, steady: longest frames the motion allows"
+            rule = "dim, steady: longest frames the motion allows",
+            tripod = false,
+            stoppedAfter = null
         )
 
     @Test

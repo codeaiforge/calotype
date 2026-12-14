@@ -42,7 +42,8 @@ internal fun sceneOf(now: ExposureNow, motionDegPerS: Float?) = ExposureScene(
     oisOn = now.oisOn,
     focalPx = now.focalPx,
     isoMin = now.isoMin.toUInt(),
-    exposureMaxNs = now.exposureMaxNs.toULong()
+    exposureMaxNs = now.exposureMaxNs.toULong(),
+    night = false
 )
 
 /**

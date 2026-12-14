@@ -258,6 +258,12 @@ pub struct BurstExposure {
     pub predicted_blur_px: f32,
     pub predicted_noise_ratio: f32,
     pub rule: String,
+    /// Night (#76): taken as tripod frames; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tripod: Option<bool>,
+    /// Night: the user stopped the exposure after this many frames; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stopped_after: Option<u8>,
 }
 
 #[cfg(test)]

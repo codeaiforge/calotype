@@ -125,6 +125,8 @@ pub struct ExposureScene {
     pub focal_px: f32,
     pub iso_min: u32,
     pub exposure_max_ns: u64,
+    /// Night mode (#76): the Night rule, with the motion of the last 1 s.
+    pub night: bool,
 }
 
 /// The burst's exposure the rule chose (ADR-0035): also what the record keeps of it.
@@ -144,6 +146,10 @@ pub struct BurstExposurePlan {
     /// Shadow noise of the merge relative to 12 ring frames at the camera's exposure.
     pub predicted_noise_ratio: f32,
     pub rule: String,
+    /// Night: the phone was still enough for tripod frames.
+    pub tripod: bool,
+    /// Night: the user stopped the exposure after this many frames; set by the app.
+    pub stopped_after: Option<u8>,
 }
 
 /// Each burst frame's exposure for the merge (#97, `calotype_pipeline::burst_exposure`).
@@ -160,7 +166,11 @@ pub fn plan_burst_exposure(scene: ExposureScene) -> BurstExposurePlan {
         focal_px: scene.focal_px,
         iso_min: scene.iso_min,
         exposure_max_ns: scene.exposure_max_ns,
-        mode: calotype_pipeline::burst_exposure::Mode::Photo,
+        mode: if scene.night {
+            calotype_pipeline::burst_exposure::Mode::Night
+        } else {
+            calotype_pipeline::burst_exposure::Mode::Photo
+        },
     });
     BurstExposurePlan {
         after_press: p.source == Source::AfterPress,
@@ -174,6 +184,8 @@ pub fn plan_burst_exposure(scene: ExposureScene) -> BurstExposurePlan {
         predicted_blur_px: p.predicted_blur_px,
         predicted_noise_ratio: p.predicted_noise_ratio,
         rule: p.rule.to_string(),
+        tripod: p.tripod,
+        stopped_after: None,
     }
 }
 
@@ -195,6 +207,8 @@ impl BurstExposurePlan {
             predicted_blur_px: self.predicted_blur_px,
             predicted_noise_ratio: self.predicted_noise_ratio,
             rule: self.rule,
+            tripod: self.tripod.then_some(true),
+            stopped_after: self.stopped_after,
         }
     }
 }
@@ -1367,6 +1381,35 @@ mod tests {
     }
 
     #[test]
+    fn night_plan_crosses_the_ffi() {
+        let p = plan_burst_exposure(ExposureScene {
+            ae_exposure_ns: 60_000_000,
+            ae_iso: 3000,
+            frame_time_ns: 70_000_000,
+            motion_deg_s: Some(0.05),
+            ois_on: true,
+            focal_px: 2770.0,
+            iso_min: 50,
+            exposure_max_ns: 16_000_000_000,
+            night: true,
+        });
+        assert!(p.after_press && p.tripod);
+        assert_eq!(p.frames, 12);
+        assert_eq!(p.stopped_after, None);
+        let rec = serde_json::to_value(p.clone().recorded()).unwrap();
+        assert_eq!(rec["tripod"], true);
+        assert!(rec.get("stopped_after").is_none(), "{rec}");
+        let stopped = BurstExposurePlan {
+            stopped_after: Some(6),
+            ..p
+        };
+        assert_eq!(
+            serde_json::to_value(stopped.recorded()).unwrap()["stopped_after"],
+            6
+        );
+    }
+
+    #[test]
     fn develop_threads_are_named_by_kernel_id() {
         let ids = develop_thread_ids();
         if cfg!(target_os = "linux") {
@@ -1527,6 +1570,7 @@ mod tests {
                         focal_px: 2770.0,
                         iso_min: 50,
                         exposure_max_ns: 16_000_000_000,
+                        night: false,
                     })),
                     None,
                 )
