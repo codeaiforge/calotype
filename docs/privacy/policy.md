@@ -67,5 +67,4 @@ the date above will change.
 
 ## Contact
 
-Questions about this policy: open an issue on the app's support page, or use the contact address on
-the app's Google Play listing.
+Questions about this policy or your data: dsofianos@codeaiforge.com.
