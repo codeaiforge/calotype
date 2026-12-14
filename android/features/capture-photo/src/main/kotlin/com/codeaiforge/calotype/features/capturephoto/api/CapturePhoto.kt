@@ -228,6 +228,8 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
      */
     fun capture(): Boolean {
         if (holding || !gate.fits(pending.get())) return false
+        // The arc at the press, to sort bursts by it (docs/tests/steadiness.md).
+        if (debug) Log.i(EXPOSURE_TAG, "press: steadiness=${camera.steadiness()}")
         val start = SystemClock.elapsedRealtimeNanos()
         val plan = planExposure(camera, exposureAfterPress(appContext))
         if (plan?.afterPress != true) return take(camera.takeFrames(frameCap(appContext)), plan, start)
