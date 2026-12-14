@@ -28,4 +28,12 @@ class NoNetworkTest {
         val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
         assertFalse(info.requestedPermissions.orEmpty().contains(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION))
     }
+
+    /** No foreground service, so nothing to declare to Play (LiteRT's request is removed, #104). */
+    @Test
+    fun the_app_does_not_request_foreground_services() {
+        val context = RuntimeEnvironment.getApplication()
+        val info = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS)
+        assertFalse(info.requestedPermissions.orEmpty().any { it.startsWith("android.permission.FOREGROUND_SERVICE") })
+    }
 }
