@@ -14,6 +14,7 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.After
@@ -46,7 +47,7 @@ class NightCaptureTest {
     private val handheld = plan(tripod = false, exposureNs = 333_333_333u)
 
     private class FakeCamera(
-        val planned: BurstExposurePlan,
+        var planned: BurstExposurePlan?,
         val replanned: BurstExposurePlan,
         val settles: suspend () -> Boolean = { true },
         val exposes: suspend (ManualStop) -> Int = { 12 }
@@ -92,6 +93,19 @@ class NightCaptureTest {
 
     private fun ended(night: NightCapture): NightState = runBlocking {
         withTimeout(5_000) { night.state.first { it is NightState.Done || it is NightState.Stopped || it is NightState.Failed } }
+    }
+
+    @Test
+    fun a_refresh_without_a_plan_keeps_the_last_one() {
+        // The camera has no frame result now and then (measured: every 1.5-2.5 s on the Redmi);
+        // the pill and chips must not blink out each time.
+        val camera = FakeCamera(tripod, handheld)
+        val night = nightOn(camera)
+        scope.launch { night.followPlan() }
+        runBlocking { withTimeout(2_000) { night.state.first { it == NightState.Idle(tripod) } } }
+        camera.planned = null
+        runBlocking { delay(1_200) }
+        assertEquals(NightState.Idle(tripod), night.state.value)
     }
 
     @Test

@@ -130,7 +130,10 @@ class NightCapture internal constructor(private val camera: NightCamera, private
     /** Keeps the idle plan current for the chips; runs while the screen shows Night. */
     internal suspend fun followPlan() {
         while (scope.isActive) {
-            if (state.value is NightState.Idle) mutableState.value = NightState.Idle(camera.plan(handheld = false))
+            // The camera has no frame result now and then: the last plan stays rather than blink out.
+            val idle = state.value as? NightState.Idle
+            // Only over that idle state: a shot that started meanwhile is not overwritten.
+            if (idle != null) mutableState.compareAndSet(idle, NightState.Idle(camera.plan(handheld = false) ?: idle.plan))
             delay(PLAN_REFRESH_MS)
         }
     }
