@@ -128,6 +128,7 @@ pub fn run(inputs: &[std::path::PathBuf], motion_deg_s: f32, ois: bool) -> Resul
         focal_px: burst_exposure::FOCAL_PX_REDMI_MAIN,
         iso_min: 50,
         exposure_max_ns: 400_000_000,
+        mode: burst_exposure::Mode::Photo,
     };
     for ms in [70u64, 100, 150, 250, 400] {
         let t = ms * 1_000_000;

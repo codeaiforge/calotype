@@ -29,7 +29,26 @@ pub struct Scene {
     /// The sensor's lowest ISO and longest exposure.
     pub iso_min: u32,
     pub exposure_max_ns: u64,
+    /// Photo (the dim-light rule) or Night (#76).
+    pub mode: Mode,
 }
+
+/// Which rule plans the burst.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Photo mode: frames after the press only when dim and steady, within 2 s.
+    Photo,
+    /// Night mode (#76, docs/superpowers/specs/2026-12-14-night-mode-design.md): always after the
+    /// press, up to 4 s handheld or 16 s on a tripod.
+    Night,
+}
+
+/// Night: a phone moving at most this (mean over the last 1 s) is on a tripod or resting.
+pub const NIGHT_TRIPOD_DEG_S: f32 = 0.25;
+/// Night on a tripod: 12 frames within this.
+pub const NIGHT_TRIPOD_BUDGET_NS: u64 = 16_000_000_000;
+/// Night in the hand: 12 frames within this.
+pub const NIGHT_HANDHELD_BUDGET_NS: u64 = 4_000_000_000;
 
 /// Where the burst's frames come from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,6 +74,8 @@ pub struct Plan {
     pub predicted_noise_ratio: f32,
     /// Which branch of the rule decided, in plain words.
     pub rule: &'static str,
+    /// Night only: the phone was still enough for tripod frames.
+    pub tripod: bool,
 }
 
 /// The Redmi Note 14 5G's main camera: 5.243 mm (24 mm equivalent) on a 4000 × 3000 RAW frame,
@@ -113,7 +134,11 @@ pub fn plan(scene: &Scene) -> Plan {
         predicted_blur_px: blur_px(scene, scene.ae_exposure_ns),
         predicted_noise_ratio: 1.0,
         rule,
+        tripod: false,
     };
+    if scene.mode == Mode::Night {
+        return plan_night(scene, ring);
+    }
     if scene.ae_exposure_ns == 0 || scene.ae_iso == 0 || scene.frame_time_ns == 0 {
         return ring("no exposure reported: the camera's exposure");
     }
@@ -163,6 +188,57 @@ pub fn plan(scene: &Scene) -> Plan {
         } else {
             "dim, steady: 12 frames in the 2 s budget"
         },
+        tripod: false,
+    }
+}
+
+/// Night (#76): no dim test; the motion over the last 1 s picks tripod or handheld, and the
+/// frames are the longest the motion, the ISO floor, the sensor and that budget allow.
+fn plan_night(scene: &Scene, ring: impl Fn(&'static str) -> Plan) -> Plan {
+    if scene.ae_exposure_ns == 0 || scene.ae_iso == 0 {
+        return ring("night, no exposure reported: the camera's exposure");
+    }
+    let Some(motion) = scene.motion_deg_s.filter(|m| m.is_finite()) else {
+        return ring("night, no gyroscope: the camera's exposure");
+    };
+    let tripod = motion <= NIGHT_TRIPOD_DEG_S;
+    let budget = if tripod {
+        NIGHT_TRIPOD_BUDGET_NS
+    } else {
+        NIGHT_HANDHELD_BUDGET_NS
+    } / MAX_FRAMES;
+    let light = scene.ae_exposure_ns as f64 * f64::from(scene.ae_iso);
+    let per_px = blur_px(scene, 1_000_000_000);
+    let by_motion = if per_px > 0.0 {
+        (f64::from(BLUR_BUDGET_PX / per_px) * 1e9) as u64
+    } else {
+        u64::MAX
+    };
+    let by_iso = (light / f64::from(scene.iso_min.max(1))) as u64;
+    let t = by_motion.min(by_iso).min(scene.exposure_max_ns).min(budget);
+    if t == 0 {
+        return ring("night, no exposure possible: the camera's exposure");
+    }
+    let ring_light = MAX_FRAMES as f32 * scene.ae_exposure_ns as f32;
+    let rule = match (tripod, t) {
+        (true, t) if t == budget => "night, tripod: 12 frames in the 16 s budget",
+        (false, t) if t == budget => "night, handheld: 12 frames in the 4 s budget",
+        (true, t) if t == by_iso => "night, tripod: longest frames at the lowest ISO",
+        (false, t) if t == by_iso => "night, handheld: longest frames at the lowest ISO",
+        (true, t) if t == by_motion => "night, tripod: longest frames the motion allows",
+        (false, t) if t == by_motion => "night, handheld: longest frames the motion allows",
+        (true, _) => "night, tripod: the sensor's longest exposure",
+        (false, _) => "night, handheld: the sensor's longest exposure",
+    };
+    Plan {
+        source: Source::AfterPress,
+        exposure_ns: t,
+        iso: (light / t as f64).round().max(1.0) as u32,
+        frames: MAX_FRAMES as u8,
+        predicted_blur_px: blur_px(scene, t),
+        predicted_noise_ratio: (ring_light / (MAX_FRAMES * t) as f32).sqrt(),
+        rule,
+        tripod,
     }
 }
 
@@ -198,7 +274,79 @@ mod tests {
             focal_px: FOCAL_PX_REDMI_MAIN,
             iso_min: 50,
             exposure_max_ns: 16_000_000_000,
+            mode: Mode::Photo,
         }
+    }
+
+    fn night(ae_ns: u64, iso: u32, motion: Option<f32>, max_ns: u64) -> Scene {
+        Scene {
+            ae_exposure_ns: ae_ns,
+            ae_iso: iso,
+            frame_time_ns: 70_000_000,
+            motion_deg_s: motion,
+            ois_on: true,
+            focal_px: FOCAL_PX_REDMI_MAIN,
+            iso_min: 50,
+            exposure_max_ns: max_ns,
+            mode: Mode::Night,
+        }
+    }
+
+    #[test]
+    fn night_tripod_uses_16_s_budget() {
+        let p = plan(&night(60_000_000, 3000, Some(0.05), 16_000_000_000));
+        assert_eq!(p.source, Source::AfterPress);
+        assert_eq!(p.frames, 12);
+        assert_eq!(p.exposure_ns, 1_333_333_333);
+        assert!(p.tripod);
+        assert_eq!(p.rule, "night, tripod: 12 frames in the 16 s budget");
+    }
+
+    #[test]
+    fn night_handheld_capped_at_333_ms() {
+        let p = plan(&night(60_000_000, 3000, Some(0.5), 16_000_000_000));
+        assert_eq!(p.source, Source::AfterPress);
+        assert!(p.exposure_ns <= 333_333_333, "{}", p.exposure_ns);
+        assert!(!p.tripod);
+        assert_eq!(p.rule, "night, handheld: 12 frames in the 4 s budget");
+    }
+
+    #[test]
+    fn night_handheld_motion_sets_length() {
+        let p = plan(&night(60_000_000, 3000, Some(1.5), 16_000_000_000));
+        let ms = p.exposure_ns as f64 / 1e6;
+        assert!((ms - 207.0).abs() / 207.0 < 0.05, "{ms} ms");
+        assert!(!p.tripod);
+        assert_eq!(p.rule, "night, handheld: longest frames the motion allows");
+    }
+
+    #[test]
+    fn night_at_threshold_is_tripod() {
+        assert!(plan(&night(60_000_000, 3000, Some(0.25), 16_000_000_000)).tripod);
+        assert!(!plan(&night(60_000_000, 3000, Some(0.2501), 16_000_000_000)).tripod);
+    }
+
+    #[test]
+    fn night_bright_scene_keeps_brightness() {
+        let p = plan(&night(10_000_000, 100, Some(0.05), 16_000_000_000));
+        let kept = p.exposure_ns as f64 * f64::from(p.iso) / (10e6 * 100.0);
+        assert!((kept - 1.0).abs() < 0.01, "same brightness: {kept}");
+        assert!(p.rule.ends_with("lowest ISO"), "{}", p.rule);
+    }
+
+    #[test]
+    fn night_tripod_capped_by_sensor() {
+        let p = plan(&night(60_000_000, 3000, Some(0.05), 400_000_000));
+        assert_eq!(p.exposure_ns, 400_000_000);
+        assert!(p.tripod);
+    }
+
+    #[test]
+    fn night_no_gyroscope_uses_ring() {
+        let p = plan(&night(60_000_000, 3000, None, 16_000_000_000));
+        assert_eq!(p.source, Source::Ring);
+        assert!(!p.tripod);
+        assert_eq!(p.rule, "night, no gyroscope: the camera's exposure");
     }
 
     #[test]

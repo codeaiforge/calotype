@@ -160,6 +160,7 @@ pub fn plan_burst_exposure(scene: ExposureScene) -> BurstExposurePlan {
         focal_px: scene.focal_px,
         iso_min: scene.iso_min,
         exposure_max_ns: scene.exposure_max_ns,
+        mode: calotype_pipeline::burst_exposure::Mode::Photo,
     });
     BurstExposurePlan {
         after_press: p.source == Source::AfterPress,
