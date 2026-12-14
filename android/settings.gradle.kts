@@ -27,7 +27,7 @@ rootProject.name = "calotype"
 val layers =
     mapOf(
         "pages" to listOf("viewfinder", "review", "viewer", "gallery", "trash", "storage", "settings", "onboarding", "legal", "calibration", "redevelop", "assist", "hardware", "help"),
-        "widgets" to listOf("shutter-bar", "lens-switcher", "mode-strip", "exposure-readout", "frame-meter", "processing-card", "photo-record", "compare-slider"),
+        "widgets" to listOf("shutter-bar", "lens-switcher", "mode-strip", "exposure-readout", "frame-meter", "processing-card", "photo-record", "compare-slider", "night-countdown"),
         "features" to listOf("capture-photo", "switch-lens", "toggle-overlays", "manual-exposure", "redevelop-photo", "calibrate-lens", "share-with-credentials", "edit-in-another-app", "describe-scene", "manage-storage", "grant-permissions"),
         "entities" to listOf("photo", "burst", "lens", "camera-session", "processing-record", "overlay-settings", "consent"),
         "shared" to listOf("ui", "camera", "gl", "native", "ml", "storage", "c2pa", "a11y", "lib", "config", "hardware"),

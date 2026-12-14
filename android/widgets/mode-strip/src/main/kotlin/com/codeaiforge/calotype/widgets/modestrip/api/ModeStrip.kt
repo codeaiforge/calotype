@@ -23,7 +23,7 @@ import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 
 /**
  * Mode strip (Figma 2:48): the active mode in amber Semibold. Only modes that exist are listed;
- * Night, Portrait and Pro arrive with their features.
+ * Portrait and Pro arrive with their features.
  */
 @Composable
 fun ModeStrip(modes: List<String>, active: String, onSelect: (String) -> Unit, modifier: Modifier = Modifier) {

@@ -166,10 +166,12 @@ class NightCapture internal constructor(private val camera: NightCamera, private
     }
 }
 
-/** Night for a camera screen: photos develop through [CapturePhoto] with [CaptureMode.Night]. */
+/**
+ * Night for a camera screen: photos develop through the screen's [capture] (its status, its
+ * queue), their records naming [CaptureMode.Night].
+ */
 @Composable
-fun rememberNightCapture(camera: CameraController): NightCapture {
-    val capture = rememberCapturePhoto(camera, CaptureMode.Night)
+fun rememberNightCapture(capture: CapturePhoto, camera: CameraController): NightCapture {
     val scope = rememberCoroutineScope()
     val night =
         remember(capture, camera) {

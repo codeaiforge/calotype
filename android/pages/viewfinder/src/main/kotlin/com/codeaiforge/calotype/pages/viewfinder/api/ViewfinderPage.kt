@@ -48,15 +48,18 @@ import com.codeaiforge.calotype.features.switchlens.api.Zoomer
 import com.codeaiforge.calotype.features.switchlens.api.pinchToZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.AspectMask
 import com.codeaiforge.calotype.pages.viewfinder.ui.CANCEL_CAPTION
+import com.codeaiforge.calotype.pages.viewfinder.ui.ModeOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.PhotoOptions
 import com.codeaiforge.calotype.pages.viewfinder.ui.SystemAlerts
 import com.codeaiforge.calotype.pages.viewfinder.ui.TimerOverlay
+import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderModes
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZoomControls
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberPhotoChoices
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberShoot
+import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderMode
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderZoom
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
@@ -69,7 +72,6 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeRadius
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.widgets.lensswitcher.api.LensOption
-import com.codeaiforge.calotype.widgets.modestrip.api.ModeStrip
 import com.codeaiforge.calotype.widgets.processingcard.api.NextShotPill
 import com.codeaiforge.calotype.widgets.processingcard.api.ProcessingCard
 import com.codeaiforge.calotype.widgets.processingcard.api.WAITING_TEXT
@@ -90,9 +92,10 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val camera = remember { CameraController.get(context).apply { retry() } }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (access.granted) camera.start() }
     val capture = rememberCapturePhoto(camera)
-    // Self-timer (Figma screen 32): pausing the screen cancels the countdown.
+    val mode = rememberViewfinderMode(capture, camera) // Photo or Night (#76)
+    val steadiness = rememberSteadiness(camera).value
+    // Self-timer (Figma 32; pausing cancels it) and photo options (Figma 33, from the top bar's settings).
     val timer = rememberSelfTimer(capture, camera)
-    // Photo options (Figma screen 33): aspect and self-timer, opened by the top bar's settings button.
     val choices = rememberPhotoChoices()
     val counting by timer.running.collectAsStateWithLifecycle()
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
@@ -101,34 +104,30 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val facing by camera.facing.collectAsStateWithLifecycle()
     val selected by camera.selected.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
-
     val captureStatus by capture.status.collectAsStateWithLifecycle()
     val framesReady by camera.frames.count.collectAsStateWithLifecycle()
     val latest = rememberLatestPhoto(captureStatus)
     val (progress, waits) = rememberAfterShutter(capture)
-
     val (message, action) = cameraMessage(access, state)
-    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, shutterReady(state, framesReady, waits))
+    val ready = shutterReady(state, framesReady, waits)
+    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, ready, mode.nightShot)
     val zoomer = remember(camera) { Zoomer(camera) }
     val zoom = rememberViewfinderZoom(camera, zoomer)
     val focusSet = camera.metering.collectAsStateWithLifecycle().value.point != null
     ViewfinderScreen(
         settings = settings,
-        onSettingsChange = {
-            settings = it
-            saveOverlaySettings(context, it)
-        },
+        onSettingsChange = { settings = it.also { new -> saveOverlaySettings(context, new) } },
         onOpenSettings = { choices.open = true },
         message = message,
         action = action,
         top = { NextShotPill(developing = progress != null, waits) },
         bottom = {
-            ModeStrip(listOf(PHOTO, ASSIST), active = PHOTO, onSelect = { if (it == ASSIST) onOpenAssist() })
+            ViewfinderModes(mode, gyroscope = steadiness != null, onOpenAssist)
             ShutterBar(
-                enabled = shutterReady(state, framesReady, waits),
+                enabled = ready,
                 status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
                 onShutter = shoot,
-                steadiness = rememberSteadiness(camera).value,
+                steadiness = steadiness,
                 thumbnail = progress?.quick ?: latest?.second,
                 onOpenPhotos = onOpenPhotos.takeIf { latest != null || progress != null },
                 processing = progress?.fraction,
@@ -140,8 +139,8 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         }
     ) {
         if (access.granted) {
-            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress) {
-                TimerOverlay(choices, timer)
+            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress, zoomShown = !mode.isNight) {
+                ModeOverlay(mode) { TimerOverlay(choices, timer) }
             }
         }
     }
@@ -162,6 +161,7 @@ private fun BoxScope.CameraArea(
     zoom: ViewfinderZoom,
     zoomer: Zoomer,
     progress: DevelopProgress?,
+    zoomShown: Boolean,
     overlay: @Composable BoxScope.() -> Unit
 ) {
     val activity = LocalActivity.current
@@ -179,6 +179,8 @@ private fun BoxScope.CameraArea(
     when {
         // Figma screen 7: 12 dp from the preview's sides and bottom, where the zoom controls were.
         progress != null -> ProcessingCard(progress, Modifier.align(Alignment.BottomCenter).padding(12.dp))
+        // Night's chips and Stop sit where the zoom controls were.
+        !zoomShown -> Unit
         facing == Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
         // Figma screens 1 and 31: lens switcher or zoom ruler, 12 dp from the preview's bottom.
         else -> ZoomControls(zoom, camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) }, selected, zoomer::zoomTo)
@@ -268,8 +270,6 @@ private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, Image
 
 /** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
 private const val MIN_FRAMES = 4
-private const val PHOTO = "Photo"
-private const val ASSIST = "Assist"
 private const val MS_PER_S = 1000.0
 
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */

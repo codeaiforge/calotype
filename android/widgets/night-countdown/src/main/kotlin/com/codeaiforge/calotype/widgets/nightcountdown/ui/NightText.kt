@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
+package com.codeaiforge.calotype.widgets.nightcountdown.ui
+
+import com.codeaiforge.calotype.features.capturephoto.api.NightState
+import java.util.Locale
+import uniffi.calotype_ffi.BurstExposurePlan
+
+private const val MS_PER_S = 1_000L
+private const val NS_PER_MS = 1_000_000L
+private const val NS_PER_S = 1e9
+
+/** Night's words (#76, Figma 4:149): the pill, the chips' values, whole seconds. */
+internal fun wholeSeconds(ms: Long) = (ms + MS_PER_S / 2) / MS_PER_S
+
+internal fun pill(state: NightState): String? = when (state) {
+    is NightState.Idle -> state.plan?.let(::regime)
+    NightState.Settling -> "Settling…"
+    is NightState.Exposing -> regime(state.plan)
+    NightState.Done -> "Night photo taken"
+    is NightState.Stopped -> if (state.kept > 0) "Stopped · ${state.kept} frames kept" else "Stopped · nothing kept"
+    is NightState.Failed -> state.message
+}
+
+internal fun regime(plan: BurstExposurePlan) = if (plan.tripod) "Phone is steady · tripod mode" else "Hold steady · handheld"
+
+internal fun exposure(plan: BurstExposurePlan): String {
+    val ns = plan.exposureNs.toLong()
+    return if (ns >= NS_PER_S) "%.1f s".format(Locale.ROOT, ns / NS_PER_S) else "${ns / NS_PER_MS} ms"
+}
+
+internal fun planOf(state: NightState): BurstExposurePlan? = when (state) {
+    is NightState.Idle -> state.plan
+    is NightState.Exposing -> state.plan
+    else -> null
+}

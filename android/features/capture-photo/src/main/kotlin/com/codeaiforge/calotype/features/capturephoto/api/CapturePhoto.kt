@@ -269,7 +269,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         val start = SystemClock.elapsedRealtimeNanos()
         if (!plan.afterPress) {
             val taken = camera.takeFrames(frameCap(appContext))
-            return taken.count.takeIf { take(taken, plan, start) } ?: 0
+            return taken.count.takeIf { take(taken, plan, start, CaptureMode.Night) } ?: 0
         }
         holding = true
         var kept = 0
@@ -280,7 +280,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 failed = {},
                 taken = {
                     kept = it.count
-                    take(it, asTaken(plan, it.count), start)
+                    take(it, asTaken(plan, it.count), start, CaptureMode.Night)
                 }
             )
         } finally {
@@ -289,7 +289,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         return kept
     }
 
-    private fun take(taken: TakenFrames, plan: BurstExposurePlan?, start: Long): Boolean {
+    private fun take(taken: TakenFrames, plan: BurstExposurePlan?, start: Long, mode: CaptureMode = this.mode): Boolean {
         if (taken.count == 0) {
             Log.w(TAG, "capture: no frames in the ring")
             camera.resumeRaw()
@@ -319,7 +319,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
         // The zoom shown and the shape chosen when the shutter was pressed (#71, #73), and the exposure (#97).
-        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure)
+        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure, mode)
         worker.launch { process(taken, shutterAt, place, framing) }
         return true
     }
@@ -358,7 +358,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 if (!keptOne) expected = PhaseEnds.of(result.recordJson, t2 - t1)
                 val photo = Photo.takenNow()
                 // The place goes into the EXIF before signing, so the signature covers it (ADR-0023).
-                val (placed, record) = withPlace(result.jpeg, mode.writeInto(result.recordJson), place, appContext.cacheDir)
+                val (placed, record) = withPlace(result.jpeg, framing.mode.writeInto(result.recordJson), place, appContext.cacheDir)
                 val (jpeg, recordJson) = credentials.attach(placed, record)
                 val uri = library.add(photo, jpeg, recordJson)
                 val saveMs = SystemClock.elapsedRealtime() - t2
@@ -543,9 +543,9 @@ private fun MlSource.onAsked(asked: () -> Unit) = object : MlSource {
 
 /**
  * The viewfinder zoom (crop step) and chosen shape (aspect_crop step) at the shutter, and the
- * frames' exposure plan for the record (#97).
+ * frames' exposure plan for the record (#97), and the mode the record names (Night's own, #76).
  */
-private class Framing(val zoom: Float, val aspect: CoreAspect, val exposure: BurstExposurePlan? = null)
+private class Framing(val zoom: Float, val aspect: CoreAspect, val exposure: BurstExposurePlan? = null, val mode: CaptureMode)
 
 /** The shape for the core's develop (its aspect_crop step). */
 internal fun PhotoAspect.core() = CoreAspect(long.toUInt(), short.toUInt())
