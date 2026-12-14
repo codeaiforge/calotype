@@ -4,6 +4,7 @@
 use calotype_image::{BayerPlane, Cfa, Channel, Plane, Rgb16Image, RgbF32Image};
 use rayon::prelude::*;
 
+pub mod chroma;
 pub mod hdr;
 pub mod lens;
 pub mod local;

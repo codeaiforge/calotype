@@ -939,6 +939,22 @@ pub fn develop_late(
             }),
         )
     });
+    // Colour noise in dim scenes (#122, ADR-0045); luma, where the detail is, is untouched.
+    let strength = 1.0 - calotype_finish::brightness_t(scene_brightness);
+    rec.step("chroma_denoise", || {
+        calotype_finish::chroma::denoise(&mut image, strength);
+        (
+            (),
+            json!({
+                "applied": strength > 0.0,
+                "strength": strength,
+                "method": "guided filter on B−Y and R−Y with the luma as guide, fitted at 1/4 size; luma kept",
+                "scale": calotype_finish::chroma::SCALE,
+                "radius_px": calotype_finish::chroma::SCALE * calotype_finish::chroma::RADIUS,
+                "rule": "full in dim scenes, none in bright ones (log-interpolated by scene brightness, as the tone target)",
+            }),
+        )
+    });
     // Lens correction resamples, so it takes the 16-bit pixels and converts after.
     let format = if aux.lens.is_some() {
         PixelFormat::Rgb16
@@ -1250,6 +1266,7 @@ mod tests {
                 "tone_local",
                 "encode",
                 "look",
+                "chroma_denoise",
                 "sharpen"
             ]
         );
@@ -1275,6 +1292,34 @@ mod tests {
         assert_eq!((d.image.width(), d.image.height()), (9, 16));
         assert_eq!(last.params["to"], json!([9, 16]));
         assert_eq!(last.params["upscaled"], Value::Bool(false));
+    }
+
+    #[test]
+    fn colour_noise_is_cleaned_only_in_dim_scenes() {
+        let step = |exposure_ns: u64, iso: u32| {
+            let f = |v: u16| RawFrame {
+                exposure_ns,
+                iso,
+                ..frame(v)
+            };
+            let d = develop(
+                &[f(500), f(510), f(490)],
+                &AuxInputs::default(),
+                &Settings::default(),
+            )
+            .unwrap();
+            d.record
+                .steps
+                .into_iter()
+                .find(|s| s.name == "chroma_denoise")
+                .unwrap()
+                .params
+        };
+        // A lamp-lit room: 1/15 s at ISO 3200.
+        assert_eq!(step(66_000_000, 3200)["strength"], 1.0);
+        // Daylight: 1/1000 s at ISO 50.
+        assert_eq!(step(1_000_000, 50)["strength"], 0.0);
+        assert_eq!(step(1_000_000, 50)["applied"], false);
     }
 
     #[test]
@@ -1371,6 +1416,7 @@ mod tests {
                 "tone_local",
                 "encode",
                 "look",
+                "chroma_denoise",
                 "sharpen"
             ]
         );

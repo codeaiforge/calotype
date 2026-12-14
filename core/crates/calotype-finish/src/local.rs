@@ -3,7 +3,8 @@
 //!
 //! Masks are small planes (the segmenter's 256 × 256) that cover the whole image in the sensor's
 //! orientation; they are sampled bilinearly, so their edges stay soft at full size. Nothing here
-//! smooths skin: the merge is the only denoise, and faces are sharpened like the rest (#34).
+//! smooths skin: the merge is the only luma denoise (dim scenes also get colour-only cleanup,
+//! [`crate::chroma`]), and faces are sharpened like the rest (#34).
 
 use calotype_image::{Plane, Rgb16Image, RgbF32Image};
 use rayon::prelude::*;
