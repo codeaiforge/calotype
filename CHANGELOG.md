@@ -7,6 +7,12 @@ milestone (M1 → 0.1.0 … M10 → 0.10.0).
 
 ## [Unreleased]
 
+### Changed
+
+- **Dim indoor photos and selfies** (#122, ADR-0045): white balance is the camera's own, so
+  lamp-lit rooms are no longer yellow-green; local contrast is halved in dim scenes, so faces are
+  not carved.
+
 ## [0.10.0] — 2026-12-12
 
 Your library (milestone M10): a full-screen viewer, selecting several photos, a Recently deleted

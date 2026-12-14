@@ -768,14 +768,11 @@ pub fn develop_late(
     // decide their parameters, so each keeps its record entry.
     let colour = rec.step("white_balance_ccm", || {
         let as_shot = reference.as_shot_neutral;
-        let estimate = calotype_finish::shades_of_grey(&rgb, guides.as_ref().map(|g| &g.skin));
-        let (neutral, source) = match (aux.illuminant, estimate) {
-            (Some(n), _) => (n, "ml"),
-            (None, Some(e)) => (
-                calotype_finish::refine_neutral(as_shot, e),
-                "as_shot_neutral refined by shades_of_grey",
-            ),
-            (None, None) => (as_shot, "as_shot_neutral"),
+        // The camera's own estimate: a grey-world refinement pulled lamp-lit photos green (#122,
+        // ADR-0045).
+        let (neutral, source) = match aux.illuminant {
+            Some(n) => (n, "ml"),
+            None => (as_shot, "as_shot_neutral"),
         };
         let c = calotype_finish::Colour::new(neutral, &reference.color_matrix);
         (
@@ -783,8 +780,6 @@ pub fn develop_late(
             json!({
                 "illuminant_source": source,
                 "as_shot_neutral": as_shot,
-                "shades_of_grey": estimate,
-                "skin_excluded": guides.is_some(),
                 "gains": c.gains,
                 "output": "linear sRGB D65",
             }),
@@ -1280,6 +1275,35 @@ mod tests {
         assert_eq!((d.image.width(), d.image.height()), (9, 16));
         assert_eq!(last.params["to"], json!([9, 16]));
         assert_eq!(last.params["upscaled"], Value::Bool(false));
+    }
+
+    #[test]
+    fn white_balance_is_the_cameras_own() {
+        // A grey raw under a warm lamp's as-shot neutral: a grey-world estimate would call the
+        // scene neutral and pull the photo green, as it did on four lamp-lit bursts (#122).
+        // 64 × 48: large enough for the estimate's sample (every 7th pixel, 64 at least).
+        let lamp = |v: u16| RawFrame {
+            data: Plane::new(64, 48, v),
+            as_shot_neutral: [0.8, 1.0, 0.5],
+            ..frame(v)
+        };
+        let d = develop(
+            &[lamp(500), lamp(510), lamp(490)],
+            &AuxInputs::default(),
+            &Settings::default(),
+        )
+        .unwrap();
+        let step = d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "white_balance_ccm")
+            .unwrap();
+        let expected =
+            calotype_finish::Colour::new([0.8, 1.0, 0.5], &[1., 0., 0., 0., 1., 0., 0., 0., 1.])
+                .gains;
+        assert_eq!(step.params["illuminant_source"], "as_shot_neutral");
+        assert_eq!(step.params["gains"], json!(expected));
     }
 
     #[test]

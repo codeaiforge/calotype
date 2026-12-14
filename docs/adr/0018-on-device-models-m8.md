@@ -25,7 +25,8 @@ Candidates checked on 2026-12-10:
   0.10 M parameters) and the multi-class selfie segmenter (float32, 4.07 M parameters).
 - Tone mapping becomes skin-aware; sky-aware tone mapping waits for a model whose weights and training
   data allow commercial use.
-- White balance keeps the camera's as-shot estimate, refined by shades-of-grey (Finlayson & Trezzi,
+- (Superseded by ADR-0045: white balance is now the camera's as-shot estimate alone.)
+  White balance keeps the camera's as-shot estimate, refined by shades-of-grey (Finlayson & Trezzi,
   Minkowski p = 6) in the Rust core: not learned, so it needs no training data. Skin pixels are left
   out of the estimate, and the result moves at most halfway (in log space) and 25 % per channel from
   the camera's estimate. FFCC was considered and rejected: its filters must be trained on a labelled

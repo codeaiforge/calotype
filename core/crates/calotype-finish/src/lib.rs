@@ -179,44 +179,6 @@ impl Colour {
     }
 }
 
-/// Shades-of-grey illuminant estimate (Finlayson & Trezzi 2004): the Minkowski p = 6 mean of camera
-/// RGB over every 7th pixel, skipping clipped, very dark and (when a mask is given) skin pixels,
-/// normalised to green. Not learned: no training data. `None` when too few pixels are usable.
-pub fn shades_of_grey(img: &RgbF32Image, skin: Option<&Plane<f32>>) -> Option<[f32; 3]> {
-    const P: i32 = 6;
-    let (w, h) = (img.width, img.height);
-    let (sum, n) = img
-        .data
-        .par_iter()
-        .enumerate()
-        .step_by(7)
-        .filter(|(i, p)| {
-            let usable = p.iter().all(|&v| v < 0.95) && p[1] > 0.02;
-            usable && skin.is_none_or(|s| local::sample(s, i % w, i / w, w, h) <= 0.5)
-        })
-        .map(|(_, p)| (p.map(|v| v.powi(P)), 1usize))
-        .reduce(
-            || ([0.0; 3], 0),
-            |(a, n), (b, m)| ([a[0] + b[0], a[1] + b[1], a[2] + b[2]], n + m),
-        );
-    if n < 64 {
-        return None;
-    }
-    let e = sum.map(|v| (v / n as f32).powf(1.0 / P as f32));
-    (e[1] > 0.0).then(|| e.map(|v| v / e[1]))
-}
-
-/// Half the way (in log space) from the camera's as-shot neutral to `estimate`, each channel moving
-/// at most 25 %: the camera's own estimate stays the anchor, shades-of-grey only nudges it.
-pub fn refine_neutral(as_shot: [f32; 3], estimate: [f32; 3]) -> [f32; 3] {
-    let g = as_shot[1].max(1e-6);
-    std::array::from_fn(|c| {
-        let a = as_shot[c].max(1e-6) / g;
-        let ratio = (estimate[c].max(1e-6) / a).sqrt().clamp(0.8, 1.25);
-        a * ratio * g
-    })
-}
-
 /// Exposure target for the 99th-percentile luminance in bright scenes.
 pub const TARGET_BRIGHT: f32 = 0.95;
 /// Target in dim scenes: about a stop lower, so a dim room looks dim and faces are not pushed
@@ -684,33 +646,5 @@ mod tests {
         assert_eq!(srgb_encode(0.0), 0.0);
         assert!((srgb_encode(1.0) - 1.0).abs() < 1e-6);
         assert!((srgb_encode(0.18) - 0.4613).abs() < 1e-3);
-    }
-
-    #[test]
-    fn shades_of_grey_finds_a_colour_cast_and_refinement_is_bounded() {
-        // A grey world under a warm light: camera red 1.5× green, blue 0.6×.
-        let img = Plane::from_vec(
-            32,
-            32,
-            (0..1024)
-                .map(|i| {
-                    let v = 0.1 + 0.5 * (i % 7) as f32 / 7.0;
-                    [v * 0.6, v * 0.4, v * 0.24]
-                })
-                .collect(),
-        );
-        let e = shades_of_grey(&img, None).unwrap();
-        assert!(
-            (e[0] - 1.5).abs() < 1e-3 && (e[2] - 0.6).abs() < 1e-3,
-            "{e:?}"
-        );
-        // Halfway in log space from neutral, and clamped: 1.5 → √1.5, 0.6 → 0.8 (clamp).
-        let r = refine_neutral([1.0; 3], e);
-        assert!(
-            (r[0] - 1.5f32.sqrt()).abs() < 1e-3 && (r[2] - 0.8).abs() < 1e-6,
-            "{r:?}"
-        );
-        // All skin: nothing to measure.
-        assert_eq!(shades_of_grey(&img, Some(&Plane::new(4, 4, 0.9))), None);
     }
 }
