@@ -81,3 +81,13 @@ fun meanRateDegPerS(g: GyroSamples, fromNs: Long, toNs: Long): Float? {
     if (inside.size < MIN_MOTION_SAMPLES) return null
     return Math.toDegrees(inside.map { hypot(g.x[it], g.y[it]).toDouble() }.average()).toFloat()
 }
+
+/**
+ * True when every sample of the last [holdNs] before [nowNs] turned no faster than [maxDegPerS]
+ * across the lens (#76): a mean would hide a jolt. Too few samples (see [meanRateDegPerS]) is not still.
+ */
+internal fun stillFor(samples: GyroSamples, maxDegPerS: Float, holdNs: Long, nowNs: Long): Boolean {
+    val inside = samples.timeNs.indices.filter { samples.timeNs[it] in (nowNs - holdNs)..nowNs }
+    if (inside.size < MIN_MOTION_SAMPLES) return false
+    return inside.all { Math.toDegrees(hypot(samples.x[it], samples.y[it]).toDouble()) <= maxDegPerS }
+}

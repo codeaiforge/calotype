@@ -32,10 +32,12 @@ import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withTimeoutOrNull
 
 private const val TAG = "CalotypeCamera"
 
@@ -49,6 +51,11 @@ private const val MAX_BURST_SPAN_NS = 2_000_000_000L
 
 /** The hand's motion is measured over this window before the shutter (#97). */
 private const val MOTION_WINDOW_NS = 500_000_000L
+
+/** How often the settle wait looks at the gyroscope. */
+private const val STILL_POLL_MS = 50L
+
+private const val NANOS_PER_MILLI = 1_000_000L
 
 /** Milliseconds since this process started: the cold-start budget's clock. */
 internal fun sinceStart() = android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime()
@@ -645,11 +652,28 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         return exposureNow(c, r)
     }
 
-    /** The phone's mean angular speed over the last 0.5 s, deg/s ([meanRateDegPerS]); null without a gyroscope. */
-    fun motionDegPerS(): Float? {
+    /** The phone's mean angular speed over the last [windowNs] (0.5 s), deg/s ([meanRateDegPerS]); null without a gyroscope. */
+    fun motionDegPerS(windowNs: Long = MOTION_WINDOW_NS): Float? {
         if (gyroPeriodUs == null) return null
         val now = android.os.SystemClock.elapsedRealtimeNanos()
-        return meanRateDegPerS(gyroscope.ring.between(now - MOTION_WINDOW_NS, now), now - MOTION_WINDOW_NS, now)
+        return meanRateDegPerS(gyroscope.ring.between(now - windowNs, now), now - windowNs, now)
+    }
+
+    /**
+     * Waits until the phone has turned no faster than [maxDegPerS] for [holdNs] ([stillFor]): true
+     * once it has, false after [timeoutNs] or without a gyroscope (#76, Night's settle wait).
+     */
+    suspend fun awaitStill(maxDegPerS: Float, holdNs: Long, timeoutNs: Long): Boolean {
+        if (gyroPeriodUs == null) return false
+        return withTimeoutOrNull(timeoutNs / NANOS_PER_MILLI) {
+            while (!isStill(maxDegPerS, holdNs)) delay(STILL_POLL_MS)
+            true
+        } ?: false
+    }
+
+    private fun isStill(maxDegPerS: Float, holdNs: Long): Boolean {
+        val now = android.os.SystemClock.elapsedRealtimeNanos()
+        return stillFor(gyroscope.ring.between(now - holdNs, now), maxDegPerS, holdNs, now)
     }
 
     /** The shutter ring's fill ([steadinessFill]) from the last 0.3 s of motion; null without a gyroscope or a frame. */
@@ -667,8 +691,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      * from the same frames. They come back as from [takeFrames] (call [resumeRaw] once closed); no
      * frames when the sequence could not run to its end within [timeoutMs] ([runManualSequence]).
      */
-    suspend fun takeManual(exposureNs: Long, iso: Int, count: Int, timeoutMs: Long): TakenFrames =
-        runManualSequence(sequenceHost, exposureNs, iso, count, timeoutMs)
+    suspend fun takeManual(exposureNs: Long, iso: Int, count: Int, timeoutMs: Long, stop: ManualStop? = null): TakenFrames =
+        runManualSequence(sequenceHost, exposureNs, iso, count, timeoutMs, stop)
 
     /** A manual sequence holds the RAW stream: [resumeRaw] waits until it ends; camera thread only. */
     private var manualActive = false
@@ -687,6 +711,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
             }
 
             override fun session(): Any? = session
+
+            override fun delivered(): Int = frames.count.value
 
             override suspend fun abort(staleUntilNs: Long) {
                 val done = CompletableDeferred<Unit>()

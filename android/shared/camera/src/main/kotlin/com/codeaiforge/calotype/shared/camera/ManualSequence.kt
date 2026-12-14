@@ -35,8 +35,41 @@ internal class SequenceProgress {
     /** The camera gave up on the sequence (session closed, abortCaptures). */
     fun aborted() = ended.complete(false)
 
-    /** True if completed, false if aborted, null if [timeoutMs] passed first. */
+    /** Ended by [ManualStop]: the frames delivered so far are kept. */
+    @Volatile var stopped = false
+        private set
+
+    fun stop() {
+        stopped = true
+        ended.complete(false)
+    }
+
+    /** True if completed, false if aborted or stopped, null if [timeoutMs] passed first. */
     suspend fun await(timeoutMs: Long): Boolean? = withTimeoutOrNull(timeoutMs) { ended.await() }
+}
+
+/**
+ * Never fewer frames after a Stop: the merge's own minimum (the core's `MIN_FRAMES`).
+ */
+internal const val MIN_STOPPED_FRAMES = 3
+
+/**
+ * Ends a running manual sequence early (#76, Night's Stop): the frames delivered so far are kept
+ * when there are at least [MIN_STOPPED_FRAMES]. Stopping before the sequence starts ends it at once.
+ */
+class ManualStop {
+    private var progress: SequenceProgress? = null
+    private var stopped = false
+
+    fun stop() = synchronized(this) {
+        stopped = true
+        progress?.stop()
+    }
+
+    internal fun attach(p: SequenceProgress) = synchronized(this) {
+        progress = p
+        if (stopped) p.stop()
+    }
 }
 
 /** The camera a manual sequence runs on; [CameraController] in the app, a fake in tests. */
@@ -50,6 +83,9 @@ internal interface SequenceHost {
 
     /** The session now in use (a lens switch or leaving the screen replaces it). */
     fun session(): Any?
+
+    /** RAW frames in the ring (a sequence empties it as it starts). */
+    fun delivered(): Int
 
     /** Sensor timestamp of the newest RAW frame that reached the ring. */
     val rawArrived: StateFlow<Long>
@@ -80,16 +116,28 @@ internal interface SequenceHost {
  * could not start, was aborted, timed out (it is then aborted) or the session changed meanwhile:
  * the frames then in the ring are not the sequence's. Only frames from the sequence's first start
  * on are kept, so RAW frames of the repeating request still in flight when it began are left out.
+ * Ended by [stop], it keeps the frames delivered so far when there are at least [MIN_STOPPED_FRAMES].
  */
-internal suspend fun runManualSequence(host: SequenceHost, exposureNs: Long, iso: Int, count: Int, timeoutMs: Long): TakenFrames {
+internal suspend fun runManualSequence(
+    host: SequenceHost,
+    exposureNs: Long,
+    iso: Int,
+    count: Int,
+    timeoutMs: Long,
+    stop: ManualStop? = null
+): TakenFrames {
     val progress = SequenceProgress()
+    stop?.attach(progress)
     try {
         val session = host.start(exposureNs, iso, count, progress)
         val done = session?.let { progress.await(timeoutMs) }
         // Not started, or the camera changed: nothing of this sequence is in the ring to take or abort.
         val ours = session != null && host.session() === session
+        // Stopped: the frames delivered are taken before the abort empties the ring.
+        val kept = if (ours && done == false) keptAfterStop(host, progress) else null
         // A frame in flight started at most one exposure after the last start the camera reported.
         if (ours && done != true) host.abort(progress.lastStartNs.takeIf { it > 0 }?.plus(exposureNs) ?: 0L)
+        if (kept != null) return kept
         if (ours && done == true) {
             host.flush(progress.lastStartNs)
             withTimeoutOrNull(IMAGE_SLACK_MS) { host.rawArrived.first { it >= progress.lastStartNs } }
@@ -100,6 +148,10 @@ internal suspend fun runManualSequence(host: SequenceHost, exposureNs: Long, iso
         host.finish()
     }
 }
+
+/** The frames a stopped sequence delivered, when there are enough; null otherwise. */
+private fun keptAfterStop(host: SequenceHost, progress: SequenceProgress): TakenFrames? =
+    if (progress.stopped && host.delivered() >= MIN_STOPPED_FRAMES) host.take(progress.firstStartNs) else null
 
 internal fun noFrames() = TakenFrames(emptyList(), emptyList(), null)
 

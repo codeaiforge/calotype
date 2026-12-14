@@ -16,10 +16,10 @@ import org.robolectric.RobolectricTestRunner
 /** #97: a manual sequence on a fake camera, which frames make a burst, and the manual request. */
 @RunWith(RobolectricTestRunner::class)
 class ManualSequenceTest {
-    private enum class Ends { Complete, Abort, Never, SwitchCamera, Disconnect, NotStarted }
+    private enum class Ends { Complete, Abort, Never, SwitchCamera, Disconnect, NotStarted, Stop }
 
     /** A camera that starts the sequence, reports two frames at 1000 and 1150 ns, and ends as told. */
-    private class FakeHost(private val ends: Ends) : SequenceHost {
+    private class FakeHost(private val ends: Ends, val stop: ManualStop? = null, private val delivered: Int = 0) : SequenceHost {
         var current: Any? = Any()
         var aborted = false
         var finished = false
@@ -44,12 +44,15 @@ class ManualSequenceTest {
                     current = null
                     progress.aborted()
                 }
+                Ends.Stop -> stop?.stop()
                 else -> Unit
             }
             return started
         }
 
         override fun session(): Any? = current
+
+        override fun delivered(): Int = delivered
 
         var staleUntil = -1L
 
@@ -75,7 +78,49 @@ class ManualSequenceTest {
         }
     }
 
-    private fun run(host: FakeHost) = runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 50) }
+    private fun run(host: FakeHost) = runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 50, host.stop) }
+
+    private fun stopped(delivered: Int): FakeHost {
+        val host = FakeHost(Ends.Stop, ManualStop(), delivered)
+        // A long timeout: Stop, not the timer, ends the sequence.
+        runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 10_000, host.stop) }
+        return host
+    }
+
+    @Test
+    fun stop_keeps_delivered_frames() {
+        val host = stopped(delivered = 6)
+        assertEquals("the frames delivered are taken", 1000L, host.takenFrom)
+        // What is still in flight is aborted, not waited for.
+        assertTrue(host.aborted)
+        assertNull(host.flushedAfter)
+        assertTrue(host.finished)
+    }
+
+    @Test
+    fun stop_below_minimum_keeps_nothing() {
+        val host = stopped(delivered = 2)
+        assertNull(host.takenFrom)
+        assertTrue(host.aborted)
+        assertTrue(host.finished)
+    }
+
+    @Test
+    fun abort_still_keeps_nothing() {
+        val host = FakeHost(Ends.SwitchCamera, ManualStop(), delivered = 6)
+        assertEquals(0, run(host).count)
+        assertNull(host.takenFrom)
+    }
+
+    @Test
+    fun a_stop_before_the_sequence_starts_still_ends_it() {
+        val stop = ManualStop().apply { stop() }
+        val host = FakeHost(Ends.Never, stop, delivered = 0)
+        val started = System.nanoTime()
+        runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 10_000, stop) }
+        assertTrue("not left to time out", System.nanoTime() - started < 5_000_000_000L)
+        assertTrue(host.finished)
+    }
 
     @Test
     fun `a completed sequence takes the frames from its first start`() {
