@@ -67,6 +67,11 @@ Rule set from this: drop above **12 px and 2× the burst's median** (`BLUR_DROP_
 `BLUR_DROP_RATIO`). The reference already prefers the least blurred frame, and the merge weights
 soft tiles down (#101), so dropping is kept for frames that are clearly soft rather than at the
 0.8 line (6–8 px), where dropping would cost more noise than it saves detail at ISO 6000.
+Changed (#122, 2026-12-15): **12 px and 2× the least blurred frame's** prediction, not the median.
+A dim handheld selfie (front camera, no OIS, 80 ms) shook through half its burst: median 12.5 px,
+so frames at 18 and 24 px were merged beside a 5.8 px reference and the face came out smeared.
+Merging only the six frames at 12 px or less was visibly sharper (eyelashes, eyebrows, glasses)
+for a little more grain. A burst that shakes evenly still keeps its frames.
 Still to do: bursts with a real shake at the press (finger on the shutter), to confirm the 12 px
 line and the near-the-tap question.
 

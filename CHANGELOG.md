@@ -11,7 +11,9 @@ milestone (M1 → 0.1.0 … M10 → 0.10.0).
 
 - **Dim indoor photos and selfies** (#122, ADR-0045): white balance is the camera's own, so
   lamp-lit rooms are no longer yellow-green; local contrast is halved in dim scenes, so faces are
-  not carved; colour noise (purple and green blotches in skin) is cleaned in dim scenes, colour only.
+  not carved; colour noise (purple and green blotches in skin) is cleaned in dim scenes, colour only;
+  frames that shook far more than the steadiest one are left out, so a shaky hand no longer smears
+  the face.
 
 ## [0.10.0] — 2026-12-12
 

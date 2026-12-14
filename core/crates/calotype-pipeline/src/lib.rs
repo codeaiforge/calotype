@@ -280,8 +280,10 @@ pub fn frames_needed(one_frame: f32) -> usize {
 /// at 70 ms, frames predicted above 10 px had a median sharpness of 0.70 or less of the burst's best,
 /// and above 13 px 0.58; below 6 px 0.84-0.86.
 pub const BLUR_DROP_PX: f32 = 12.0;
-/// ... and more than this many times the burst's median predicted blur, so a burst that shook
-/// throughout (or whose OIS removed most of the shake the gyroscope sees) keeps its frames.
+/// ... and more than this many times the least blurred frame's, so a burst that shook evenly
+/// throughout (or whose OIS removed most of the shake the gyroscope sees) keeps its frames. Not the
+/// median: a selfie whose hand shook through half the burst kept 18-24 px frames beside a 5.8 px
+/// reference and came out smeared (#122).
 pub const BLUR_DROP_RATIO: f32 = 2.0;
 /// Frames whose predicted blur is within this factor (plus [`BLUR_TIE_PX`]) of the least blurred
 /// one are all reference candidates; gradient energy picks among them. The gyroscope cannot
@@ -292,7 +294,7 @@ pub const BLUR_TIE_PX: f32 = 0.5;
 /// The reference and the frames left out as clearly blurred, from each frame's gradient energy
 /// (`scores`) and gyro-predicted blur (`blur`, `None` = not known for that frame).
 ///
-/// - Dropped: predicted blur above both [`BLUR_DROP_PX`] and [`BLUR_DROP_RATIO`] × the median of
+/// - Dropped: predicted blur above both [`BLUR_DROP_PX`] and [`BLUR_DROP_RATIO`] × the least of
 ///   the known ones; never so many that fewer than [`MIN_FRAMES`] stay (the least blurred of the
 ///   dropped come back). Frames without a prediction are never dropped.
 /// - Reference: among the kept frames with a prediction, those within [`BLUR_TIE_RATIO`] ×
@@ -303,12 +305,9 @@ pub const BLUR_TIE_PX: f32 = 0.5;
 pub fn select_reference(scores: &[f32], blur: &[Option<f32>]) -> (usize, Vec<usize>) {
     assert_eq!(scores.len(), blur.len(), "one blur value per frame");
     let n = scores.len();
-    let mut known: Vec<f32> = blur.iter().flatten().copied().collect();
     let mut dropped: Vec<usize> = Vec::new();
-    if !known.is_empty() {
-        known.sort_by(f32::total_cmp);
-        let median = known[known.len() / 2];
-        let limit = BLUR_DROP_PX.max(BLUR_DROP_RATIO * median);
+    if let Some(least) = blur.iter().flatten().copied().min_by(f32::total_cmp) {
+        let limit = BLUR_DROP_PX.max(BLUR_DROP_RATIO * least);
         dropped = (0..n)
             .filter(|&i| blur[i].is_some_and(|b| b > limit))
             .collect();
@@ -586,7 +585,7 @@ pub fn develop_late(
                         "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
                         "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
                         "dropped_frames": dropped,
-                        "blur_drop_rule": format!("predicted blur above {BLUR_DROP_PX} px and above {BLUR_DROP_RATIO} × the burst's median (measured on the Redmi, docs/tests/gyro-blur.md)"),
+                        "blur_drop_rule": format!("predicted blur above {BLUR_DROP_PX} px and above {BLUR_DROP_RATIO} × the least blurred frame's (measured on the Redmi, docs/tests/gyro-blur.md)"),
                         "predicted_shadow_noise_one_frame": predicted,
                         "frames_used": n,
                         "merged_frames": used,
@@ -1466,20 +1465,34 @@ mod tests {
         let scores = [1.0, 9.0, 2.0, 1.5, 8.0];
         let blur = [Some(1.0), Some(20.0), Some(1.2), Some(0.9), Some(30.0)];
         // Least 0.9 → candidates up to 0.9 × 1.25 + 0.5 = 1.625: frames 0, 2, 3; frame 2 scores
-        // highest. Median 1.2 → limit max(8, 3.6) = 8 px: frames 1 and 4 go.
+        // highest. Least 0.9 → limit max(12, 1.8) = 12 px: frames 1 and 4 go.
         assert_eq!(select_reference(&scores, &blur), (2, vec![1, 4]));
+    }
+
+    /// #122: a dim handheld selfie (80 ms, no OIS) whose hand shook through half the burst. The
+    /// median sat at 12.5 px, so 2 × median kept frames at 18 and 24 px next to a 5.8 px
+    /// reference and smeared the face; the limit follows the steadiest frame instead.
+    #[test]
+    fn frames_far_shakier_than_the_steadiest_are_dropped() {
+        let blur = [
+            8.254, 5.79, 31.716, 11.277, 18.27, 24.17, 10.39, 8.25, 12.538, 7.951, 13.471, 30.925,
+        ]
+        .map(Some);
+        let (r, dropped) = select_reference(&[1.0; 12], &blur);
+        assert_eq!(r, 1);
+        assert_eq!(dropped, vec![2, 4, 5, 8, 10, 11]);
     }
 
     #[test]
     fn a_burst_that_shook_throughout_keeps_its_frames() {
-        let blur = [Some(20.0), Some(50.0), Some(60.0), Some(70.0)];
+        let blur = [Some(20.0), Some(30.0), Some(35.0), Some(38.0)];
         let (r, dropped) = select_reference(&[1.0; 4], &blur);
         assert_eq!((r, dropped), (0, vec![]));
     }
 
     #[test]
     fn never_fewer_than_the_minimum_frames_stay() {
-        // Median 1 → limit 8 px: frame 2 is clearly blurred, but dropping it would leave 2.
+        // Limit 12 px: frame 2 is clearly blurred, but dropping it would leave 2.
         let three = [Some(0.5), Some(1.0), Some(30.0)];
         assert_eq!(select_reference(&[2.0, 1.0, 1.0], &three), (0, vec![]));
         // With a fourth frame it can go.
