@@ -59,7 +59,7 @@ class NightA11yTest {
     @Test
     fun idle_on_a_tripod_shows_the_plan() {
         compose.setContent { CalotypeTheme { NightCountdown(NightState.Idle(tripod), onStop = {}) } }
-        compose.onNodeWithText("Phone is steady · tripod mode").assertIsDisplayed()
+        compose.onNodeWithText("On a surface · 16 s").assertIsDisplayed()
         compose.onNodeWithText("Exposure").assertIsDisplayed()
         compose.onNodeWithText("1.3 s").assertIsDisplayed()
         compose.onNodeWithText("ISO").assertIsDisplayed()
@@ -110,6 +110,13 @@ class NightA11yTest {
         compose.setContent { CalotypeTheme { NightCountdown(NightState.Exposing(0, 16_000, 0, tripod), onStop = {}) } }
         val node = compose.onNode(announced, useUnmergedTree = true).fetchSemanticsNode()
         assertTrue("a visible pill, not a 1 dp node: ${node.size}", node.size.width > 10 && node.size.height > 10)
+    }
+
+    @Test
+    fun handheld_says_so_with_its_length() {
+        val hand = tripod.copy(exposureNs = 333_333_333u, tripod = false, rule = "night, handheld")
+        compose.setContent { CalotypeTheme { NightCountdown(NightState.Idle(hand), onStop = {}) } }
+        compose.onNodeWithText("Handheld · 4 s").assertIsDisplayed()
     }
 
     @Test

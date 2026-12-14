@@ -29,7 +29,11 @@ internal fun announcement(state: NightState): String? = when (state) {
     is NightState.Idle -> null
 }
 
-internal fun regime(plan: BurstExposurePlan) = if (plan.tripod) "Phone is steady · tripod mode" else "Hold steady · handheld"
+/** Where the phone is, as the rule read it, and how long the frames take in all. */
+internal fun regime(plan: BurstExposurePlan): String {
+    val seconds = wholeSeconds(plan.exposureNs.toLong() * plan.frames.toLong() / NS_PER_MS)
+    return "${if (plan.tripod) "On a surface" else "Handheld"} · $seconds s"
+}
 
 internal fun exposure(plan: BurstExposurePlan): String {
     val ns = plan.exposureNs.toLong()
