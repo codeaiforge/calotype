@@ -436,3 +436,26 @@ none throughout. ADR-0042.
 | Peak native heap | ~557 MB | 556–593 MB |
 
 The hardware JPEG encoder (#112) was measured the same day and stays off (docs/tests/hardware-jpeg.md).
+
+## Release build (2026-12-14, #103)
+
+Build: `:app:bundleRelease` signed with the upload key (ADR-0043), installed from the bundle
+(`bundletool build-apks --connected-device`, splits installed with `adb install-multiple --user 0`),
+then `cmd package compile -m speed-profile -f` once the profile was written (Play does the same in
+the background after an install). The phone had been charging and shooting for hours.
+
+| Metric | Release | Budget |
+|---|---|---|
+| Cold start → UI first drawn | median 645 ms (610–735, 7 runs); `:app:assembleBenchmark` in the same session: 726 ms (683–755) | ≤ 600 ms: over, for both builds |
+| Cold start → first live camera frame | median 964 ms (918–978, 5 runs) | ≤ 1.1 s |
+| Shutter → ready (ring) | 1.8–2.2 ms | ≤ 150 ms |
+| "Hold still" after the press | 2.67–2.70 s | ≤ 2 s of frames + 1.5 s slack |
+| Shutter → first image | median 281 ms (248–324, 5 shots) | ≤ 500 ms |
+| Develop 12 × 12 MP | median 3.17 s (2.98–3.39 s, 10 shots); align 1.06–1.39 s, merge 0.48–0.58 s | ≤ 4.5 s |
+| Native heap during develop | 435 MB (one `dumpsys meminfo` sample) | ≤ 700 MB |
+
+- The first shot after install developed in 10.3 s (align 4.9 s): the system was still compiling
+  the app. Every shot after the compile is in budget.
+- The release build is not slower than the benchmark build; cold start was over 600 ms for both in
+  this session (warm phone, charging), against 571 ms for the benchmark build earlier. Re-measure on
+  a cool phone before the v1.0.0 gate (#107).
