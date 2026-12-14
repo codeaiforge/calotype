@@ -41,7 +41,7 @@ runs none (#104).
 | Artifact | Where | Status |
 |---|---|---|
 | In-app Privacy & legal page (canvas 16) | `pages/legal` | done (M7); ledger lists only what is true today |
-| Hosted privacy policy | https://calotype.codeaiforge.com/privacy (Play Console + in app), from [policy.md](policy.md) | written (#104); not yet hosted |
+| Hosted privacy policy | https://codeaiforge.github.io/calotype/privacy/policy (Play Console + in app), from [policy.md](policy.md) by GitHub Pages | done (#104); custom domain later |
 | Play data safety answers | [data-safety.md](data-safety.md) | done (#104) |
 | Terms of Service (Google Play trader declaration) | https://calotype.codeaiforge.com/terms | to write |
 | Open-source licences screen | AboutLibraries Gradle plugin + `cargo about` for Rust ([ADR-0017](../adr/0017-licences-aboutlibraries-cargo-about.md)) | done (M7) |

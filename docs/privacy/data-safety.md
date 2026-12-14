@@ -30,4 +30,4 @@ Play Billing, M14). Checked against the release APK's permissions on 2026-12-14:
 | Foreground services | None (LiteRT's `FOREGROUND_SERVICE_DATA_SYNC` request is removed in the app manifest) |
 | Background location | Not requested |
 | Target audience | 13+ (not designed for children) |
-| Privacy policy URL | https://calotype.codeaiforge.com/privacy ([policy.md](policy.md)) |
+| Privacy policy URL | https://codeaiforge.github.io/calotype/privacy/policy ([policy.md](policy.md), GitHub Pages from `docs/`; `calotype.codeaiforge.com` once its DNS exists) |
