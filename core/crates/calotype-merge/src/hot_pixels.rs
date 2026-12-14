@@ -88,6 +88,45 @@ pub fn find_hot_pixels(burst: &[&RawFrame], noise: [f32; 2]) -> Vec<(u32, u32)> 
     sites
 }
 
+/// Where each hot sensor site landed in the merged mosaic: its own site (the reference) and,
+/// for every other frame, the reference sites that frame's copy was warped onto. `offsets[i]`
+/// maps reference half-resolution pixels into frame `i`; a frame that moved puts its copy of
+/// the hot site elsewhere, and a faint copy gets past the merge's rejection (#76).
+pub fn landing_sites(
+    sites: &[(u32, u32)],
+    offsets: &[calotype_align::TileOffsets],
+    reference: usize,
+    w: usize,
+    h: usize,
+) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = sites.to_vec();
+    for &(x, y) in sites {
+        // Same colour: same phase within the 2×2 cell, half-resolution position.
+        let (px, py) = (x % 2, y % 2);
+        let (hx, hy) = ((x / 2) as f32, (y / 2) as f32);
+        for (i, o) in offsets.iter().enumerate() {
+            if i == reference {
+                continue;
+            }
+            // Offsets vary slowly, so the one at the site stands in for the one at its landing.
+            let d = o.at(hx, hy);
+            let (lx, ly) = (hx - d[0], hy - d[1]);
+            // Bilinear warping spreads the copy over the neighbouring half-res pixels.
+            for gx in [lx.floor(), lx.ceil()] {
+                for gy in [ly.floor(), ly.ceil()] {
+                    let (fx, fy) = (gx as i64 * 2 + i64::from(px), gy as i64 * 2 + i64::from(py));
+                    if fx >= 0 && fy >= 0 && (fx as usize) < w && (fy as usize) < h {
+                        out.push((fx as u32, fy as u32));
+                    }
+                }
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 /// Replaces each of `sites` in the merged mosaic with the median of its same-colour neighbours.
 pub fn fix_hot_pixels(mosaic: &mut BayerPlane<f32>, sites: &[(u32, u32)]) {
     let (w, h) = (mosaic.width, mosaic.height);
@@ -215,6 +254,58 @@ mod tests {
         assert_eq!(
             find_hot_pixels(&b.iter().collect::<Vec<_>>(), NOISE),
             Vec::<(u32, u32)>::new()
+        );
+    }
+
+    #[test]
+    fn handheld_copies_of_a_hot_pixel_are_fixed_too() {
+        use crate::{MergeParams, merge};
+        use calotype_align::TileOffsets;
+        use std::borrow::Cow;
+        // Handheld: the hot sensor site (20, 30) lands on another reference site in frames
+        // that moved (here 1 and 1.5 half-res px), so the merge averages a copy in there.
+        for strength in [10.0, 15.0, 20.0, 30.0, 60.0, 200.0] {
+            let b = burst(|_, x, y| if (x, y) == (20, 30) { strength } else { 0.0 });
+            let frames: Vec<&RawFrame> = b.iter().collect();
+            let tile = 8;
+            let offsets: Vec<TileOffsets> = (0..12)
+                .map(|i| {
+                    let mut o = TileOffsets::zero(W / 2, W / 2, tile);
+                    let d = [0.0, 1.0, 1.5][i % 3];
+                    o.offsets.iter_mut().for_each(|v| *v = [d, 0.0]);
+                    o
+                })
+                .collect();
+            let sharp: Vec<Vec<f32>> = offsets.iter().map(|o| vec![1.0; o.offsets.len()]).collect();
+            let frame = |i: usize| Cow::Owned(frames[i].normalized());
+            let mut m = merge(&frame, 0, &offsets, &sharp, &MergeParams::with_noise(NOISE)).data;
+            let hot = find_hot_pixels(&frames, NOISE);
+            assert_eq!(hot, vec![(20, 30)]);
+            fix_hot_pixels(&mut m, &landing_sites(&hot, &offsets, 0, W, W));
+            // Every site of the merged mosaic is back within the merged noise.
+            let merged_sigma = sigma() / 12f32.sqrt();
+            let worst = m.data.iter().fold(0.0f32, |a, &v| a.max(v - LEVEL));
+            assert!(
+                worst < 6.0 * merged_sigma,
+                "hot {strength} σ: worst {} merged σ",
+                worst / merged_sigma
+            );
+        }
+    }
+
+    #[test]
+    fn landing_sites_follow_each_frames_offset() {
+        use calotype_align::TileOffsets;
+        let moved = |d: f32| {
+            let mut o = TileOffsets::zero(W / 2, W / 2, 8);
+            o.offsets.iter_mut().for_each(|v| *v = [d, 0.0]);
+            o
+        };
+        let offsets = [moved(0.0), moved(1.0), moved(0.5)];
+        // Half-res offset 1 is 2 sensor px; 0.5 straddles two same-colour sites.
+        assert_eq!(
+            landing_sites(&[(20, 30)], &offsets, 0, W, W),
+            vec![(18, 30), (20, 30)]
         );
     }
 

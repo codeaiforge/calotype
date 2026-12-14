@@ -19,9 +19,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import uniffi.calotype_ffi.BurstExposurePlan
+import uniffi.calotype_ffi.nightTripodDegS
 
-/** The settle wait after a tripod press (#76): at or under the core's tripod limit for 0.5 s, 2 s at most. */
-private const val SETTLE_DEG_S = 0.25f
+/** The settle wait after a tripod press (#76): at or under the core's tripod limit ([nightTripodDegS]) for 0.5 s, 2 s at most. */
 private const val SETTLE_HOLD_NS = 500_000_000L
 private const val SETTLE_MAX_MS = 2_000L
 
@@ -179,10 +179,10 @@ class NightCapture internal constructor(private val camera: NightCamera, private
 
 /**
  * Night for a camera screen: photos develop through the screen's [capture] (its status, its
- * queue), their records naming [CaptureMode.Night].
+ * queue), their records naming [CaptureMode.Night]. The plan follows the hand while [active].
  */
 @Composable
-fun rememberNightCapture(capture: CapturePhoto, camera: CameraController): NightCapture {
+fun rememberNightCapture(capture: CapturePhoto, camera: CameraController, active: Boolean = true): NightCapture {
     val scope = rememberCoroutineScope()
     val night =
         remember(capture, camera) {
@@ -194,7 +194,7 @@ fun rememberNightCapture(capture: CapturePhoto, camera: CameraController): Night
 
                     override fun plan(handheld: Boolean) = planExposure(camera, afterPressOn = true, night = true, handheld = handheld)
 
-                    override suspend fun settle() = camera.awaitStill(SETTLE_DEG_S, SETTLE_HOLD_NS, SETTLE_MAX_MS * NS_PER_MS)
+                    override suspend fun settle() = camera.awaitStill(nightTripodDegS(), SETTLE_HOLD_NS, SETTLE_MAX_MS * NS_PER_MS)
 
                     override suspend fun expose(plan: BurstExposurePlan, timeoutMs: Long, stop: ManualStop) =
                         capture.night(plan, timeoutMs, stop)
@@ -202,6 +202,7 @@ fun rememberNightCapture(capture: CapturePhoto, camera: CameraController): Night
                 scope
             )
         }
-    LaunchedEffect(night) { night.followPlan() }
+    // The chips' plan only while Night shows ([active]): no gyroscope reads or rule calls in Photo.
+    LaunchedEffect(night, active) { if (active) night.followPlan() }
     return night
 }

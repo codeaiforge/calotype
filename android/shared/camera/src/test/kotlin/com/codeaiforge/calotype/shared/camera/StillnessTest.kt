@@ -21,6 +21,13 @@ class StillnessTest {
     }
 
     @Test
+    fun only_samples_after_the_press_count() {
+        // Still for 0.6 s, but pressed 0.2 s ago: the press's shake may not have reached the ring yet.
+        assertFalse(stillFor(samples { 0.1 }, 0.25f, 500_000_000L, now, sinceNs = now - 200_000_000L))
+        assertTrue(stillFor(samples { 0.1 }, 0.25f, 500_000_000L, now, sinceNs = now - 500_000_000L))
+    }
+
+    @Test
     fun still_when_under_threshold_for_hold() {
         assertTrue(stillFor(samples { 0.1 }, 0.25f, 500_000_000L, now))
         assertFalse(

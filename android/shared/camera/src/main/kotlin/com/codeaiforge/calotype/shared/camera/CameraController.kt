@@ -665,15 +665,17 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      */
     suspend fun awaitStill(maxDegPerS: Float, holdNs: Long, timeoutNs: Long): Boolean {
         if (gyroPeriodUs == null) return false
+        // Only what the gyroscope reports from now on: the press is now.
+        val since = android.os.SystemClock.elapsedRealtimeNanos()
         return withTimeoutOrNull(timeoutNs / NANOS_PER_MILLI) {
-            while (!isStill(maxDegPerS, holdNs)) delay(STILL_POLL_MS)
+            while (!isStill(maxDegPerS, holdNs, since)) delay(STILL_POLL_MS)
             true
         } ?: false
     }
 
-    private fun isStill(maxDegPerS: Float, holdNs: Long): Boolean {
+    private fun isStill(maxDegPerS: Float, holdNs: Long, since: Long): Boolean {
         val now = android.os.SystemClock.elapsedRealtimeNanos()
-        return stillFor(gyroscope.ring.between(now - holdNs, now), maxDegPerS, holdNs, now)
+        return stillFor(gyroscope.ring.between(now - holdNs, now), maxDegPerS, holdNs, now, since)
     }
 
     /** The shutter ring's fill ([steadinessFill]) from the last 0.3 s of motion; null without a gyroscope or a frame. */

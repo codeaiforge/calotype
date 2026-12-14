@@ -82,7 +82,8 @@ class NightA11yTest {
     @Test
     fun settling_says_so() {
         compose.setContent { CalotypeTheme { NightCountdown(NightState.Settling, onStop = {}) } }
-        compose.onNodeWithText("Settling…").assertIsDisplayed()
+        compose.onNodeWithText("Settling…", useUnmergedTree = true).assertIsDisplayed()
+        assertEquals("Night photo, settling, keep still", liveText())
         compose.onRoot().captureRoboImage("src/test/screenshots/night-settling.png")
     }
 
@@ -96,6 +97,19 @@ class NightA11yTest {
         assertEquals("Night photo, 16 seconds, keep still", liveText())
         // The seconds themselves are kept from TalkBack: nothing to read out each tick.
         compose.onNodeWithText("1 s").assertDoesNotExist()
+    }
+
+    @Test
+    fun nothing_is_announced_while_idle() {
+        compose.setContent { CalotypeTheme { NightCountdown(NightState.Idle(tripod), onStop = {}) } }
+        compose.onNode(announced, useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    @Test
+    fun the_announcement_is_the_pill_not_a_hidden_node() {
+        compose.setContent { CalotypeTheme { NightCountdown(NightState.Exposing(0, 16_000, 0, tripod), onStop = {}) } }
+        val node = compose.onNode(announced, useUnmergedTree = true).fetchSemanticsNode()
+        assertTrue("a visible pill, not a 1 dp node: ${node.size}", node.size.width > 10 && node.size.height > 10)
     }
 
     @Test

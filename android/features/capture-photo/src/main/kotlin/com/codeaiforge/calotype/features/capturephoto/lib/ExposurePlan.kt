@@ -8,6 +8,7 @@ import java.util.Locale
 import kotlin.math.abs
 import uniffi.calotype_ffi.BurstExposurePlan
 import uniffi.calotype_ffi.ExposureScene
+import uniffi.calotype_ffi.nightTripodDegS
 import uniffi.calotype_ffi.planBurstExposure
 
 private const val NS_PER_MS = 1e6
@@ -21,8 +22,8 @@ private const val LINE =
 /** Night decides tripod or handheld from the last second's motion (#76). */
 private const val NIGHT_MOTION_WINDOW_NS = 1_000_000_000L
 
-/** Just above the core's tripod limit (0.25 deg/s): a re-plan after the settle wait ran out is handheld. */
-private const val NIGHT_NOT_STILL_DEG_S = 0.26f
+/** Above the core's tripod limit by this much: a re-plan after the settle wait ran out is handheld. */
+private const val NIGHT_NOT_STILL_MARGIN = 0.01f
 
 /**
  * The frames' exposure for this shot (#97, ADR-0035): the camera's own, or longer frames after
@@ -38,7 +39,7 @@ internal fun planExposure(
 ): BurstExposurePlan? {
     val now = camera.exposureNow() ?: return null
     val motion = if (night) camera.motionDegPerS(NIGHT_MOTION_WINDOW_NS) else camera.motionDegPerS()
-    val scene = sceneOf(now, if (handheld) motion?.coerceAtLeast(NIGHT_NOT_STILL_DEG_S) else motion, night)
+    val scene = sceneOf(now, if (handheld) motion?.coerceAtLeast(nightTripodDegS() + NIGHT_NOT_STILL_MARGIN) else motion, night)
     val plan =
         runCatching { planBurstExposure(scene) }
             .onFailure { Log.w("CalotypeCapture", "exposure rule failed", it) }
@@ -84,6 +85,8 @@ internal fun applied(plan: BurstExposurePlan, afterPressOn: Boolean, manual: Boo
 
 private fun ring(plan: BurstExposurePlan, why: String) = plan.copy(
     afterPress = false,
+    // The ring's own frames: nothing to settle for.
+    tripod = false,
     exposureNs = plan.aeExposureNs,
     iso = plan.aeIso,
     frames = 12u,

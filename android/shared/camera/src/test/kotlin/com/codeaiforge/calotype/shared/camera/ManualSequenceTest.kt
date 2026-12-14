@@ -25,6 +25,7 @@ class ManualSequenceTest {
         var aborted = false
         var finished = false
         var takenFrom: Long? = null
+        var arrivedAtTake = 0L
         override val rawArrived = MutableStateFlow(0L)
 
         override suspend fun start(exposureNs: Long, iso: Int, count: Int, progress: SequenceProgress): Any? {
@@ -49,7 +50,14 @@ class ManualSequenceTest {
                     current = null
                     progress.aborted()
                 }
-                Ends.Stop -> stop?.stop()
+                Ends.Stop -> {
+                    stop?.stop()
+                    // The frame being exposed at the Stop arrives a moment later.
+                    Thread {
+                        Thread.sleep(50)
+                        rawArrived.value = 1150
+                    }.start()
+                }
                 else -> Unit
             }
             return started
@@ -75,6 +83,7 @@ class ManualSequenceTest {
 
         override fun take(fromNs: Long): TakenFrames {
             takenFrom = fromNs
+            arrivedAtTake = rawArrived.value
             return noFrames()
         }
 
@@ -99,6 +108,7 @@ class ManualSequenceTest {
     fun stop_keeps_delivered_frames() {
         val host = stopped(delivered = 6)
         assertEquals("the frames delivered are taken", 1000L, host.takenFrom)
+        assertEquals("after the frame being exposed arrived", 1150L, host.arrivedAtTake)
         // What is still in flight is aborted, not waited for.
         assertTrue(host.aborted)
         assertNull(host.flushedAfter)

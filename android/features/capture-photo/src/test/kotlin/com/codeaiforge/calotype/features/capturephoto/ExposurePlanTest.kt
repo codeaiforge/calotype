@@ -32,6 +32,12 @@ class ExposurePlanTest {
         )
 
     @Test
+    fun `a ring fallback is never a tripod shot`() {
+        val tripod = afterPress.copy(tripod = true, rule = "night, tripod: 12 frames in the 16 s budget")
+        assertFalse(applied(tripod, afterPressOn = true, manual = false).tripod)
+    }
+
+    @Test
     fun `the plan is followed when the switch is on and the camera takes manual exposures`() {
         assertEquals(afterPress, applied(afterPress, afterPressOn = true, manual = true))
     }

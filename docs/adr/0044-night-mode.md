@@ -15,21 +15,25 @@ cannot be taken without covering the lens. Design: docs/superpowers/specs/2026-1
   the ISO floor (exposure × ISO kept), the sensor and a budget chosen by the motion over the last
   1 s: at most 0.25 deg/s is **tripod** (16 s in all, 1.33 s a frame), otherwise **handheld**
   (4 s in all, 333 ms a frame); never shorter than the camera's own frames (moving that much,
-  Night takes the camera's exposure). Without a gyroscope Night is not offered.
+  Night takes the camera's exposure). Without a gyroscope, and on the front camera, Night is not
+  offered. The app reads the limit from the core (`night_tripod_deg_s`), never its own copy.
 - **Settle wait.** On a tripod the frames start once every gyroscope sample of the last 0.5 s is
-  at or under 0.25 deg/s (a mean would hide a knock), at most 2 s; otherwise the plan is redone
+  at or under 0.25 deg/s (a mean would hide a knock), counting only samples after the press, at
+  most 2 s; otherwise the plan is redone
   handheld, the record keeping the measured motion and saying the settle wait ran out. The shot
   holds the camera from the press, so no other capture starts during the wait. The volume key
   is the shutter in Night too.
 - **Stop keeps what arrived.** Stop exposure ends the sequence and develops the sequence's own
-  frames already delivered when there are at least 3 (the merge's minimum); the record's `burst_exposure` says
+  frames already delivered when there are at least 3 (the merge's minimum), after waiting at most
+  one frame's time for the frame being read out; the record's `burst_exposure` says
   `stopped_after`. Leaving the screen, a lens switch and timeouts stay all or nothing (ADR-0035).
 - **Hot pixels found across frames.** A pixel more than 8σ above the median of its four nearest
   same-colour neighbours in every frame, with none of the four sites next to it (other colours)
   3σ above their own, is hot: stars move between frames and a lamp or lit window is wider than
   one site, so both are kept. For
-  frames of 250 ms or more it is replaced by that median in the merged mosaic, after the merge.
-  The `hot_pixels` step records count, threshold and the exposure gate for every burst.
+  frames of 250 ms or more it is replaced by that median in the merged mosaic, after the merge,
+  at every site where a frame's copy landed (each frame's alignment offset), so handheld copies
+  go too. The `hot_pixels` step records count, sites fixed, threshold and the exposure gate.
 - **One capture path.** Night develops through the viewfinder's `CapturePhoto` (same queue,
   memory gate, processing card); the record says `capture_mode: "night"` and the gallery filters it.
 
@@ -39,9 +43,9 @@ cannot be taken without covering the lens. Design: docs/superpowers/specs/2026-1
 - A bump spoils a frame, not the photo; nothing is invented and every step is recorded.
 ### Negative
 - Slightly more read noise than one long frame in near-total darkness.
-- Hot pixels are fixed after the merge, not in each frame: on handheld long frames a hot pixel
-  can leave faint shifted copies where the merge did not reject it (copying 12 frames to fix them
-  first would cost ~290 MB).
+- Hot pixels are fixed after the merge, not in each frame: a handheld hot pixel is fixed at up to
+  four sites per frame (where its copy landed), which can soften a little real detail there
+  (copying 12 frames to fix them first would cost ~290 MB).
 - Tripod detection relies on the gyroscope's floor at rest (0.05 deg/s measured) staying under 0.25.
 
 ## Alternatives considered

@@ -122,7 +122,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         action = action,
         top = { NextShotPill(developing = progress != null, waits) },
         bottom = {
-            ViewfinderModes(mode, gyroscope = steadiness != null, onOpenAssist)
+            ViewfinderModes(mode, gyroscope = steadiness != null, back = facing == Facing.Back, onOpenAssist)
             ShutterBar(
                 enabled = ready,
                 status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
@@ -139,7 +139,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         }
     ) {
         if (access.granted) {
-            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress, zoomShown = !mode.isNight) {
+            CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress) {
                 ModeOverlay(mode) { TimerOverlay(choices, timer) }
             }
         }
@@ -161,7 +161,6 @@ private fun BoxScope.CameraArea(
     zoom: ViewfinderZoom,
     zoomer: Zoomer,
     progress: DevelopProgress?,
-    zoomShown: Boolean,
     overlay: @Composable BoxScope.() -> Unit
 ) {
     val activity = LocalActivity.current
@@ -179,8 +178,6 @@ private fun BoxScope.CameraArea(
     when {
         // Figma screen 7: 12 dp from the preview's sides and bottom, where the zoom controls were.
         progress != null -> ProcessingCard(progress, Modifier.align(Alignment.BottomCenter).padding(12.dp))
-        // Night's chips and Stop sit where the zoom controls were.
-        !zoomShown -> Unit
         facing == Facing.Front -> FrontCameraChip(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp))
         // Figma screens 1 and 31: lens switcher or zoom ruler, 12 dp from the preview's bottom.
         else -> ZoomControls(zoom, camera.backChoices.map { LensOption(it.id, it.zoom, it.equivalentMm) }, selected, zoomer::zoomTo)

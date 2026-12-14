@@ -636,7 +636,8 @@ pub fn develop_late(
                     "overlapped_with_merge": overlapped,
                 })
             };
-            let merged = if be.aligns_on_cpu(&params, lumas.len()) {
+            // Each frame's offsets are kept: hot pixels (#76) are fixed where every frame's copy landed.
+            let (merged, offsets) = if be.aligns_on_cpu(&params, lumas.len()) {
                 // Align on the CPU, one frame at a time, while the GPU merges the frame before
                 // (ADR-0042). `align` is the CPU time aligning; `merge` the rest of the wall time
                 // (sharpness weights, the merge not hidden behind align, the read-back).
@@ -648,6 +649,7 @@ pub fn develop_late(
                 let mut lumas: Vec<Option<_>> = lumas.into_iter().map(Some).collect();
                 lumas[r] = None;
                 let mut sharp = vec![Vec::new(); burst.len()];
+                let mut offs = vec![zero.clone(); burst.len()];
                 let mut align_ms = 0.0;
                 let m = be.merge_streamed(
                     burst,
@@ -664,6 +666,7 @@ pub fn develop_late(
                             (o, w)
                         };
                         sharp[i] = w.clone();
+                        offs[i] = o.clone();
                         (o, w)
                     },
                     &mparams,
@@ -675,7 +678,7 @@ pub fn develop_late(
                     align_json("cpu".into(), Map::new(), true),
                 );
                 rec.push_step("merge", total_ms - align_ms, merge_json(&m, &sharp, true));
-                m
+                (m, offs)
             } else {
                 // The GPU aligns (ADR-0033): the record says so, with the GPU's time split.
                 let offsets: Vec<_> = rec.step("align", || {
@@ -687,7 +690,7 @@ pub fn develop_late(
                         .collect();
                     (run.offsets, align_json(run.backend, split, false))
                 });
-                rec.step("merge", || {
+                let m = rec.step("merge", || {
                     let sharp = calotype_merge::sharpness_weights(&lumas, r, &offsets, &mparams);
                     // Only alignment and the sharpness weights need the lumas; free them before
                     // merge allocates.
@@ -695,7 +698,8 @@ pub fn develop_late(
                     let m = be.merge(burst, r, &offsets, &sharp, &mparams);
                     let p = merge_json(&m, &sharp, false);
                     (m, p)
-                })
+                });
+                (m, offsets)
             };
             rec.frames_merged = burst.len().min(u8::MAX as usize) as u8;
             rec.exposure_ns = burst[r].exposure_ns;
@@ -708,7 +712,7 @@ pub fn develop_late(
             let mut merged = merged;
             rec.step("hot_pixels", || {
                 use calotype_merge::hot_pixels::{
-                    HOT_MIN_EXPOSURE_NS, HOT_SIGMA, find_hot_pixels, fix_hot_pixels,
+                    HOT_MIN_EXPOSURE_NS, HOT_SIGMA, find_hot_pixels, fix_hot_pixels, landing_sites,
                 };
                 let applied = burst[r].exposure_ns >= HOT_MIN_EXPOSURE_NS;
                 let sites = if applied {
@@ -716,15 +720,19 @@ pub fn develop_late(
                 } else {
                     Vec::new()
                 };
-                fix_hot_pixels(&mut merged.data, &sites);
+                // Where each frame's copy landed too: a frame that moved puts it elsewhere.
+                let (w, h) = (merged.data.width, merged.data.height);
+                let fixed = landing_sites(&sites, &offsets, r, w, h);
+                fix_hot_pixels(&mut merged.data, &fixed);
                 (
                     (),
                     json!({
                         "applied": applied,
                         "count": sites.len(),
+                        "sites_fixed": fixed.len(),
                         "sigma": HOT_SIGMA,
                         "min_exposure_ms": HOT_MIN_EXPOSURE_NS / 1_000_000,
-                        "rule": "above 4 same-colour neighbours' median by 8 sigma in every frame",
+                        "rule": "above 4 same-colour neighbours' median by 8 sigma in every frame, next sites not raised; fixed where each frame's copy landed",
                     }),
                 )
             });
@@ -1288,6 +1296,7 @@ mod tests {
         assert_eq!(step.params["applied"], true);
         assert_eq!(step.params["count"], 1);
         assert_eq!(step.params["sigma"], 8.0);
+        assert!(step.params["sites_fixed"].as_u64() >= Some(1));
         let short = develop(
             &[frame(500), frame(510), frame(490)],
             &AuxInputs::default(),

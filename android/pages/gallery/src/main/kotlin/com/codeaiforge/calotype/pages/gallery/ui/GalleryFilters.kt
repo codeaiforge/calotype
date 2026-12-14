@@ -27,8 +27,7 @@ import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 
-/**
- * What the Photos filters (Figma 6:110) sort by, in the chips' order. */
+/** What the Photos filters (Figma 6:110) sort by, in the chips' order. */
 enum class PhotoKind(val label: String) {
     /** Its RAW frames are still kept (re-developable). */
     Raw("RAW"),

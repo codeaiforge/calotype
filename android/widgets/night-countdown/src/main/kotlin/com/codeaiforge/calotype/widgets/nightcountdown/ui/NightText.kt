@@ -21,6 +21,14 @@ internal fun pill(state: NightState): String? = when (state) {
     is NightState.Failed -> state.message
 }
 
+/** What TalkBack hears while a shot runs; null while idle (the plan changes with the hand). */
+internal fun announcement(state: NightState): String? = when (state) {
+    NightState.Settling -> "Night photo, settling, keep still"
+    is NightState.Exposing -> "Night photo, ${wholeSeconds(state.totalMs)} seconds, keep still"
+    NightState.Done, is NightState.Stopped, is NightState.Failed -> pill(state)
+    is NightState.Idle -> null
+}
+
 internal fun regime(plan: BurstExposurePlan) = if (plan.tripod) "Phone is steady · tripod mode" else "Hold steady · handheld"
 
 internal fun exposure(plan: BurstExposurePlan): String {

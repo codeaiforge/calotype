@@ -9,6 +9,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 /** After a manual sequence's last result, its last image may still be on its way. */
 internal const val IMAGE_SLACK_MS = 500L
 
+private const val NS_PER_MS = 1_000_000L
+
 /**
  * What the camera reports about one manual sequence (#97): the camera thread records each frame's
  * start and the end, the capture path waits for them.
@@ -140,7 +142,7 @@ internal suspend fun runManualSequence(
         // Not started, or the camera changed: nothing of this sequence is in the ring to take or abort.
         val ours = session != null && host.session() === session
         // Stopped: the frames delivered are taken before the abort empties the ring.
-        val kept = if (ours && done == false) keptAfterStop(host, progress) else null
+        val kept = if (ours && done == false) keptAfterStop(host, progress, exposureNs) else null
         // A frame in flight started at most one exposure after the last start the camera reported.
         if (ours && done != true) host.abort(progress.lastStartNs.takeIf { it > 0 }?.plus(exposureNs) ?: 0L)
         if (kept != null) return kept
@@ -159,9 +161,13 @@ internal suspend fun runManualSequence(
  * The frames a stopped sequence delivered, when there are enough of its own; null otherwise,
  * also when no frame of it had started (the ring then holds only preview frames).
  */
-private fun keptAfterStop(host: SequenceHost, progress: SequenceProgress): TakenFrames? {
+private suspend fun keptAfterStop(host: SequenceHost, progress: SequenceProgress, exposureNs: Long): TakenFrames? {
+    if (!progress.stopped) return null
+    // The frame being exposed is let in first: the camera holds the newest back until the next is written.
+    val last = progress.lastStartNs
+    if (last > 0) withTimeoutOrNull(exposureNs / NS_PER_MS + IMAGE_SLACK_MS) { host.rawArrived.first { it >= last } }
     val from = progress.firstStartNs
-    if (!progress.stopped || from == 0L || host.delivered(from) < MIN_STOPPED_FRAMES) return null
+    if (from == 0L || host.delivered(from) < MIN_STOPPED_FRAMES) return null
     return host.take(from)
 }
 

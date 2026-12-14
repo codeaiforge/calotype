@@ -153,6 +153,13 @@ pub struct BurstExposurePlan {
 }
 
 /// Each burst frame's exposure for the merge (#97, `calotype_pipeline::burst_exposure`).
+/// Night's tripod limit (#76, ADR-0044), deg/s: at or under it the phone is still. The app's
+/// settle wait uses the same number.
+#[uniffi::export]
+pub fn night_tripod_deg_s() -> f32 {
+    calotype_pipeline::burst_exposure::NIGHT_TRIPOD_DEG_S
+}
+
 #[uniffi::export]
 pub fn plan_burst_exposure(scene: ExposureScene) -> BurstExposurePlan {
     use calotype_pipeline::burst_exposure::{Scene, Source, plan};
@@ -1378,6 +1385,24 @@ mod tests {
             [3, 8, 1],
             "EXIF values"
         );
+    }
+
+    #[test]
+    fn the_tripod_limit_the_app_waits_for_is_the_rules() {
+        let still = night_tripod_deg_s();
+        let scene = |m: f32| ExposureScene {
+            ae_exposure_ns: 66_000_000,
+            ae_iso: 6000,
+            frame_time_ns: 66_000_000,
+            motion_deg_s: Some(m),
+            ois_on: true,
+            focal_px: 2770.0,
+            iso_min: 50,
+            exposure_max_ns: 16_000_000_000,
+            night: true,
+        };
+        assert!(plan_burst_exposure(scene(still)).tripod);
+        assert!(!plan_burst_exposure(scene(still + 0.001)).tripod);
     }
 
     #[test]

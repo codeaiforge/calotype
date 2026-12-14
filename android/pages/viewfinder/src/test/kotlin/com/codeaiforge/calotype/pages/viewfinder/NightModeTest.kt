@@ -12,4 +12,9 @@ class NightModeTest {
         assertEquals(listOf("Photo", "Night", "Assist"), modes(gyroscope = true))
         assertEquals(listOf("Photo", "Assist"), modes(gyroscope = false))
     }
+
+    @Test
+    fun night_is_not_offered_on_the_front_camera() {
+        assertEquals(listOf("Photo", "Assist"), modes(gyroscope = true, back = false))
+    }
 }

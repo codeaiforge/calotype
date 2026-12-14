@@ -6,7 +6,10 @@ Redmi Note 14 5G, release build, main camera. Night chosen in the mode strip; th
 
 ## Method
 
-1. **Tripod:** phone on a tripod in a dark room, then outdoors at night. 5 Night shots and 5 Photo
+"Tripod" here means the phone lying still on a table or ledge: no tripod is at hand, and the rule
+only reads the gyroscope.
+
+1. **Tripod:** phone resting on a table in a dark room, then outdoors at night. 5 Night shots and 5 Photo
    shots of the same scene. Compare shadow noise and detail; read `hot_pixels.count`, develop
    time and the native heap peak (`capture:` log). Budgets: develop ≤ 4.5 s, heap ≤ 700 MB.
 2. **Handheld:** 10 Night and 10 Photo shots, same scene: noise and sharpness; the plan must say

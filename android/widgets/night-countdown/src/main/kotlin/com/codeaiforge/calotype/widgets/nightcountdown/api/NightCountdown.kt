@@ -37,6 +37,7 @@ import com.codeaiforge.calotype.features.capturephoto.api.NightState
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
+import com.codeaiforge.calotype.widgets.nightcountdown.ui.announcement
 import com.codeaiforge.calotype.widgets.nightcountdown.ui.exposure
 import com.codeaiforge.calotype.widgets.nightcountdown.ui.pill
 import com.codeaiforge.calotype.widgets.nightcountdown.ui.planOf
@@ -64,7 +65,7 @@ fun ringFill(state: NightState): Float =
 fun NightCountdown(state: NightState, onStop: () -> Unit, modifier: Modifier = Modifier) {
     val running = state == NightState.Settling || state is NightState.Exposing
     Box(modifier.fillMaxSize()) {
-        pill(state)?.let { Pill(it, Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) }
+        pill(state)?.let { Pill(it, announcement(state), Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) }
         if (running) Ring(state, Modifier.align(Alignment.Center))
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -89,31 +90,27 @@ fun NightCountdown(state: NightState, onStop: () -> Unit, modifier: Modifier = M
                 ) { Text("Stop exposure", style = CalotypeType.Text16Semibold, color = CalotypeColor.TextPrimary) }
             }
         }
-        Announcement(state)
     }
 }
 
-/** One polite announcement at the start and at the end; the same text in between is not repeated. */
+/**
+ * The pill, which TalkBack hears as [announce] (politely, once per change) while a shot runs:
+ * at the settle wait, at the start and at the end; the seconds in between are never read out.
+ */
 @Composable
-private fun Announcement(state: NightState) {
-    val text = when (state) {
-        is NightState.Exposing -> "Night photo, ${wholeSeconds(state.totalMs)} seconds, keep still"
-        NightState.Done, is NightState.Stopped, is NightState.Failed -> pill(state)
-        else -> null
-    } ?: return
-    Box(
-        Modifier.size(1.dp).semantics {
-            liveRegion = LiveRegionMode.Polite
-            contentDescription = text
-        }
-    )
-}
-
-@Composable
-private fun Pill(text: String, modifier: Modifier) {
+private fun Pill(text: String, announce: String?, modifier: Modifier) {
     Box(
         contentAlignment = Alignment.Center,
-        modifier = modifier.background(CalotypeColor.Scrim80, RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 8.dp)
+        modifier =
+        modifier
+            .background(CalotypeColor.Scrim80, RoundedCornerShape(16.dp))
+            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .semantics(mergeDescendants = true) {
+                announce?.let {
+                    liveRegion = LiveRegionMode.Polite
+                    contentDescription = it
+                }
+            }
     ) { Text(text, style = CalotypeType.Text13Medium, color = CalotypeColor.TextPrimary) }
 }
 
