@@ -4,6 +4,7 @@ package com.codeaiforge.calotype.shared.camera
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.SurfaceTexture
@@ -26,6 +27,7 @@ import android.os.HandlerThread
 import android.util.Log
 import android.util.Size
 import android.view.Surface
+import java.io.File
 import java.util.concurrent.Executor
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -93,6 +95,8 @@ const val MAX_CROP_ZOOM = 5f
 class CameraController private constructor(context: Context, ringCapacity: Int = 12) {
     private val appContext = context.applicationContext
     private val manager = appContext.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    private val oisOffForTest get() =
+        appContext.applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0 && File(appContext.filesDir, "ois-off").exists()
 
     // Declared before cameraId, which uses it while the controller is built.
     /**
@@ -966,11 +970,12 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
      * Optical stabilisation on for every frame that can end up in a burst (#99): the templates
      * leave it off on some phones (the Redmi's), and it takes a few frames to engage, so it is
      * set on the repeating request, not only at the shutter. Video / preview stabilisation stays
-     * off: it overrides OIS and does not apply to RAW.
+     * off: it overrides OIS and does not apply to RAW. Debug builds leave OIS off while
+     * `files/ois-off` exists, read when the camera opens, for the on/off A/B (docs/tests/ois.md).
      */
     private fun stabilise(request: CaptureRequest.Builder) {
         val modes = characteristics?.get(CameraCharacteristics.LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION) ?: return
-        if (CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in modes) {
+        if (CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON in modes && !oisOffForTest) {
             request.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
         }
         request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
