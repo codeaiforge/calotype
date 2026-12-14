@@ -59,7 +59,10 @@ internal const val MIN_STOPPED_FRAMES = 3
  */
 class ManualStop {
     private var progress: SequenceProgress? = null
-    private var stopped = false
+
+    /** [stop] was called. */
+    @Volatile var stopped = false
+        private set
 
     fun stop() = synchronized(this) {
         stopped = true

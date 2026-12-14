@@ -37,6 +37,7 @@ import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.Facing
+import com.codeaiforge.calotype.shared.camera.ManualStop
 import com.codeaiforge.calotype.shared.camera.TakenFrames
 import com.codeaiforge.calotype.shared.gl.rgbImage
 import com.codeaiforge.calotype.shared.hardware.FULL_FRAMES
@@ -161,6 +162,8 @@ private fun frameCap(context: Context): Int {
  * ring ("ready for the next shot"); copying, developing and saving run in the background, one
  * capture at a time, and survive leaving the screen. Each record names its [mode].
  */
+// One shot path for Photo, Assist and Night (#76): Night's entry shares take() rather than copy it.
+@Suppress("TooManyFunctions")
 class CapturePhoto internal constructor(context: Context, private val camera: CameraController, private val mode: CaptureMode) {
     private val library = PhotoLibrary(context)
     private val appContext = context.applicationContext
@@ -252,6 +255,38 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             }
         }
         return true
+    }
+
+    /** No shot in progress, and memory for another (ADR-0031): Night's press (#76). */
+    internal val ready: Boolean get() = !holding && gate.fits(pending.get())
+
+    /**
+     * Night's frames (#76): [plan]'s sequence, ended early by [stop], developed like any shot after
+     * the press. Returns the frames handed to develop; 0 when none were (aborted, timed out, too
+     * few after a Stop), RAW then resumed. Without manual exposure, the ring as Photo does.
+     */
+    internal suspend fun night(plan: BurstExposurePlan, timeoutMs: Long, stop: ManualStop): Int {
+        val start = SystemClock.elapsedRealtimeNanos()
+        if (!plan.afterPress) {
+            val taken = camera.takeFrames(frameCap(appContext))
+            return taken.count.takeIf { take(taken, plan, start) } ?: 0
+        }
+        holding = true
+        var kept = 0
+        try {
+            holdStill(
+                take = { camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), timeoutMs, stop) },
+                resumeRaw = camera::resumeRaw,
+                failed = {},
+                taken = {
+                    kept = it.count
+                    take(it, asTaken(plan, it.count), start)
+                }
+            )
+        } finally {
+            holding = false
+        }
+        return kept
     }
 
     private fun take(taken: TakenFrames, plan: BurstExposurePlan?, start: Long): Boolean {

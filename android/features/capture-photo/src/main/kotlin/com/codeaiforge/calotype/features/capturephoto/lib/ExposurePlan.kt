@@ -18,22 +18,36 @@ private const val MATCH = 0.02
 private const val LINE =
     "burst source=%s motion=%s ois=%s ae=%.1fms/ISO%d chosen=%.1fms/ISO%d frames=%d blur_px=%.1f noise=%.2f rule=%s"
 
+/** Night decides tripod or handheld from the last second's motion (#76). */
+private const val NIGHT_MOTION_WINDOW_NS = 1_000_000_000L
+
+/** Just above the core's tripod limit (0.25 deg/s): a re-plan after the settle wait ran out is handheld. */
+private const val NIGHT_NOT_STILL_DEG_S = 0.26f
+
 /**
  * The frames' exposure for this shot (#97, ADR-0035): the camera's own, or longer frames after
- * the press when it is dim and the hand steady, as [applied] allows. Null before the camera
+ * the press when it is dim and the hand steady, as [applied] allows. [night] uses Night's limits
+ * (#76), the switch aside; [handheld] re-plans one that did not settle. Null before the camera
  * reported a frame.
  */
-internal fun planExposure(camera: CameraController, afterPressOn: Boolean): BurstExposurePlan? {
+internal fun planExposure(
+    camera: CameraController,
+    afterPressOn: Boolean,
+    night: Boolean = false,
+    handheld: Boolean = false
+): BurstExposurePlan? {
     val now = camera.exposureNow() ?: return null
+    val motion = if (night) camera.motionDegPerS(NIGHT_MOTION_WINDOW_NS) else camera.motionDegPerS()
+    val scene = sceneOf(now, if (handheld) motion?.coerceAtLeast(NIGHT_NOT_STILL_DEG_S) else motion, night)
     val plan =
-        runCatching { planBurstExposure(sceneOf(now, camera.motionDegPerS())) }
+        runCatching { planBurstExposure(scene) }
             .onFailure { Log.w("CalotypeCapture", "exposure rule failed", it) }
             .getOrNull() ?: return null
-    return applied(plan, afterPressOn, now.manual)
+    return applied(plan, afterPressOn || night, now.manual)
 }
 
 /** The rule's input from the camera's state and the hand's motion (deg/s, null without a gyroscope). */
-internal fun sceneOf(now: ExposureNow, motionDegPerS: Float?) = ExposureScene(
+internal fun sceneOf(now: ExposureNow, motionDegPerS: Float?, night: Boolean = false) = ExposureScene(
     aeExposureNs = now.exposureNs.toULong(),
     aeIso = now.iso.toUInt(),
     // Unknown frame time: the rule cannot tell the exposure is capped by it, so not dim.
@@ -43,7 +57,7 @@ internal fun sceneOf(now: ExposureNow, motionDegPerS: Float?) = ExposureScene(
     focalPx = now.focalPx,
     isoMin = now.isoMin.toUInt(),
     exposureMaxNs = now.exposureMaxNs.toULong(),
-    night = false
+    night = night
 )
 
 /**
