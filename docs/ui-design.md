@@ -21,7 +21,7 @@ The Screens page also holds the designer's [Decisions — library, interactions,
 |---|---|---|
 | 1 | [Viewfinder](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=4-2) | viewfinder |
 | 2 | [Review — before/after](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=4-95) | review |
-| 3 | [Night — tripod exposure](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=4-149) | viewfinder (night) |
+| 3 | [Night — tripod exposure](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=4-149) | viewfinder (Night mode), widgets/night-countdown |
 | 4 | [Pro — manual controls](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=5-58) | viewfinder (pro) |
 | 5 | [Assist — low-vision mode](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=5-174) | assist |
 | 6 | [First launch](https://www.figma.com/design/QcjwyswyyouNo2vL4BnOxd/Calotype-%E2%80%94-App-UI?node-id=5-201) | onboarding |
