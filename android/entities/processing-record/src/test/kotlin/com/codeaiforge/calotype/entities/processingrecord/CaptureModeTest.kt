@@ -28,4 +28,10 @@ class CaptureModeTest {
         assertEquals(CaptureMode.Photo, CaptureMode.of("""{"capture_mode":"panorama"}"""))
         assertEquals(CaptureMode.Photo, CaptureMode.of("not json"))
     }
+
+    @Test
+    fun a_night_record_reads_as_night() {
+        assertEquals(CaptureMode.Night, CaptureMode.of("""{"capture_mode":"night"}"""))
+        assertEquals(CaptureMode.Night, CaptureMode.of(CaptureMode.Night.writeInto(record)))
+    }
 }

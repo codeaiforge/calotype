@@ -28,12 +28,13 @@ import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 
 /**
- * What the Photos filters (Figma 6:110) sort by, in the chips' order. Night joins with night
- * mode (M12): no record says "night" yet.
- */
+ * What the Photos filters (Figma 6:110) sort by, in the chips' order. */
 enum class PhotoKind(val label: String) {
     /** Its RAW frames are still kept (re-developable). */
     Raw("RAW"),
+
+    /** Taken in Night; the record's capture mode says so. */
+    Night("Night"),
 
     /** Taken in Assist; the record's capture mode says so. */
     Assist("Assist")
@@ -42,6 +43,7 @@ enum class PhotoKind(val label: String) {
 /** The kinds a photo is, from its record's [mode] and whether its RAW frames are kept. */
 fun photoKinds(mode: CaptureMode, rawKept: Boolean): Set<PhotoKind> = buildSet {
     if (rawKept) add(PhotoKind.Raw)
+    if (mode == CaptureMode.Night) add(PhotoKind.Night)
     if (mode == CaptureMode.Assist) add(PhotoKind.Assist)
 }
 

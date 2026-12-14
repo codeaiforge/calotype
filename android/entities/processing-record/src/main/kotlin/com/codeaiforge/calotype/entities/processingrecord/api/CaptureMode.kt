@@ -6,14 +6,17 @@ import org.json.JSONObject
 /**
  * How a photo was taken, written by the app into the record's top-level "capture_mode" (next to
  * "content_credentials") before the record is signed, so the gallery filters (#68) can read it.
- * Records from before it was written read as [Photo]. Night joins with night mode (M12).
+ * Records from before it was written read as [Photo].
  */
 enum class CaptureMode(val id: String) {
     /** The viewfinder's shutter. */
     Photo("photo"),
 
     /** Assist (screen 5): guided or auto-shoot capture. */
-    Assist("assist");
+    Assist("assist"),
+
+    /** Night (M12): long frames, handheld or on a tripod. */
+    Night("night");
 
     companion object {
         private const val KEY = "capture_mode"

@@ -17,7 +17,13 @@ class PhotoKindsTest {
     }
 
     @Test
+    fun a_night_photo_is_night() {
+        assertEquals(setOf(PhotoKind.Night), photoKinds(CaptureMode.Night, rawKept = false))
+        assertEquals(setOf(PhotoKind.Raw, PhotoKind.Night), photoKinds(CaptureMode.Night, rawKept = true))
+    }
+
+    @Test
     fun chips_follow_figma_order() {
-        assertEquals(listOf("RAW", "Assist"), PhotoKind.entries.map { it.label })
+        assertEquals(listOf("RAW", "Night", "Assist"), PhotoKind.entries.map { it.label })
     }
 }
