@@ -1,22 +1,30 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.widgets.nightcountdown
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.features.capturephoto.api.NightState
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import com.codeaiforge.calotype.widgets.nightcountdown.api.NightCountdown
+import com.codeaiforge.calotype.widgets.nightcountdown.api.RING_TAG
 import com.codeaiforge.calotype.widgets.nightcountdown.api.ringFill
 import com.github.takahirom.roborazzi.captureRoboImage
 import org.junit.Assert.assertEquals
@@ -117,6 +125,24 @@ class NightA11yTest {
         val hand = tripod.copy(exposureNs = 333_333_333u, tripod = false, rule = "night, handheld")
         compose.setContent { CalotypeTheme { NightCountdown(NightState.Idle(hand), onStop = {}) } }
         compose.onNodeWithText("Handheld · 4 s").assertIsDisplayed()
+    }
+
+    @Test
+    fun the_ring_clears_the_chips_in_a_4_3_preview() {
+        // The phone's preview (390 dp × 4:3) with the lens switcher's space under it (ModeOverlay).
+        compose.setContent {
+            CalotypeTheme {
+                Box(Modifier.size(390.dp, 520.dp)) {
+                    NightCountdown(NightState.Exposing(12_000, 16_000, 9, tripod), onStop = {}, Modifier.padding(bottom = 64.dp))
+                }
+            }
+        }
+        val ring = compose.onNodeWithTag(RING_TAG, useUnmergedTree = true).getBoundsInRoot()
+        val chip = compose.onNodeWithText("Exposure", useUnmergedTree = true).getBoundsInRoot()
+        val pill = compose.onNodeWithText("On a surface · 16 s", useUnmergedTree = true).getBoundsInRoot()
+        assertTrue("ring ${ring.bottom} over the chips ${chip.top}", ring.bottom <= chip.top)
+        assertTrue("ring ${ring.top} under the pill ${pill.bottom}", ring.top >= pill.bottom)
+        compose.onRoot().captureRoboImage("src/test/screenshots/night-exposing-4-3.png")
     }
 
     @Test

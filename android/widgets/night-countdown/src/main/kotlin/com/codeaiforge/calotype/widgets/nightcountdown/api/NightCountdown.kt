@@ -9,12 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -27,6 +28,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +48,9 @@ import uniffi.calotype_ffi.BurstExposurePlan
 
 private const val MS_PER_S = 1_000L
 
+/** The countdown ring's test tag. */
+const val RING_TAG = "night-ring"
+
 /** Ring geometry from Figma 4:149: 196 dp across, a 10 dp amber arc from the top. */
 private val RingSize = 196.dp
 private val RingStroke = 10.dp
@@ -64,13 +69,16 @@ fun ringFill(state: NightState): Float =
 @Composable
 fun NightCountdown(state: NightState, onStop: () -> Unit, modifier: Modifier = Modifier) {
     val running = state == NightState.Settling || state is NightState.Exposing
-    Box(modifier.fillMaxSize()) {
-        pill(state)?.let { Pill(it, announcement(state), Modifier.align(Alignment.TopCenter).padding(top = 12.dp)) }
-        if (running) Ring(state, Modifier.align(Alignment.Center))
+    // Stacked, not layered: on a short (4:3) preview the ring would sit on the chips.
+    Column(modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+        pill(state)?.let { Pill(it, announcement(state), Modifier.padding(top = 12.dp)) }
+        Box(Modifier.weight(1f).fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+            if (running) Ring(state)
+        }
         Column(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp)
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
         ) {
             planOf(state)?.let { Chips(it) }
             Text(
@@ -115,10 +123,19 @@ private fun Pill(text: String, announce: String?, modifier: Modifier) {
 }
 
 @Composable
-private fun Ring(state: NightState, modifier: Modifier) {
+private fun Ring(state: NightState, modifier: Modifier = Modifier) {
     val fill = ringFill(state)
     val exposing = state as? NightState.Exposing
-    Box(contentAlignment = Alignment.Center, modifier = modifier.size(RingSize).background(CalotypeColor.Scrim80, CircleShape)) {
+    // 196 dp, smaller when the space between the pill and the chips is shorter.
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier =
+        modifier
+            .testTag(RING_TAG)
+            .sizeIn(maxWidth = RingSize, maxHeight = RingSize)
+            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+            .background(CalotypeColor.Scrim80, CircleShape)
+    ) {
         Canvas(Modifier.fillMaxSize().padding(RingStroke / 2)) {
             val stroke = Stroke(RingStroke.toPx(), cap = StrokeCap.Round)
             val arc = Size(size.width, size.height)
