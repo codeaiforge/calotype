@@ -14,15 +14,20 @@ cannot be taken without covering the lens. Design: docs/superpowers/specs/2026-1
   Night always takes 12 frames after the press, the longest the 6 px blur rule allows, capped by
   the ISO floor (exposure × ISO kept), the sensor and a budget chosen by the motion over the last
   1 s: at most 0.25 deg/s is **tripod** (16 s in all, 1.33 s a frame), otherwise **handheld**
-  (4 s in all, 333 ms a frame). Without a gyroscope Night is not offered.
+  (4 s in all, 333 ms a frame); never shorter than the camera's own frames (moving that much,
+  Night takes the camera's exposure). Without a gyroscope Night is not offered.
 - **Settle wait.** On a tripod the frames start once every gyroscope sample of the last 0.5 s is
   at or under 0.25 deg/s (a mean would hide a knock), at most 2 s; otherwise the plan is redone
-  handheld. The volume key is the shutter in Night too.
-- **Stop keeps what arrived.** Stop exposure ends the sequence and develops the frames already
-  delivered when there are at least 3 (the merge's minimum); the record's `burst_exposure` says
+  handheld, the record keeping the measured motion and saying the settle wait ran out. The shot
+  holds the camera from the press, so no other capture starts during the wait. The volume key
+  is the shutter in Night too.
+- **Stop keeps what arrived.** Stop exposure ends the sequence and develops the sequence's own
+  frames already delivered when there are at least 3 (the merge's minimum); the record's `burst_exposure` says
   `stopped_after`. Leaving the screen, a lens switch and timeouts stay all or nothing (ADR-0035).
 - **Hot pixels found across frames.** A pixel more than 8σ above the median of its four nearest
-  same-colour neighbours in every frame is hot (stars move between frames and are kept). For
+  same-colour neighbours in every frame, with none of the four sites next to it (other colours)
+  3σ above their own, is hot: stars move between frames and a lamp or lit window is wider than
+  one site, so both are kept. For
   frames of 250 ms or more it is replaced by that median in the merged mosaic, after the merge.
   The `hot_pixels` step records count, threshold and the exposure gate for every burst.
 - **One capture path.** Night develops through the viewfinder's `CapturePhoto` (same queue,
