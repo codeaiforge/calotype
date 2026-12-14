@@ -7,8 +7,9 @@ on:
     # running again on main would bill the same check twice. Docs-only commits skip CI.
     branches: ["ci/**"]
     paths-ignore: ["docs/**", "**/*.md"]
-  pull_request:
-    paths-ignore: ["docs/**", "**/*.md"]
+  # No pull_request trigger: the build jobs run on the desktop runner, and on a public repo a
+  # pull request from a fork would run its own code there (docs/ci.md). Only people who can push
+  # a ci/** branch start CI.
   workflow_dispatch:
 
 permissions:

@@ -1,7 +1,10 @@
 # CI
 
 `ci.yml` runs on pushes to `ci/**` (a commit lands on main by fast-forward once its `ci/` run is
-green), on pull requests and by hand. Commits that change only `docs/` or Markdown skip it.
+green) and by hand. Commits that change only `docs/` or Markdown skip it. Not on pull requests:
+the repo is public and the build jobs run on the desktop runner, so a pull request from a fork
+would run its code there. To check an outside contribution, push its commit to a `ci/` branch
+after reading it.
 `bench.yml` runs weekly and by hand. Why the build jobs run on the desktop: ADR-0038.
 
 ## The desktop runner
