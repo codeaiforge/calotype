@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -30,6 +31,17 @@ private val LENS_SWITCHER_SPACE = 64.dp
 /** The mode strip: Night (#76) only with a gyroscope, which decides its frames, and on the back camera. */
 internal fun modes(gyroscope: Boolean, back: Boolean = true) =
     if (gyroscope && back) listOf(PHOTO, NIGHT, ASSIST) else listOf(PHOTO, ASSIST)
+
+/**
+ * True from the first gyroscope reading on: the steadiness reading drops out between samples and
+ * frames, and the strip must not lose Night (and shift its modes) each time it does.
+ */
+@Composable
+internal fun rememberGyroscopeSeen(reports: Boolean): Boolean {
+    var seen by remember { mutableStateOf(false) }
+    LaunchedEffect(reports) { if (reports) seen = true }
+    return seen
+}
 
 /** The viewfinder's chosen mode and Night's capture, which shares the screen's [CapturePhoto]. */
 internal class ViewfinderMode(val night: NightCapture, private val chosen: MutableState<String>) {
@@ -55,13 +67,13 @@ internal fun rememberViewfinderMode(capture: CapturePhoto, camera: CameraControl
 }
 
 /**
- * The strip: Night once the gyroscope reports (kept while chosen), on the back camera only
+ * The strip: Night once the gyroscope has reported, on the back camera only
  * (flipping to the front leaves Night); Assist opens its screen.
  */
 @Composable
 internal fun ViewfinderModes(mode: ViewfinderMode, gyroscope: Boolean, back: Boolean, onOpenAssist: () -> Unit) {
     LaunchedEffect(back) { if (!back && mode.isNight) mode.choose(PHOTO) }
-    ModeStrip(modes(gyroscope || mode.isNight, back), active = mode.name, onSelect = {
+    ModeStrip(modes(rememberGyroscopeSeen(gyroscope), back), active = mode.name, onSelect = {
         if (it == ASSIST) onOpenAssist() else mode.choose(it)
     })
 }
