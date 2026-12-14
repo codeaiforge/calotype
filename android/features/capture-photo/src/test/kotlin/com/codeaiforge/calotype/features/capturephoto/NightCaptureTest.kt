@@ -5,6 +5,7 @@ import com.codeaiforge.calotype.features.capturephoto.api.NightCamera
 import com.codeaiforge.calotype.features.capturephoto.api.NightCapture
 import com.codeaiforge.calotype.features.capturephoto.api.NightState
 import com.codeaiforge.calotype.features.capturephoto.api.asTaken
+import com.codeaiforge.calotype.features.capturephoto.lib.settleRanOut
 import com.codeaiforge.calotype.shared.camera.ManualStop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -51,16 +52,26 @@ class NightCaptureTest {
         val exposes: suspend (ManualStop) -> Int = { 12 }
     ) : NightCamera {
         var night: NightCapture? = null
+        var held = false
+        var heldWhileSettling = false
         val statesSeen = mutableListOf<NightState>()
         var exposedWith: BurstExposurePlan? = null
         var timeoutMs: Long? = null
 
-        override fun ready() = true
+        override fun acquire(): Boolean {
+            held = true
+            return true
+        }
+
+        override fun release() {
+            held = false
+        }
 
         override fun plan(handheld: Boolean) = if (handheld) replanned else planned
 
         override suspend fun settle(): Boolean {
             night?.state?.value?.let(statesSeen::add)
+            heldWhileSettling = held
             return settles()
         }
 
@@ -90,6 +101,9 @@ class NightCaptureTest {
         assertTrue(night.shoot())
         assertEquals(NightState.Done, ended(night))
         assertEquals(NightState.Settling, camera.statesSeen[0])
+        assertTrue("no other shot may start during the settle wait", camera.heldWhileSettling)
+        runBlocking { delay(100) }
+        assertFalse(camera.held)
         val exposing = camera.statesSeen[1] as NightState.Exposing
         assertEquals(16_000L, exposing.totalMs)
         assertTrue(camera.exposedWith!!.tripod)
@@ -117,6 +131,7 @@ class NightCaptureTest {
         assertEquals(NightState.Stopped(0), ended(night))
         runBlocking { delay(100) }
         assertNull("no frames asked for", camera.exposedWith)
+        assertFalse("the camera is free again", camera.held)
     }
 
     @Test
@@ -143,7 +158,19 @@ class NightCaptureTest {
 
     @Test
     fun a_stopped_shot_records_how_many_frames_it_kept() {
-        assertEquals(6.toUByte(), asTaken(handheld, kept = 6).stoppedAfter)
-        assertNull("a full sequence was not stopped", asTaken(handheld, kept = 12).stoppedAfter)
+        assertEquals(6.toUByte(), asTaken(handheld, kept = 6, stopped = true).stoppedAfter)
+        assertNull("a full sequence was not stopped", asTaken(handheld, kept = 12, stopped = false).stoppedAfter)
+        assertNull("frames the camera held back are not a Stop", asTaken(handheld, kept = 11, stopped = false).stoppedAfter)
+    }
+
+    @Test
+    fun a_settle_wait_that_ran_out_keeps_the_measured_motion_in_the_record() {
+        // Re-planned with the motion floored at 0.26 so the core picks handheld; 0.1 was measured.
+        val replanned = handheld.copy(motionDegS = 0.26f, predictedBlurPx = 2.6f)
+        val p = settleRanOut(replanned, measured = 0.1f)
+        assertEquals(0.1f, p.motionDegS)
+        assertEquals(1.0f, p.predictedBlurPx, 1e-5f)
+        assertTrue(p.rule, p.rule.endsWith("; the settle wait ran out"))
+        assertFalse(p.tripod)
     }
 }

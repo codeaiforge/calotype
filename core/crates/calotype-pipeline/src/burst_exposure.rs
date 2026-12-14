@@ -219,6 +219,11 @@ fn plan_night(scene: &Scene, ring: impl Fn(&'static str) -> Plan) -> Plan {
     if t == 0 {
         return ring("night, no exposure possible: the camera's exposure");
     }
+    // Moving too much for even the camera's own frames: shorter ones would need an ISO above
+    // the camera's, darker and noisier than Photo's ring.
+    if t < scene.ae_exposure_ns {
+        return ring("night, moving: the camera's exposure");
+    }
     let ring_light = MAX_FRAMES as f32 * scene.ae_exposure_ns as f32;
     let rule = match (tripod, t) {
         (true, t) if t == budget => "night, tripod: 12 frames in the 16 s budget",
@@ -338,6 +343,15 @@ mod tests {
         let kept = p.exposure_ns as f64 * f64::from(p.iso) / (10e6 * 100.0);
         assert!((kept - 1.0).abs() < 0.01, "same brightness: {kept}");
         assert!(p.rule.ends_with("lowest ISO"), "{}", p.rule);
+    }
+
+    #[test]
+    fn night_never_shorter_than_the_camera() {
+        // Walking: the motion allows less than the camera's own 70 ms; Night takes the camera's
+        // frames rather than shorter ones at an ISO above the camera's.
+        let p = plan(&night(70_000_000, 6000, Some(10.0), 16_000_000_000));
+        assert_eq!((p.exposure_ns, p.iso), (70_000_000, 6000));
+        assert!(p.rule.contains("moving"), "{}", p.rule);
     }
 
     #[test]

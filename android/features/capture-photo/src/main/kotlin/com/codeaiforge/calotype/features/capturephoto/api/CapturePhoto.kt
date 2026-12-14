@@ -257,8 +257,21 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         return true
     }
 
-    /** No shot in progress, and memory for another (ADR-0031): Night's press (#76). */
-    internal val ready: Boolean get() = !holding && gate.fits(pending.get())
+    /**
+     * Night's press (#76): holds the camera from the press, through the settle wait, until
+     * [releaseNight], so no other shot starts meanwhile; false when one is in progress or memory
+     * is short (ADR-0031).
+     */
+    @Synchronized
+    internal fun acquireNight(): Boolean {
+        if (holding || !gate.fits(pending.get())) return false
+        holding = true
+        return true
+    }
+
+    internal fun releaseNight() {
+        holding = false
+    }
 
     /**
      * Night's frames (#76): [plan]'s sequence, ended early by [stop], developed like any shot after
@@ -271,21 +284,17 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             val taken = camera.takeFrames(frameCap(appContext))
             return taken.count.takeIf { take(taken, plan, start, CaptureMode.Night) } ?: 0
         }
-        holding = true
+        // The hold is Night's own, from the press (acquireNight).
         var kept = 0
-        try {
-            holdStill(
-                take = { camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), timeoutMs, stop) },
-                resumeRaw = camera::resumeRaw,
-                failed = {},
-                taken = {
-                    kept = it.count
-                    take(it, asTaken(plan, it.count), start, CaptureMode.Night)
-                }
-            )
-        } finally {
-            holding = false
-        }
+        holdStill(
+            take = { camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), timeoutMs, stop) },
+            resumeRaw = camera::resumeRaw,
+            failed = {},
+            taken = {
+                kept = it.count
+                take(it, asTaken(plan, it.count, stop.stopped), start, CaptureMode.Night)
+            }
+        )
         return kept
     }
 

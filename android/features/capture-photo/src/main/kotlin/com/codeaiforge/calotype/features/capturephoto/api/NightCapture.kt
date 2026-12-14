@@ -61,8 +61,11 @@ sealed interface NightState {
 
 /** The camera as Night uses it; [CapturePhoto] and [CameraController] in the app, a fake in tests. */
 internal interface NightCamera {
-    /** No shot in progress and memory for one. */
-    fun ready(): Boolean
+    /** Holds the camera for a Night shot from the press (no other shot starts meanwhile); false when busy or short of memory. */
+    fun acquire(): Boolean
+
+    /** Ends the hold [acquire] took. */
+    fun release()
 
     /** Night's plan from the motion now; [handheld] after the settle wait ran out. */
     fun plan(handheld: Boolean): BurstExposurePlan?
@@ -74,9 +77,12 @@ internal interface NightCamera {
     suspend fun expose(plan: BurstExposurePlan, timeoutMs: Long, stop: ManualStop): Int
 }
 
-/** [plan] as taken: a sequence stopped after [kept] frames says so in the record ("stopped_after"). */
-internal fun asTaken(plan: BurstExposurePlan, kept: Int): BurstExposurePlan =
-    if (kept < plan.frames.toInt()) plan.copy(stoppedAfter = kept.toUByte()) else plan
+/**
+ * [plan] as taken: a sequence the user [stopped] after [kept] frames says so in the record
+ * ("stopped_after"); frames the camera held back are only "got n of 12" ([measured]).
+ */
+internal fun asTaken(plan: BurstExposurePlan, kept: Int, stopped: Boolean): BurstExposurePlan =
+    if (stopped && kept < plan.frames.toInt()) plan.copy(stoppedAfter = kept.toUByte()) else plan
 
 private fun totalMs(plan: BurstExposurePlan): Long = (plan.frames.toLong() * plan.exposureNs.toLong() + NS_PER_MS / 2) / NS_PER_MS
 
@@ -96,11 +102,16 @@ class NightCapture internal constructor(private val camera: NightCamera, private
 
     /** Starts a shot; false when one is running, the camera is not ready or there is no plan yet. */
     fun shoot(): Boolean {
-        if (busy || !camera.ready()) return false
-        val plan = camera.plan(handheld = false) ?: return false
+        if (busy || !camera.acquire()) return false
+        val plan = camera.plan(handheld = false)
+        if (plan == null) {
+            camera.release()
+            return false
+        }
         val stop = ManualStop().also { manualStop = it }
         mutableState.value = if (plan.tripod) NightState.Settling else NightState.Exposing(0, totalMs(plan), 0, plan)
-        job = scope.launch { run(plan, stop) }
+        // Released however the shot ends, even cancelled before it ran.
+        job = scope.launch { run(plan, stop) }.apply { invokeOnCompletion { camera.release() } }
         return true
     }
 
@@ -177,7 +188,9 @@ fun rememberNightCapture(capture: CapturePhoto, camera: CameraController): Night
         remember(capture, camera) {
             NightCapture(
                 object : NightCamera {
-                    override fun ready() = capture.ready
+                    override fun acquire() = capture.acquireNight()
+
+                    override fun release() = capture.releaseNight()
 
                     override fun plan(handheld: Boolean) = planExposure(camera, afterPressOn = true, night = true, handheld = handheld)
 

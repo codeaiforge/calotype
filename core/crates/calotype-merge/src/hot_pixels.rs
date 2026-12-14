@@ -2,8 +2,9 @@
 //! Hot pixels in long exposures (#76, docs/superpowers/specs/2026-12-14-night-mode-design.md).
 //!
 //! A phone has no shutter to take a dark frame, so hot pixels are found across the burst: a
-//! site far above its four nearest same-colour neighbours in every frame is the sensor, not the
-//! scene (a star or a lamp moves between frames, or is wider than one site). Only the merged
+//! site far above its four nearest same-colour neighbours in every frame, with the sites next to
+//! it not raised, is the sensor, not the scene (a star moves between frames; a lamp is wider
+//! than one site). Only the merged
 //! mosaic is fixed, with the median of those neighbours; the frames are read, never changed.
 
 use calotype_image::{BayerPlane, RawFrame};
@@ -11,6 +12,8 @@ use rayon::prelude::*;
 
 /// How far above its neighbours' median a site must be, in that level's noise σ.
 pub const HOT_SIGMA: f32 = 8.0;
+/// A next site (another colour) this far above its own neighbours means real light, not one hot site.
+pub const SPREAD_SIGMA: f32 = 3.0;
 /// Hot pixels are looked for only when the frames are at least this long.
 pub const HOT_MIN_EXPOSURE_NS: u64 = 250_000_000;
 
@@ -53,8 +56,25 @@ pub fn find_hot_pixels(burst: &[&RawFrame], noise: [f32; 2]) -> Vec<(u32, u32)> 
             let b = f.black[calotype_image::Cfa::site(x, y)];
             (f32::from(f.data.get(x, y)) - b) / (f.white - b)
         };
-        let m = neighbour_median(at, w, h, x, y);
-        at(x, y) > m + HOT_SIGMA * (noise[0] * m.max(0.0) + noise[1]).max(0.0).sqrt()
+        let above = |x: usize, y: usize, k: f32| {
+            let m = neighbour_median(at, w, h, x, y);
+            at(x, y) > m + k * (noise[0] * m.max(0.0) + noise[1]).max(0.0).sqrt()
+        };
+        // A hot pixel is one site; a lamp or a lit window on a tripod also brightens the sites
+        // next to it (other colours), each judged against its own colour.
+        let spread = || {
+            [(-1isize, 0isize), (1, 0), (0, -1), (0, 1)]
+                .iter()
+                .any(|&(dx, dy)| {
+                    let (nx, ny) = (x as isize + dx, y as isize + dy);
+                    nx >= 0
+                        && ny >= 0
+                        && (nx as usize) < w
+                        && (ny as usize) < h
+                        && above(nx as usize, ny as usize, SPREAD_SIGMA)
+                })
+        };
+        above(x, y, HOT_SIGMA) && !spread()
     };
     let mut sites: Vec<(u32, u32)> = (0..w * h)
         .into_par_iter()
@@ -170,6 +190,23 @@ mod tests {
         // A star: 1 px further every 4 frames, 3 px over the burst.
         let b = burst(|f, x, y| {
             if (x, y) == (20 + f / 4, 30) {
+                20.0
+            } else {
+                0.0
+            }
+        });
+        assert_eq!(
+            find_hot_pixels(&b.iter().collect::<Vec<_>>(), NOISE),
+            Vec::<(u32, u32)>::new()
+        );
+    }
+
+    #[test]
+    fn static_point_light_is_not_hot() {
+        // A street lamp on a tripod: still in every frame, but wider than one site, so the
+        // sites next to its centre (other colours) are bright too.
+        let b = burst(|_, x, y| {
+            if (19..=21).contains(&x) && (29..=31).contains(&y) {
                 20.0
             } else {
                 0.0

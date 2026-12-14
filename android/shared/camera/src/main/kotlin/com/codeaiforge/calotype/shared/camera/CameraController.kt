@@ -712,7 +712,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
             override fun session(): Any? = session
 
-            override fun delivered(): Int = frames.count.value
+            override fun delivered(fromNs: Long): Int = frames.count { it.timestamp >= fromNs }
 
             override suspend fun abort(staleUntilNs: Long) {
                 val done = CompletableDeferred<Unit>()

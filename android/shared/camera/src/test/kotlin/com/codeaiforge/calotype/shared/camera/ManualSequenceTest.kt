@@ -16,10 +16,11 @@ import org.robolectric.RobolectricTestRunner
 /** #97: a manual sequence on a fake camera, which frames make a burst, and the manual request. */
 @RunWith(RobolectricTestRunner::class)
 class ManualSequenceTest {
-    private enum class Ends { Complete, Abort, Never, SwitchCamera, Disconnect, NotStarted, Stop }
+    private enum class Ends { Complete, Abort, Never, SwitchCamera, Disconnect, NotStarted, Stop, StopBeforeAFrame }
 
     /** A camera that starts the sequence, reports two frames at 1000 and 1150 ns, and ends as told. */
-    private class FakeHost(private val ends: Ends, val stop: ManualStop? = null, private val delivered: Int = 0) : SequenceHost {
+    private class FakeHost(private val ends: Ends, val stop: ManualStop? = null, private val ring: List<Long> = emptyList()) :
+        SequenceHost {
         var current: Any? = Any()
         var aborted = false
         var finished = false
@@ -29,6 +30,10 @@ class ManualSequenceTest {
         override suspend fun start(exposureNs: Long, iso: Int, count: Int, progress: SequenceProgress): Any? {
             if (ends == Ends.NotStarted) return null
             val started = current
+            if (ends == Ends.StopBeforeAFrame) {
+                stop?.stop()
+                return started
+            }
             progress.started(1150)
             progress.started(1000)
             // The camera holds the last image back until the stream is flushed.
@@ -52,7 +57,7 @@ class ManualSequenceTest {
 
         override fun session(): Any? = current
 
-        override fun delivered(): Int = delivered
+        override fun delivered(fromNs: Long): Int = ring.count { it >= fromNs }
 
         var staleUntil = -1L
 
@@ -80,8 +85,11 @@ class ManualSequenceTest {
 
     private fun run(host: FakeHost) = runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 50, host.stop) }
 
-    private fun stopped(delivered: Int): FakeHost {
-        val host = FakeHost(Ends.Stop, ManualStop(), delivered)
+    /** The sequence's frames start at 1000 and 1150 ns (see [FakeHost.start]), 167 ms apart after. */
+    private fun sequenceFrames(n: Int) = (0 until n).map { 1000L + it * 150L }
+
+    private fun stopped(delivered: Int, stale: List<Long> = emptyList()): FakeHost {
+        val host = FakeHost(Ends.Stop, ManualStop(), stale + sequenceFrames(delivered))
         // A long timeout: Stop, not the timer, ends the sequence.
         runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 10_000, host.stop) }
         return host
@@ -106,8 +114,24 @@ class ManualSequenceTest {
     }
 
     @Test
+    fun preview_frames_still_in_flight_do_not_count_towards_the_minimum() {
+        // Two RAW frames of the repeating request landed after the ring was emptied.
+        val host = stopped(delivered = 2, stale = listOf(900L, 950L))
+        assertNull(host.takenFrom)
+        assertTrue(host.aborted)
+    }
+
+    @Test
+    fun stop_before_the_first_frame_started_keeps_nothing() {
+        val host = FakeHost(Ends.StopBeforeAFrame, ManualStop(), ring = listOf(900L, 950L, 980L, 990L))
+        runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 10_000, host.stop) }
+        assertNull("the ring's preview frames are not Night's", host.takenFrom)
+        assertTrue(host.finished)
+    }
+
+    @Test
     fun abort_still_keeps_nothing() {
-        val host = FakeHost(Ends.SwitchCamera, ManualStop(), delivered = 6)
+        val host = FakeHost(Ends.SwitchCamera, ManualStop(), sequenceFrames(6))
         assertEquals(0, run(host).count)
         assertNull(host.takenFrom)
     }
@@ -115,7 +139,7 @@ class ManualSequenceTest {
     @Test
     fun a_stop_before_the_sequence_starts_still_ends_it() {
         val stop = ManualStop().apply { stop() }
-        val host = FakeHost(Ends.Never, stop, delivered = 0)
+        val host = FakeHost(Ends.Never, stop)
         val started = System.nanoTime()
         runBlocking { runManualSequence(host, 150_000_000, 3000, 12, timeoutMs = 10_000, stop) }
         assertTrue("not left to time out", System.nanoTime() - started < 5_000_000_000L)

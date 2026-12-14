@@ -43,7 +43,17 @@ internal fun planExposure(
         runCatching { planBurstExposure(scene) }
             .onFailure { Log.w("CalotypeCapture", "exposure rule failed", it) }
             .getOrNull() ?: return null
-    return applied(plan, afterPressOn || night, now.manual)
+    return applied(if (handheld) settleRanOut(plan, motion) else plan, afterPressOn || night, now.manual)
+}
+
+/**
+ * A handheld re-plan after the settle wait ran out ([plan] made with the motion floored just
+ * above the tripod limit): the record keeps the [measured] motion and its blur, and says why.
+ */
+internal fun settleRanOut(plan: BurstExposurePlan, measured: Float?): BurstExposurePlan {
+    val floored = plan.motionDegS
+    val blur = if (measured != null && floored != null && floored > 0f) plan.predictedBlurPx * measured / floored else plan.predictedBlurPx
+    return plan.copy(motionDegS = measured, predictedBlurPx = blur, rule = "${plan.rule}; the settle wait ran out")
 }
 
 /** The rule's input from the camera's state and the hand's motion (deg/s, null without a gyroscope). */

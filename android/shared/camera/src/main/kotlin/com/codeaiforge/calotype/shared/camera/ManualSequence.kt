@@ -87,8 +87,11 @@ internal interface SequenceHost {
     /** The session now in use (a lens switch or leaving the screen replaces it). */
     fun session(): Any?
 
-    /** RAW frames in the ring (a sequence empties it as it starts). */
-    fun delivered(): Int
+    /**
+     * RAW frames in the ring that started at or after [fromNs]: the sequence's own (frames of the
+     * repeating request still in flight when it began land in the ring too).
+     */
+    fun delivered(fromNs: Long): Int
 
     /** Sensor timestamp of the newest RAW frame that reached the ring. */
     val rawArrived: StateFlow<Long>
@@ -152,9 +155,15 @@ internal suspend fun runManualSequence(
     }
 }
 
-/** The frames a stopped sequence delivered, when there are enough; null otherwise. */
-private fun keptAfterStop(host: SequenceHost, progress: SequenceProgress): TakenFrames? =
-    if (progress.stopped && host.delivered() >= MIN_STOPPED_FRAMES) host.take(progress.firstStartNs) else null
+/**
+ * The frames a stopped sequence delivered, when there are enough of its own; null otherwise,
+ * also when no frame of it had started (the ring then holds only preview frames).
+ */
+private fun keptAfterStop(host: SequenceHost, progress: SequenceProgress): TakenFrames? {
+    val from = progress.firstStartNs
+    if (!progress.stopped || from == 0L || host.delivered(from) < MIN_STOPPED_FRAMES) return null
+    return host.take(from)
+}
 
 internal fun noFrames() = TakenFrames(emptyList(), emptyList(), null)
 

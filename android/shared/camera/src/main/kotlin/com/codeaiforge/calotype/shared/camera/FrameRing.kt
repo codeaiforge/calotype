@@ -27,6 +27,10 @@ class FrameRing<T : AutoCloseable>(val capacity: Int) {
         size.value = items.size
     }
 
+    /** How many held frames match [p]. */
+    @Synchronized
+    fun count(p: (T) -> Boolean): Int = items.count(p)
+
     /** Hands every held frame to the caller, oldest first; the caller closes them. */
     @Synchronized
     fun takeAll(): List<T> {
