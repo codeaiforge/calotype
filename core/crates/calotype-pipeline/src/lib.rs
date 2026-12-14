@@ -704,6 +704,30 @@ pub fn develop_late(
             rec.ois_frames = ois_frames(burst.iter().copied());
             rec.exposure_compensation_ev = burst[r].exposure_compensation_ev;
             rec.metering_point = burst[r].metering_point;
+            // Long frames (#76): sites hot in every frame are fixed in the merge.
+            let mut merged = merged;
+            rec.step("hot_pixels", || {
+                use calotype_merge::hot_pixels::{
+                    HOT_MIN_EXPOSURE_NS, HOT_SIGMA, find_hot_pixels, fix_hot_pixels,
+                };
+                let applied = burst[r].exposure_ns >= HOT_MIN_EXPOSURE_NS;
+                let sites = if applied {
+                    find_hot_pixels(burst, noise)
+                } else {
+                    Vec::new()
+                };
+                fix_hot_pixels(&mut merged.data, &sites);
+                (
+                    (),
+                    json!({
+                        "applied": applied,
+                        "count": sites.len(),
+                        "sigma": HOT_SIGMA,
+                        "min_exposure_ms": HOT_MIN_EXPOSURE_NS / 1_000_000,
+                        "rule": "above 4 same-colour neighbours' median by 8 sigma in every frame",
+                    }),
+                )
+            });
             (merged.data, burst[r])
         }
     };
@@ -1242,6 +1266,44 @@ mod tests {
     }
 
     #[test]
+    fn hot_pixels_step_recorded_for_long_frames() {
+        let long = |v: u16| {
+            let mut f = frame(v);
+            f.exposure_ns = 500_000_000;
+            f.data.set(8, 6, 1000);
+            f
+        };
+        let d = develop(
+            &[long(500), long(510), long(490)],
+            &AuxInputs::default(),
+            &Settings::default(),
+        )
+        .unwrap();
+        let step = d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "hot_pixels")
+            .expect("hot_pixels");
+        assert_eq!(step.params["applied"], true);
+        assert_eq!(step.params["count"], 1);
+        assert_eq!(step.params["sigma"], 8.0);
+        let short = develop(
+            &[frame(500), frame(510), frame(490)],
+            &AuxInputs::default(),
+            &Settings::default(),
+        )
+        .unwrap();
+        let step = short
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "hot_pixels")
+            .expect("hot_pixels");
+        assert_eq!(step.params["applied"], false);
+    }
+
+    #[test]
     fn burst_records_selection_alignment_and_merge() {
         let d = develop(
             &[frame(500), frame(510), frame(490)],
@@ -1258,6 +1320,7 @@ mod tests {
                 "reference_selection",
                 "align",
                 "merge",
+                "hot_pixels",
                 "demosaic",
                 "models",
                 "white_balance_ccm",

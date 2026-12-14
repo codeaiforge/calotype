@@ -10,6 +10,8 @@
 //! ponytail: spatial-domain robust weights. The Wiener (frequency-domain) merge of
 //! Hasinoff et al. is the upgrade path if goldens show residual noise at edges.
 
+pub mod hot_pixels;
+
 use calotype_align::TileOffsets;
 use calotype_image::bayer::{join_sites, sample_bilinear, split_sites};
 use calotype_image::{BayerPlane, Plane};
