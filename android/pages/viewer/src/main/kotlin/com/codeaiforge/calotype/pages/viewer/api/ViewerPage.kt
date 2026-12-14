@@ -103,6 +103,8 @@ private fun PhotoPage(p: Photo, library: PhotoLibrary, onSummary: (Photo, Record
     val scope = rememberCoroutineScope()
     var shown by remember(p) { mutableStateOf(Shown(null, null, null)) }
     var full by remember(p) { mutableStateOf<ImageBitmap?>(null) }
+    // One full-size decode per photo: the zoom asks on every step past the fitted image.
+    var fullLoading by remember(p) { mutableStateOf(false) }
     LaunchedEffect(p) {
         shown =
             withContext(Dispatchers.IO) {
@@ -122,9 +124,14 @@ private fun PhotoPage(p: Photo, library: PhotoLibrary, onSummary: (Photo, Record
         onZoom = onZoom,
         onNeedsFull = {
             val size = shown.size
-            if (full == null && size != null) {
+            if (full == null && !fullLoading && size != null) {
+                fullLoading = true
                 scope.launch {
-                    full = withContext(Dispatchers.IO) { library.jpeg(p)?.let { decodeImage(context, it, maxOf(size.width, size.height)) } }
+                    // Uploaded to the GPU off the main thread, so the swap does not stall the pinch.
+                    full =
+                        withContext(Dispatchers.IO) {
+                            library.jpeg(p)?.let { decodeImage(context, it, maxOf(size.width, size.height)) }?.also { it.prepareToDraw() }
+                        }
                 }
             }
         }
