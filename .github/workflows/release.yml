@@ -3,7 +3,8 @@ name: Release
 
 # Push a tag like v0.5.0: checks it against core/Cargo.toml, android/gradle.properties,
 # CHANGELOG.md and docs/releases/<tag>.md, tests and builds the tagged code, then publishes a
-# GitHub release with docs/releases/<tag>.md as its notes and the calotype CLI as an asset.
+# GitHub release with docs/releases/<tag>.md as its notes and, as assets, the calotype CLI and
+# the app signed with the upload key: the .aab for Play and an arm64 APK for sideloading.
 #
 # Tags on commits older than this workflow (v0.1.0-v0.3.0) are released with "Run workflow"
 # and the tag as input: notes and changelog come from the default branch, the code from the tag.
@@ -85,9 +86,51 @@ jobs:
           name: dist
           path: dist
 
+  android:
+    name: Build the signed app
+    needs: check
+    # The desktop runner (ADR-0038) has the NDK, cargo-ndk and cargo-about; the upload key is
+    # written to the job's temp folder and removed at the end (ADR-0043).
+    runs-on: [self-hosted, calotype]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.TAG }}
+          lfs: true
+      - run: git lfs checkout
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: "ndk;30.0.16248370 platforms;android-37.1"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: ./tools/scripts/build-native.sh
+      - name: Build bundle and APK
+        working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.CALOTYPE_UPLOAD_KEYSTORE_B64 }}
+          CALOTYPE_UPLOAD_STORE_PASSWORD: ${{ secrets.CALOTYPE_UPLOAD_STORE_PASSWORD }}
+          CALOTYPE_UPLOAD_KEY_PASSWORD: ${{ secrets.CALOTYPE_UPLOAD_KEY_PASSWORD }}
+          CALOTYPE_UPLOAD_KEY_ALIAS: upload
+        run: |
+          export CALOTYPE_UPLOAD_STORE_FILE="$RUNNER_TEMP/upload.jks"
+          trap 'rm -f "$CALOTYPE_UPLOAD_STORE_FILE"' EXIT
+          printf %s "$KEYSTORE_B64" | base64 -d > "$CALOTYPE_UPLOAD_STORE_FILE"
+          ./gradlew :app:bundleRelease :app:assembleRelease
+          ver="${TAG#v}"
+          mkdir -p ../dist-android
+          cp app/build/outputs/bundle/release/app-release.aab "../dist-android/calotype-$ver.aab"
+          cp app/build/outputs/apk/release/app-release.apk "../dist-android/calotype-$ver-arm64.apk"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist-android
+          path: dist-android
+          if-no-files-found: error
+
   publish:
     name: Publish release
-    needs: build
+    needs: [build, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -99,6 +142,11 @@ jobs:
         with:
           name: dist
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist-android
+          path: dist
+      - run: cd dist && sha256sum ./*.tar.gz ./*.aab ./*.apk > SHA256SUMS
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}

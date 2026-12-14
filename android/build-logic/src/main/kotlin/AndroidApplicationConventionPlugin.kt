@@ -20,14 +20,30 @@ class AndroidApplicationConventionPlugin : Plugin<Project> {
                 defaultConfig.resValue("string", "app_name", providers.gradleProperty("app.displayName").get())
                 // arm64 only (docs/VERSIONS.md): no 32-bit builds.
                 defaultConfig.ndk.abiFilters += "arm64-v8a"
+                // Release: R8 and resource shrinking, signed with the upload key when the release
+                // workflow provides it (ADR-0043); without it the bundle is built unsigned.
+                val uploadStore = providers.environmentVariable("CALOTYPE_UPLOAD_STORE_FILE").orNull
+                val upload =
+                    uploadStore?.let {
+                        signingConfigs.create("upload") {
+                            storeFile = file(it)
+                            storePassword = providers.environmentVariable("CALOTYPE_UPLOAD_STORE_PASSWORD").get()
+                            keyAlias = providers.environmentVariable("CALOTYPE_UPLOAD_KEY_ALIAS").get()
+                            keyPassword = providers.environmentVariable("CALOTYPE_UPLOAD_KEY_PASSWORD").get()
+                        }
+                    }
+                buildTypes.getByName("release") {
+                    isMinifyEnabled = true
+                    isShrinkResources = true
+                    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+                    if (upload != null) signingConfig = upload
+                }
                 // Release-like build for measuring the budgets on a phone: R8, not debuggable,
                 // debug-signed so it installs over an existing debug install (docs/device-notes).
                 buildTypes.create("benchmark") {
                     initWith(buildTypes.getByName("release"))
                     signingConfig = signingConfigs.getByName("debug")
-                    isMinifyEnabled = true
                     isDebuggable = false
-                    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
                     matchingFallbacks += "release"
                 }
                 configureAndroid(this)
