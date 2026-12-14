@@ -10,8 +10,18 @@ use rayon::prelude::*;
 use crate::{local, luma};
 
 /// Local contrast: the luma's difference from an edge-preserving base is multiplied by
-/// `1 + CLARITY`, weighted towards mid-tones so shadows and highlights do not clip.
+/// `1 + clarity`, weighted towards mid-tones so shadows and highlights do not clip. This much
+/// in bright scenes...
 pub const CLARITY: f32 = 1.5;
+/// ...and half in dim ones (a room under a lamp, brightened ~6×), where the full amount dug in
+/// the lines of faces (#122, two front-camera selfies); log-interpolated between, as the tone
+/// target ([`crate::brightness_t`]).
+pub const CLARITY_DIM: f32 = 0.75;
+
+/// The local contrast for a scene of this brightness (see [`CLARITY_DIM`]).
+pub fn clarity(scene_brightness: Option<f32>) -> f32 {
+    CLARITY_DIM + (CLARITY - CLARITY_DIM) * crate::brightness_t(scene_brightness)
+}
 /// The base is computed at 1/`CLARITY_SCALE` of the size...
 pub const CLARITY_SCALE: usize = 8;
 /// ...with a guided filter of this radius there (so 8 × 4 = 32 px at full size)...
@@ -127,7 +137,7 @@ fn detail(y: Plane<f32>) -> Plane<f32> {
 /// Local contrast and vibrance in one pass, in place. `protect` is a small plane covering the
 /// image (the skin weight, 0..1) where vibrance is left out: skin keeps its colour.
 pub fn apply(img: &mut Rgb16Image, protect: Option<&Plane<f32>>) {
-    if let Some(look) = Look::new(small_luma(img), protect, img.width, img.height) {
+    if let Some(look) = Look::new(small_luma(img), protect, img.width, img.height, CLARITY) {
         look.apply(img);
     }
 }
@@ -138,6 +148,8 @@ pub struct Look {
     detail: local::WideSampler,
     /// Where vibrance is left out (skin).
     protect: Option<local::WideSampler>,
+    /// The local contrast ([`clarity`]).
+    clarity: f32,
 }
 
 impl Look {
@@ -148,6 +160,7 @@ impl Look {
         protect: Option<&Plane<f32>>,
         w: usize,
         h: usize,
+        clarity: f32,
     ) -> Option<Self> {
         if w < CLARITY_SCALE || h < CLARITY_SCALE {
             return None;
@@ -155,6 +168,7 @@ impl Look {
         Some(Self {
             detail: local::WideSampler::new(&detail(small), w, h),
             protect: protect.map(|m| local::WideSampler::new(m, w, h)),
+            clarity,
         })
     }
 
@@ -172,7 +186,7 @@ impl Look {
                     None => skin.fill(0.0),
                 }
                 for ((p, &detail), &skin) in row.iter_mut().zip(detail.iter()).zip(skin.iter()) {
-                    *p = pixel(*p, detail, skin);
+                    *p = pixel(*p, detail, skin, self.clarity);
                 }
             },
         );
@@ -181,11 +195,11 @@ impl Look {
 
 /// A pixel after local contrast, vibrance and the toe, given the detail and skin weight there.
 #[inline]
-fn pixel(p: [u16; 3], detail: f32, skin: f32) -> [u16; 3] {
+fn pixel(p: [u16; 3], detail: f32, skin: f32, clarity: f32) -> [u16; 3] {
     let c = p.map(unit);
     let yl = luma(c);
     // Mid-tone weight: 1 at 0.5, 0 at black and white.
-    let d = CLARITY * detail * 4.0 * yl * (1.0 - yl);
+    let d = clarity * detail * 4.0 * yl * (1.0 - yl);
     let lo = c[0].min(c[1]).min(c[2]);
     let hi = c[0].max(c[1]).max(c[2]);
     let sat = if hi > 0.0 { (hi - lo) / hi } else { 0.0 };
@@ -218,6 +232,18 @@ fn unit_fma(v: u16) -> f32 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn local_contrast_is_halved_in_a_dim_room() {
+        // Selfies under a lamp (scene brightness 0.03): the faces' lines were dug in (#122).
+        assert_eq!(clarity(Some(0.03)), CLARITY_DIM);
+        assert_eq!(clarity(Some(crate::SCENE_DIM)), CLARITY_DIM);
+        assert_eq!(clarity(Some(crate::SCENE_BRIGHT * 4.0)), CLARITY);
+        let mid = clarity(Some(32.0));
+        assert!(mid > CLARITY_DIM && mid < CLARITY, "{mid}");
+        // Unknown brightness (no exposure metadata): as before.
+        assert_eq!(clarity(None), CLARITY);
+    }
+
     use super::*;
 
     #[test]
@@ -332,7 +358,7 @@ mod tests {
         apply(&mut reference, Some(&protect));
         sharpen_as_before(&mut reference);
         assert_eq!(separate, reference);
-        let look = Look::new(small, Some(&protect), img.width, img.height);
+        let look = Look::new(small, Some(&protect), img.width, img.height, CLARITY);
         assert!(look.is_some());
         let mut looked = img;
         look.unwrap().apply(&mut looked);
@@ -372,7 +398,7 @@ mod tests {
             apply(&mut separate, None);
             sharpen_as_before(&mut separate);
             let mut fused = img.clone();
-            if let Some(look) = Look::new(small_luma(&img), None, w, h) {
+            if let Some(look) = Look::new(small_luma(&img), None, w, h, CLARITY) {
                 look.apply(&mut fused);
             }
             let fused = local::sharpen_into(&fused, [0u16; 3], |p| p);

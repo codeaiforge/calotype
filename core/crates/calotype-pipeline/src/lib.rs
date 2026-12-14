@@ -801,10 +801,10 @@ pub fn develop_late(
             }),
         )
     });
-    let gain = rec.step("tone_global", || {
+    let (gain, scene_brightness) = rec.step("tone_global", || {
         let t = calotype_finish::tone_gain(&rgb, &colour, exposure(reference));
         (
-            t.gain,
+            (t.gain, t.scene_brightness),
             json!({
                 "exposure_gain": t.gain,
                 "p99_target": t.target,
@@ -913,9 +913,15 @@ pub fn develop_late(
         .flatten();
     drop(ratio);
     let protect = guides.as_ref().map(|g| &g.weight);
+    let clarity = calotype_finish::look::clarity(scene_brightness);
     rec.step("look", || {
-        if let Some(look) =
-            calotype_finish::look::Look::new(small_luma, protect, image.width, image.height)
+        if let Some(look) = calotype_finish::look::Look::new(
+            small_luma,
+            protect,
+            image.width,
+            image.height,
+            clarity,
+        )
         {
             look.apply(&mut image);
         }
@@ -924,7 +930,10 @@ pub fn develop_late(
             json!({
                 "local_contrast": {
                     "method": "self-guided filter base (fast guided filter), mid-tone weighted",
-                    "amount": calotype_finish::look::CLARITY,
+                    "amount": clarity,
+                    "amount_bright": calotype_finish::look::CLARITY,
+                    "amount_dim": calotype_finish::look::CLARITY_DIM,
+                    "rule": "full in bright scenes, half in dim ones (log-interpolated by scene brightness, as the tone target)",
                     "radius_px": calotype_finish::look::CLARITY_SCALE * calotype_finish::look::CLARITY_RADIUS,
                     "eps": calotype_finish::look::CLARITY_EPS,
                 },

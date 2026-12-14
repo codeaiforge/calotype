@@ -233,12 +233,16 @@ pub fn exposure_target(p99: f32, exposure: Option<(f32, u32)>) -> (f32, Option<f
     let scene_brightness = exposure
         .filter(|&(t, iso)| t > 0.0 && iso > 0)
         .map(|(t, iso)| p99 / (t * iso as f32 / 100.0));
-    let target = scene_brightness.map_or(TARGET_BRIGHT, |b| {
-        let t = ((b.max(1e-6).ln() - SCENE_DIM.ln()) / (SCENE_BRIGHT.ln() - SCENE_DIM.ln()))
-            .clamp(0.0, 1.0);
-        TARGET_DIM + (TARGET_BRIGHT - TARGET_DIM) * t
-    });
+    let target = TARGET_DIM + (TARGET_BRIGHT - TARGET_DIM) * brightness_t(scene_brightness);
     (target, scene_brightness)
+}
+
+/// Where a scene brightness sits from dim (0, at or below [`SCENE_DIM`]) to bright (1, at or
+/// above [`SCENE_BRIGHT`]), log-interpolated; unknown counts as bright.
+pub fn brightness_t(scene_brightness: Option<f32>) -> f32 {
+    scene_brightness.map_or(1.0, |b| {
+        ((b.max(1e-6).ln() - SCENE_DIM.ln()) / (SCENE_BRIGHT.ln() - SCENE_DIM.ln())).clamp(0.0, 1.0)
+    })
 }
 
 /// The global exposure gain and why.
