@@ -263,17 +263,20 @@ pub fn blur(p: &Plane<f32>, radius: usize) -> Plane<f32> {
 /// where `core` shrinks the difference towards 0 by [`SHARPEN_CORING`]. The same everywhere,
 /// faces included.
 pub fn sharpen(img: &mut Rgb16Image) {
-    *img = sharpen_into(img, [0; 3], |p| p);
+    *img = sharpen_into(img, [0; 3], None, |p| p);
 }
 
 /// [`sharpen`], each sharpened pixel written to a new image through `store` (16-bit as it is, or
 /// the 8 bits a JPEG takes, #93). Bands of [`BAND_ROWS`] rows run in parallel; in each, the
 /// rows' luma is blurred across as they come, kept in a ring as tall as the blur, and a row is
 /// sharpened as soon as the rows below it are in. The blurred luma never exists at full size, and
-/// the image is read once.
+/// the image is read once. `keep` (a plane of any size, stretched over the image) scales the
+/// sharpening at each pixel by its value: the portrait's mask leaves the background unsharpened,
+/// the person as sharp as ever; `None` sharpens everywhere.
 pub fn sharpen_into<P: Copy + Send + Sync>(
     img: &Rgb16Image,
     fill: P,
+    keep: Option<&Plane<f32>>,
     store: impl Fn([u16; 3]) -> P + Sync,
 ) -> Plane<P> {
     let (w, h) = (img.width, img.height);
@@ -284,6 +287,7 @@ pub fn sharpen_into<P: Copy + Send + Sync>(
     let k = sharpen_kernel();
     let r = k.len() / 2;
     let n = 2 * r + 1;
+    let keep = keep.map(|m| (m, Sampler::of(m, w, h)));
     let mut out = Plane::new(w, h, fill);
     out.data
         .par_chunks_mut(w * BAND_ROWS)
@@ -315,8 +319,9 @@ pub fn sharpen_into<P: Copy + Send + Sync>(
                     blur_column(&k, c, h, |sy| &horiz[sy % n * w..][..w], blurred);
                     let row = &img.data[c * w..(c + 1) * w];
                     let o = &mut dst[(c - y0) * w..(c - y0 + 1) * w];
-                    for ((o, p), b) in o.iter_mut().zip(row).zip(blurred.iter()) {
-                        *o = store(sharpened(*p, *b));
+                    for (x, ((o, p), b)) in o.iter_mut().zip(row).zip(blurred.iter()).enumerate() {
+                        let amount = keep.as_ref().map_or(1.0, |(m, s)| s.at(m, x, c));
+                        *o = store(sharpened(*p, *b, amount));
                     }
                 }
             },
@@ -379,12 +384,13 @@ fn blur_column<'a>(
     }
 }
 
-/// Pixel `p` sharpened, given the blurred luma `b` around it.
+/// Pixel `p` sharpened by `amount` (0..=1) of the usual strength, given the blurred luma `b`
+/// around it.
 #[inline]
-fn sharpened(p: [u16; 3], b: f32) -> [u16; 3] {
+fn sharpened(p: [u16; 3], b: f32, amount: f32) -> [u16; 3] {
     let l = luma(p.map(f32::from));
     let diff = l - b;
-    let d = (SHARPEN * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0))
+    let d = (SHARPEN * amount * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0))
         .max(-SHARPEN_MAX_DARKEN * l);
     p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16)
 }

@@ -133,6 +133,8 @@ pub struct AuxInputs {
     pub illuminant: Option<[f32; 3]>,
     /// Probability that each pixel is skin (face or body), 0..=1.
     pub skin: Option<Plane<f32>>,
+    /// Probability that each pixel is part of a person (1 − background), upright, like `skin`.
+    pub person: Option<Plane<f32>>,
     pub faces: Vec<FaceBox>,
     pub models: Vec<ModelUse>,
     /// The camera's distortion from the in-app calibration (#36); None leaves the photo as the
@@ -421,6 +423,16 @@ pub struct Settings {
     /// The layout of [`Developed::image`]: 8-bit for a JPEG is written by the last finishing
     /// pass itself (#93).
     pub output: PixelFormat,
+    /// The portrait look: the background blurred as a wide-open lens would, the person untouched
+    /// (needs [`AuxInputs::person`]). None leaves the photo as it is.
+    pub portrait: Option<PortraitLook>,
+}
+
+/// The portrait look the photographer chose.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PortraitLook {
+    /// The aperture the blur imitates, e.g. 2.8.
+    pub f_number: f32,
 }
 
 /// The most the viewfinder zooms: a 12 MP frame cropped 5× keeps 0.48 MP.
@@ -803,19 +815,25 @@ pub fn develop_late(
     });
     // The models run while the frames are aligned and merged; what is left of their run is
     // waited for here, and timed (#93).
-    let (aux, guides) = rec.step("models", || {
+    let (aux, guides, person) = rec.step("models", || {
         let aux = aux();
         // Masks in the sensor's orientation, for white balance, tone and sharpening.
         let guides = aux
             .skin
             .as_ref()
             .map(|skin| Guides::new(skin, &aux.faces, settings.rotation_degrees));
+        // The person mask keeps its edges (no `GUIDE_BLUR`): the blur's seam follows them.
+        let person = aux
+            .person
+            .as_ref()
+            .map(|p| p.rotated((360 - settings.rotation_degrees % 360) % 360));
         let p = json!({
             "what": "waits for the on-device models (started at capture), then turns their masks to the sensor's orientation",
             "skin_mask": aux.skin.as_ref().map(|s| [s.width, s.height]),
+            "person_mask": aux.person.as_ref().map(|s| [s.width, s.height]),
             "faces": aux.faces.len(),
         });
-        ((aux, guides), p)
+        ((aux, guides, person), p)
     });
     rec.ml_models = aux.models.clone();
     // WB + CCM, tone and encode run as one pass over the image in "encode"; the earlier steps
@@ -899,6 +917,69 @@ pub fn develop_late(
         });
         (m, p)
     });
+    // The background blur, from the demosaiced picture and the person mask (#78).
+    let portrait = settings.portrait.map(|look| {
+        rec.step("portrait", || {
+            let segmenter = aux
+                .models
+                .iter()
+                .find(|m| m.purpose == "segmentation")
+                .map_or_else(
+                    || "person mask from the app".to_string(),
+                    |m| format!("{} {}", m.name, m.version),
+                );
+            let rule = "background blurred with a disc of radius ∝ long edge / f-number, the person left out of the blur; the picture is the person where the mask is above subject_unchanged_above";
+            let base = |applied: bool| {
+                json!({
+                    "what": "background-only disc blur of the picture, blended by the refined person mask",
+                    "mask": segmenter,
+                    "f_look": look.f_number,
+                    "refine": "guided filter on luma",
+                    "subject_unchanged_above": calotype_finish::portrait::SUBJECT_KEEP,
+                    "applied": applied,
+                    "rule": rule,
+                })
+            };
+            let with = |mut p: Value, extra: Value| {
+                p.as_object_mut()
+                    .unwrap()
+                    .extend(extra.as_object().unwrap().clone());
+                p
+            };
+            match &person {
+                None => (
+                    None,
+                    with(base(false), json!({ "reason": "no person mask" })),
+                ),
+                Some(mask) => match calotype_finish::portrait::prepare(
+                    &rgb,
+                    &colour,
+                    mask,
+                    look.f_number,
+                ) {
+                    calotype_finish::portrait::Prepared::NoPerson { coverage } => (
+                        None,
+                        with(
+                            base(false),
+                            json!({ "reason": "no person found", "coverage": coverage }),
+                        ),
+                    ),
+                    calotype_finish::portrait::Prepared::Applied(layer) => {
+                        let p = with(
+                            base(true),
+                            json!({
+                                "coverage": layer.coverage,
+                                "radius_px": layer.radius_px,
+                                "work_size_px": [layer.mask.width, layer.mask.height],
+                            }),
+                        );
+                        (Some(layer), p)
+                    }
+                },
+            }
+        })
+    });
+    let portrait = portrait.flatten();
     // No lift, no per-pixel mask sampling: encode stays the plain global pass.
     let local = guides
         .as_ref()
@@ -911,14 +992,18 @@ pub fn develop_late(
     if ltm.is_some() {
         applies.push("tone_local");
     }
+    if portrait.is_some() {
+        applies.push("portrait");
+    }
     // Three passes over the full image after demosaic (#93): encode, which also measures look's
     // 1/8 luma and the HDR gain map's ratios; look, in place; sharpen, in bands, writing the photo
     // in the output's format (8 bits for a JPEG) with no full-size blur buffer. Bit for bit the
     // same photo as separate passes; each stage keeps its own record entry.
     let hdr = settings.hdr_gain_map;
+    let layer = portrait.as_ref();
     let (mut image, small_luma, ratio) = rec.step("encode", move || {
         let out = if hdr {
-            calotype_finish::finish_srgb16_hdr(&rgb, &colour, gain, local, ltm.as_ref(), None)
+            calotype_finish::finish_srgb16_hdr(&rgb, &colour, gain, local, ltm.as_ref(), layer)
         } else {
             let (img, small) = calotype_finish::finish_srgb16_measured(
                 &rgb,
@@ -926,7 +1011,7 @@ pub fn develop_late(
                 gain,
                 local,
                 ltm.as_ref(),
-                None,
+                layer,
             );
             (img, small, Plane::new(0, 0, 0.0))
         };
@@ -1021,12 +1106,16 @@ pub fn develop_late(
     } else {
         settings.output
     };
+    // The background keeps no more sharpening than the blur left it detail to sharpen.
+    let keep = portrait.as_ref().map(|l| &l.mask);
     let image = rec.step("sharpen", move || {
         let sharpened = match format {
-            PixelFormat::Rgb16 => Pixels::Rgb16(local::sharpen_into(&image, [0; 3], |p| p)),
-            PixelFormat::Rgb8 => Pixels::Rgb8(local::sharpen_into(&image, [0; 3], pixels::to_rgb8)),
+            PixelFormat::Rgb16 => Pixels::Rgb16(local::sharpen_into(&image, [0; 3], keep, |p| p)),
+            PixelFormat::Rgb8 => {
+                Pixels::Rgb8(local::sharpen_into(&image, [0; 3], keep, pixels::to_rgb8))
+            }
             PixelFormat::Rgba8 => {
-                Pixels::Rgba8(local::sharpen_into(&image, [0; 4], pixels::to_rgba8))
+                Pixels::Rgba8(local::sharpen_into(&image, [0; 4], keep, pixels::to_rgba8))
             }
         };
         (
@@ -1037,6 +1126,7 @@ pub fn develop_late(
                 "sigma_px": local::SHARPEN_SIGMA,
                 "coring_16bit": local::SHARPEN_CORING,
                 "skin_smoothing": false,
+                "portrait_mask": keep.is_some(),
                 "pass": "bands of rows, the blurred luma kept for the blur's height only",
                 "output": format!("{format:?}"),
             }),
@@ -1805,6 +1895,157 @@ mod tests {
             ),
             Err(DevelopError::MismatchedFrames)
         ));
+    }
+
+    /// A busy 16 × 12 frame, so a blur has something to change.
+    fn textured() -> RawFrame {
+        let mut f = frame(0);
+        f.data = Plane::from_vec(
+            16,
+            12,
+            (0..192).map(|i| 100 + (i * 37 % 191) as u16 * 4).collect(),
+        );
+        f
+    }
+
+    fn portrait_settings(rotation_degrees: u16) -> Settings {
+        Settings {
+            rotation_degrees,
+            portrait: Some(PortraitLook { f_number: 2.8 }),
+            ..Settings::default()
+        }
+    }
+
+    fn with_person(person: Plane<f32>) -> AuxInputs {
+        AuxInputs {
+            person: Some(person),
+            ..AuxInputs::default()
+        }
+    }
+
+    fn step<'a>(d: &'a Developed, name: &str) -> &'a Step {
+        d.record.steps.iter().find(|s| s.name == name).unwrap()
+    }
+
+    #[test]
+    fn portrait_step_is_listed_only_when_on() {
+        let aux = with_person(Plane::new(8, 6, 0.0f32));
+        let off = develop(&[textured()], &aux, &Settings::default()).unwrap();
+        let on = develop(&[textured()], &aux, &portrait_settings(0)).unwrap();
+        let names = |d: &Developed| -> Vec<String> {
+            d.record.steps.iter().map(|s| s.name.clone()).collect()
+        };
+        assert!(!names(&off).contains(&"portrait".to_string()));
+        let mut expected = names(&off);
+        let at = expected.iter().position(|n| n == "tone_local").unwrap() + 1;
+        expected.insert(at, "portrait".into());
+        assert_eq!(names(&on), expected);
+    }
+
+    #[test]
+    fn portrait_record_fields() {
+        let aux = with_person(Plane::new(8, 6, 1.0f32));
+        let d = develop(&[textured()], &aux, &portrait_settings(0)).unwrap();
+        let p = &step(&d, "portrait").params;
+        assert_eq!(p["applied"], Value::Bool(true));
+        assert_eq!(p["f_look"].as_f64(), Some(f64::from(2.8f32)));
+        assert_eq!(p["subject_unchanged_above"].as_f64(), Some(0.98f32 as f64));
+        assert!(p["coverage"].as_f64().unwrap() > 0.99);
+        assert!(p["radius_px"].as_f64().unwrap() > 0.0);
+        assert_eq!(p["mask"], "person mask from the app");
+        assert_eq!(
+            step(&d, "sharpen").params["portrait_mask"],
+            Value::Bool(true)
+        );
+        assert!(!d.record.generative);
+    }
+
+    #[test]
+    fn the_record_names_the_segmenter() {
+        let mut aux = with_person(Plane::new(8, 6, 1.0f32));
+        aux.models.push(ModelUse {
+            name: "seg".into(),
+            version: "v2".into(),
+            purpose: "segmentation".into(),
+        });
+        let d = develop(&[textured()], &aux, &portrait_settings(0)).unwrap();
+        assert_eq!(step(&d, "portrait").params["mask"], "seg v2");
+    }
+
+    #[test]
+    fn no_person_leaves_photo_as_photo() {
+        let aux = with_person(Plane::new(8, 6, 0.0f32));
+        let photo = develop(&[textured()], &aux, &Settings::default()).unwrap();
+        let d = develop(&[textured()], &aux, &portrait_settings(0)).unwrap();
+        let p = &step(&d, "portrait").params;
+        assert_eq!(p["applied"], Value::Bool(false));
+        assert_eq!(p["reason"], "no person found");
+        assert_eq!(d.image, photo.image);
+    }
+
+    #[test]
+    fn portrait_without_mask_is_not_applied() {
+        let photo = develop(&[textured()], &AuxInputs::default(), &Settings::default()).unwrap();
+        let d = develop(&[textured()], &AuxInputs::default(), &portrait_settings(0)).unwrap();
+        let p = &step(&d, "portrait").params;
+        assert_eq!(p["applied"], Value::Bool(false));
+        assert_eq!(p["reason"], "no person mask");
+        assert_eq!(d.image, photo.image);
+    }
+
+    /// The upright left third is person; after the develop's rotation those pixels (88 px clear of the
+    /// boundary, which the look's and the denoise's windows reach across) are the Photo's own, and
+    /// the background is blurred. The frame is big enough, and the boundary a clear step in level, with texture on both sides, enough, for
+    /// the refined mask to hold it.
+    #[test]
+    fn portrait_mask_follows_rotation() {
+        const W: usize = 512;
+        const H: usize = 384;
+        // Turned 90° clockwise, the sensor's bottom third becomes the upright left third.
+        let mut f = frame(0);
+        f.data = Plane::from_vec(
+            W,
+            H,
+            (0..W * H)
+                .map(|i| {
+                    if i / W >= H * 2 / 3 {
+                        800 + (i * 53 % 97) as u16 * 4
+                    } else {
+                        100 + (i * 37 % 191) as u16 * 4
+                    }
+                })
+                .collect(),
+        );
+        let mut person = Plane::new(H, W, 0.0f32);
+        for y in 0..W {
+            person.data[y * H..y * H + H / 3].fill(1.0);
+        }
+        let aux = with_person(person);
+        let photo_settings = Settings {
+            portrait: None,
+            ..portrait_settings(90)
+        };
+        let photo = develop(&[f.clone()], &aux, &photo_settings).unwrap();
+        let photo = photo.image.as_rgb16().unwrap();
+        let d = develop(&[f], &aux, &portrait_settings(90)).unwrap();
+        let img = d.image.as_rgb16().unwrap();
+        assert_eq!((img.width, img.height), (H, W));
+        let mut changed = 0;
+        for y in 0..W {
+            for x in 0..H {
+                let equal = img.get(x, y) == photo.get(x, y);
+                if x < H / 3 - 88 {
+                    assert!(equal, "person pixel ({x}, {y}) changed");
+                } else if x >= H / 3 + 8 && !equal {
+                    changed += 1;
+                }
+            }
+        }
+        let background = (H - H / 3 - 8) * W;
+        assert!(
+            changed > background / 4,
+            "background not blurred: {changed} of {background}"
+        );
     }
 
     /// Skin marked in the upright top half must brighten the top of the upright photo, whatever

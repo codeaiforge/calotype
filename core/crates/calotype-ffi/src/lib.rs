@@ -311,6 +311,7 @@ fn aux_from(ml: MlInputs) -> Result<AuxInputs, FfiError> {
     Ok(AuxInputs {
         illuminant: None,
         skin,
+        person: None,
         faces: ml
             .faces
             .into_iter()
