@@ -23,7 +23,13 @@ class PhotoKindsTest {
     }
 
     @Test
+    fun portraitPhotosGetThePortraitKind() {
+        assertEquals(setOf(PhotoKind.Portrait), photoKinds(CaptureMode.Portrait, rawKept = false))
+        assertEquals(setOf(PhotoKind.Raw, PhotoKind.Portrait), photoKinds(CaptureMode.Portrait, rawKept = true))
+    }
+
+    @Test
     fun chips_follow_figma_order() {
-        assertEquals(listOf("RAW", "Night", "Assist"), PhotoKind.entries.map { it.label })
+        assertEquals(listOf("RAW", "Night", "Assist", "Portrait"), PhotoKind.entries.map { it.label })
     }
 }

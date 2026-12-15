@@ -36,7 +36,10 @@ enum class PhotoKind(val label: String) {
     Night("Night"),
 
     /** Taken in Assist; the record's capture mode says so. */
-    Assist("Assist")
+    Assist("Assist"),
+
+    /** Taken in Portrait; the record's capture mode says so. */
+    Portrait("Portrait")
 }
 
 /** The kinds a photo is, from its record's [mode] and whether its RAW frames are kept. */
@@ -44,6 +47,7 @@ fun photoKinds(mode: CaptureMode, rawKept: Boolean): Set<PhotoKind> = buildSet {
     if (rawKept) add(PhotoKind.Raw)
     if (mode == CaptureMode.Night) add(PhotoKind.Night)
     if (mode == CaptureMode.Assist) add(PhotoKind.Assist)
+    if (mode == CaptureMode.Portrait) add(PhotoKind.Portrait)
 }
 
 /** The filter chips: [kinds] that have photos behind them, [selected] (null = All). */

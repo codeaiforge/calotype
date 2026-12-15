@@ -115,10 +115,12 @@ decision has been made from the sharp image (builder check, 2026-12-15):
   a 24 mm-equivalent f/2.8 portrait at about 1.5 m (builder tunes K; start at 0.012).
 
 Later steps: `sharpen` skips where `1 − m` is high (no point sharpening the blur, and it would
-lift noise in it); `look` clarity and `chroma_denoise` use edge-aware filters, so person pixels
-within a few pixels of the outline may differ slightly from Photo. **"The subject is never
-changed" therefore means:** person pixels are identical to a Photo develop of the same burst,
-except a band of a few pixels along the outline (my call; the measuring section checks it).
+lift noise in it); `look` clarity and `chroma_denoise` work on downscaled planes after the blend,
+so person pixels up to about 100 px (about 1/6 of the frame at 640×480) inside the outline may
+differ slightly from Photo, by at most 15/65535 (below 0.1 of an 8-bit level; measured in
+Task 5, invisible). **"The subject is never changed" therefore means:** person pixels are identical
+to a Photo develop of the same burst, except for that invisible difference in a band along the
+outline (my call; the measuring section checks it).
 The HDR gain map is measured in the same fused pass, after the blend, so it matches.
 
 Budget: the time and heap budgets are checked on the **release** build, as for #103 (my call).

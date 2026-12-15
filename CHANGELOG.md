@@ -7,6 +7,12 @@ milestone (M1 → 0.1.0 … M10 → 0.10.0).
 
 ## [Unreleased]
 
+### Added
+
+- **Portrait** (#78, ADR-0046): a mode that blurs the background around people, with a Blur slider
+  (f/1.4 to f/8, default f/2.8). The blur is added by the app and listed in the photo record; the
+  person is not changed. Photos get a Portrait filter in the gallery.
+
 ## [0.11.0] — 2026-12-15
 
 The viewfinder (milestone M11): focus and exposure by touch, zoom, a self-timer, photo options, a

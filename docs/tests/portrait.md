@@ -1,0 +1,44 @@
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+# Portrait on the phone (#78, ADR-0046)
+
+Redmi Note 14 5G, release build, back and front cameras. Portrait chosen in the mode strip, the
+Blur slider at its default f/2.8 unless a row says otherwise. `files/records` gives each photo's
+record; no images of people are committed, only numbers and verdicts.
+
+## Method
+
+1. **With a person:** 5 shots of a person at about 1 to 2 m against a busy background, on each
+   camera. Check edges (hair, glasses, shoulders), halo, and that bright background points are
+   round discs.
+2. **Without a person:** 2 shots. The screen must say "No person found — saved without blur" and
+   the record `"applied": false, "reason": "no person found"`; the photo is a normal Photo.
+3. **Hair against a bright sky or window:** 2 shots. Check that the background does not show
+   through hair as a hard cutout.
+4. **Budgets:** read develop time and the native heap peak (`capture:` log) for every shot.
+   Develop ≤ 4.5 s and heap ≤ 700 MB (docs/performance-budgets.md).
+5. **The subject is never changed:** re-develop each burst without Portrait and compare it to the
+   Portrait photo. Person pixels (mask at least 0.98) must match except in an edge band. On the
+   desktop the band was measured at up to about 100 px (about 1/6 of the frame) inside the
+   outline at 640×480, by at most 15/65535, below 0.1 of an 8-bit level. The cause is that look
+   clarity and `chroma_denoise` work on downscaled planes after the blend. On the phone, the
+   difference outside that band must be zero and inside it below 1 of an 8-bit level.
+6. **Record and labels:** the record lists the `portrait` step with the f-look, radius and
+   coverage, and `generative` is false; the banner reads "Blur is added by the app · listed in the
+   photo record"; the gallery's Portrait filter shows these photos.
+
+## Results
+
+Not measured yet: needs the owner with the phone.
+
+| Check | Back | Front | Pass |
+|---|---|---|---|
+| Person: edges (hair, glasses, shoulders) | | | |
+| Person: halo | | | |
+| Person: bright points are discs | | | |
+| No person: message and record | | | |
+| Hair against bright window | | | |
+| Develop time (≤ 4.5 s) | | | |
+| Native heap peak (≤ 700 MB) | | | |
+| Subject unchanged outside the edge band | | | |
+| Edge band: width and largest difference | | | |
+| Record and labels | | | |

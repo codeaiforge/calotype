@@ -22,7 +22,7 @@ Rules:
 | Model | Folder | Licence | Used for |
 |---|---|---|---|
 | MediaPipe BlazeFace (short range) | [face-detector](face-detector/README.md) | Apache-2.0 | faces: gentle denoise and sharpening |
-| MediaPipe multi-class selfie segmentation | [person-segmenter](person-segmenter/README.md) | Apache-2.0 | skin, hair, clothes: skin-aware tone and denoise |
+| MediaPipe multi-class selfie segmentation | [person-segmenter](person-segmenter/README.md) | Apache-2.0 | skin, hair, clothes: skin-aware tone and denoise; Portrait background blur |
 | MediaPipe Face Mesh V2 | [face-landmarks](face-landmarks/README.md) | Apache-2.0 | Assist: points on faces, for expressions |
 | MediaPipe Blendshape V2 | [face-expressions](face-expressions/README.md) | Apache-2.0 | Assist: smiling, eyes closed |
 
