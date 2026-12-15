@@ -41,8 +41,8 @@ internal fun rememberPortraitBlur(): PortraitBlur {
     return remember { PortraitBlur(context) }
 }
 
-/** The f-number a shot in [mode] carries: the slider's in Portrait, none in the others. */
-internal fun PortraitBlur.shotF(mode: ViewfinderMode): Float? = fNumber.takeIf { mode.isPortrait }
+/** The f-number a shot carries: the slider's when Portrait is chosen ([portrait]), none in the other modes. */
+internal fun PortraitBlur.shotF(portrait: Boolean): Float? = fNumber.takeIf { portrait }
 
 /** The banner under the overlay chips while Portrait is chosen; TalkBack hears it when it appears. */
 @Composable

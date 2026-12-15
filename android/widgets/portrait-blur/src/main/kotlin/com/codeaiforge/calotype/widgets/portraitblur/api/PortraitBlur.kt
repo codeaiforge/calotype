@@ -34,18 +34,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import com.codeaiforge.calotype.entities.camerasession.api.PORTRAIT_F_STOPS
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeType
 import com.codeaiforge.calotype.shared.ui.theme.MinTouchTarget
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/** The f-number stops, left to right: the further right, the more blur (Figma 38:575). */
-val PORTRAIT_F_STOPS: List<Float> = listOf(8f, 5.6f, 4f, 2.8f, 2f, 1.4f)
-
-/** The stop the slider starts on. */
-const val PORTRAIT_DEFAULT_F = 2.8f
 
 /** The banner over the preview while Portrait is chosen. */
 const val PORTRAIT_BANNER = "Blur is added by the app · listed in the photo record"

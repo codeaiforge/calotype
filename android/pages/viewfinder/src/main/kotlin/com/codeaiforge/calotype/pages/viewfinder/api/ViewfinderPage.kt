@@ -86,10 +86,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Screen 1: the live viewfinder The camera opens when the GL surface delivers a texture and
+ * Screen 1: the live viewfinder. The camera opens when the GL surface delivers a texture and
  * closes when the screen pauses. Reports "fully drawn" when the first camera frame is on screen,
- * which is the cold-start budget's end point (docs/performance-budgets.md). The camera flip is
- * hidden, not disabled, when one side has no RAW camera.
+ * which is the cold-start budget's end point (docs/performance-budgets.md).
  */
 @Composable
 fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenAssist: () -> Unit, onCameraBusy: () -> Unit) {
@@ -113,7 +112,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val (progress, waits) = rememberAfterShutter(capture)
     val (message, action) = cameraMessage(access, state)
     val ready = shutterReady(state, camera.frames.count.collectAsStateWithLifecycle().value, waits)
-    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, ready, mode.nightShot, blur.shotF(mode))
+    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, ready, mode.nightShot, blur.shotF(mode.isPortrait))
     val zoomer = remember(camera) { Zoomer(camera) }
     val zoom = rememberViewfinderZoom(camera, zoomer)
     ViewfinderScreen(
