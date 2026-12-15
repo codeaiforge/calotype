@@ -923,7 +923,7 @@ pub fn develop_late(
             let segmenter = aux
                 .models
                 .iter()
-                .find(|m| m.purpose == "segmentation")
+                .find(|m| m.purpose.starts_with("segmentation"))
                 .map_or_else(
                     || "person mask from the app".to_string(),
                     |m| format!("{} {}", m.name, m.version),
@@ -1966,7 +1966,7 @@ mod tests {
         aux.models.push(ModelUse {
             name: "seg".into(),
             version: "v2".into(),
-            purpose: "segmentation".into(),
+            purpose: "segmentation on gpu".into(),
         });
         let d = develop(&[textured()], &aux, &portrait_settings(0)).unwrap();
         assert_eq!(step(&d, "portrait").params["mask"], "seg v2");

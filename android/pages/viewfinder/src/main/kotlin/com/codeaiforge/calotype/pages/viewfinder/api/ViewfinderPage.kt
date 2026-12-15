@@ -57,7 +57,6 @@ import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZoomControls
-import com.codeaiforge.calotype.pages.viewfinder.ui.captureModeOf
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberCameraState
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberChosenMode
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberPhotoChoices
@@ -98,7 +97,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     val camera = remember { CameraController.get(context).apply { retry() } }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (access.granted) camera.start() }
     val chosen = rememberChosenMode()
-    val capture = rememberCapturePhoto(camera, captureModeOf(chosen.value))
+    val capture = rememberCapturePhoto(camera)
     val mode = rememberViewfinderMode(capture, camera, chosen)
     val blur = rememberPortraitBlur()
     val steadiness = rememberSteadiness(camera).value

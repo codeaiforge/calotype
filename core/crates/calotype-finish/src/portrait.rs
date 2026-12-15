@@ -332,4 +332,40 @@ mod tests {
             .expect("a crossing");
         assert!((x as f32 - 200.0).abs() <= 6.0, "crossing at {x}");
     }
+    /// The shipping geometry: a 256 x 256 mask stretched over a 1600 x 1200 picture, worked on at
+    /// 1000 x 750.
+    #[test]
+    fn small_mask_on_a_large_picture_is_stretched_to_the_work_size() {
+        let (w, h) = (1600, 1200);
+        let mut img = grey(w, h, 0.0);
+        for y in 0..h {
+            for x in 0..w {
+                let v = if (x / 8 + y / 8) % 2 == 0 { 0.8 } else { 0.2 };
+                img.set(x, y, [v; 3]);
+            }
+        }
+        let n = 256;
+        let mut m = Plane::new(n, n, 0.0f32);
+        for y in 0..n {
+            for x in 0..n {
+                let (dx, dy) = ((x as f32 - 127.5) / 60.0, (y as f32 - 127.5) / 90.0);
+                if dx * dx + dy * dy <= 1.0 {
+                    m.set(x, y, 1.0);
+                }
+            }
+        }
+        let l = applied(prepare(&img, &colour(), &m, 2.0));
+        assert_eq!((l.mask.width, l.mask.height), (1000, 750));
+        assert!(
+            l.blurred
+                .data
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()))
+        );
+        let work = downsample(&img, 1000, 750, &colour());
+        // The person's centre is the picture's own; the background corner is blurred flat.
+        assert_eq!(l.blurred.get(500, 375), work.get(500, 375));
+        let bg = l.blurred.get(40, 40);
+        assert!((bg[1] - 0.5).abs() < 0.1, "background blurred: {bg:?}");
+    }
 }

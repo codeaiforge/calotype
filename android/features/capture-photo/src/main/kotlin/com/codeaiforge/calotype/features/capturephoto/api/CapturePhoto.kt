@@ -34,6 +34,7 @@ import com.codeaiforge.calotype.features.capturephoto.lib.holdStill
 import com.codeaiforge.calotype.features.capturephoto.lib.measured
 import com.codeaiforge.calotype.features.capturephoto.lib.noPersonFound
 import com.codeaiforge.calotype.features.capturephoto.lib.planExposure
+import com.codeaiforge.calotype.features.capturephoto.lib.recordMode
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
 import com.codeaiforge.calotype.shared.camera.CameraController
@@ -343,7 +344,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
         // The zoom shown and the shape chosen when the shutter was pressed (#71, #73), and the exposure (#97).
-        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure, mode, portrait)
+        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure, recordMode(mode, portrait), portrait)
         worker.launch { process(taken, shutterAt, place, framing) }
         return true
     }
