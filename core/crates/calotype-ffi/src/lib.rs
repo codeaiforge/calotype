@@ -9,7 +9,9 @@ uniffi::setup_scaffolding!();
 
 use calotype_finish::lens::LensProfile;
 use calotype_image::{Cfa, Plane, RawFrame};
-use calotype_pipeline::{AuxInputs, FaceBox, ModelUse, PixelFormat, Pixels, Settings};
+use calotype_pipeline::{
+    AuxInputs, FaceBox, ModelUse, PixelFormat, Pixels, PortraitLook, Settings,
+};
 use std::sync::Arc;
 
 mod hardware_jpeg;
@@ -292,6 +294,9 @@ pub struct MlInputs {
     pub skin_height: u32,
     /// Probability of skin per pixel, row-major, `skin_width * skin_height` values.
     pub skin: Vec<f32>,
+    /// Probability of a person per pixel, same size as `skin`; empty when there is none.
+    #[uniffi(default = [])]
+    pub person: Vec<f32>,
     pub faces: Vec<FaceRect>,
     pub models: Vec<ModelInfo>,
 }
@@ -308,10 +313,20 @@ fn aux_from(ml: MlInputs) -> Result<AuxInputs, FfiError> {
             ml.skin.len()
         )));
     };
+    let person = if ml.person.is_empty() {
+        None
+    } else if ml.person.len() == w * h {
+        Some(Plane::from_vec(w, h, ml.person))
+    } else {
+        return Err(invalid(format!(
+            "{} person values for a {w}x{h} mask",
+            ml.person.len()
+        )));
+    };
     Ok(AuxInputs {
         illuminant: None,
         skin,
-        person: None,
+        person,
         faces: ml
             .faces
             .into_iter()
@@ -414,6 +429,7 @@ fn develop_frames(
         aspect,
         Measured::default(),
         None,
+        None,
     )
 }
 
@@ -445,9 +461,15 @@ fn develop_frames_late(
     aspect: Option<PhotoAspect>,
     measured: Measured,
     hardware: Option<Arc<dyn JpegEncoder>>,
+    portrait: Option<f32>,
 ) -> Result<DevelopResult, FfiError> {
     let entered = std::time::Instant::now();
+    // The core clamps the f-number to its range; a NaN or infinity is not a number to clamp.
+    if let Some(f) = portrait.filter(|f| !f.is_finite()) {
+        return Err(invalid(format!("portrait f-number {f} is not finite")));
+    }
     let settings = Settings {
+        portrait: portrait.map(|f_number| PortraitLook { f_number }),
         rotation_degrees,
         crop_zoom,
         aspect: aspect.map(PhotoAspect::checked).transpose()?,
@@ -784,7 +806,9 @@ impl CopiedFrames {
     /// `thermal` is the phone's thermal state, written into the record as is (#109).
     /// `exposure` is the burst's exposure plan (#97), recorded as is.
     /// `jpeg` is the camera's encoder (#112, ADR-0041); None, or a refusal, encodes in software.
-    #[uniffi::method(default(aspect = None, thermal = None, exposure = None, jpeg = None))]
+    /// `portrait` is the f-number of the portrait look (#78), blurring the background around the
+    /// person mask; None develops without it. It must be finite; the core clamps it to its range.
+    #[uniffi::method(default(aspect = None, thermal = None, exposure = None, jpeg = None, portrait = None))]
     #[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
     pub fn develop(
         &self,
@@ -796,6 +820,7 @@ impl CopiedFrames {
         thermal: Option<ThermalReading>,
         exposure: Option<BurstExposurePlan>,
         jpeg: Option<Arc<dyn JpegEncoder>>,
+        portrait: Option<f32>,
     ) -> Result<DevelopResult, FfiError> {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
@@ -811,6 +836,7 @@ impl CopiedFrames {
             aspect,
             Measured { thermal, exposure },
             jpeg,
+            portrait,
         )
     }
 
@@ -847,6 +873,7 @@ impl CopiedFrames {
             aspect,
             Measured { thermal, exposure },
             jpeg,
+            None,
         )
     }
 
@@ -1463,7 +1490,7 @@ mod tests {
         frames.extend(synth::burst(&Waves::new(2), &spec(128)).0);
         let copied = CopiedFrames { frames };
         let err = copied
-            .develop(0, ready(None), None, 1.0, None, None, None, None)
+            .develop(0, ready(None), None, 1.0, None, None, None, None, None)
             .err();
         let Some(FfiError::Develop { msg }) = err else {
             panic!("mismatched frames must not develop together")
@@ -1530,6 +1557,7 @@ mod tests {
             skin_width: 2,
             skin_height: 2,
             skin: vec![0.0, 1.0, 0.5, 0.0],
+            person: vec![],
             faces: vec![FaceRect {
                 x0: 0.1,
                 y0: 0.1,
@@ -1550,6 +1578,7 @@ mod tests {
                     ready(Some(ml.clone())),
                     None,
                     1.0,
+                    None,
                     None,
                     None,
                     None,
@@ -1599,6 +1628,7 @@ mod tests {
                         night: false,
                     })),
                     None,
+                    None,
                 )
                 .unwrap()
                 .record_json,
@@ -1634,7 +1664,17 @@ mod tests {
         };
         assert!(
             copied
-                .develop(90, ready(Some(bad)), None, 1.0, None, None, None, None)
+                .develop(
+                    90,
+                    ready(Some(bad)),
+                    None,
+                    1.0,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None
+                )
                 .is_err()
         );
         let b = copied.develop_single(1, 90, 1.0, 40, None).unwrap();
@@ -1644,10 +1684,10 @@ mod tests {
         assert!(copied.develop_single(3, 90, 1.0, 40, None).is_err());
         // Zoom: the JPEG is the centre crop at its own size, and the record says so.
         let full = copied
-            .develop(90, ready(None), None, 1.0, None, None, None, None)
+            .develop(90, ready(None), None, 1.0, None, None, None, None, None)
             .unwrap();
         let zoomed = copied
-            .develop(90, ready(None), None, 2.0, None, None, None, None)
+            .develop(90, ready(None), None, 2.0, None, None, None, None, None)
             .unwrap();
         assert_eq!(
             (zoomed.width * 2, zoomed.height * 2),
@@ -1668,7 +1708,7 @@ mod tests {
         // gets the same shape, so the review's comparison lines up.
         let square = Some(PhotoAspect { long: 1, short: 1 });
         let sq = copied
-            .develop(90, ready(None), None, 1.0, square, None, None, None)
+            .develop(90, ready(None), None, 1.0, square, None, None, None, None)
             .unwrap();
         assert_eq!((sq.width, sq.height), (64, 64));
         let rec: serde_json::Value = serde_json::from_str(&sq.record_json).unwrap();
@@ -1685,7 +1725,17 @@ mod tests {
         let bad_shape = Some(PhotoAspect { long: 0, short: 9 });
         assert!(
             copied
-                .develop(90, ready(None), None, 1.0, bad_shape, None, None, None)
+                .develop(
+                    90,
+                    ready(None),
+                    None,
+                    1.0,
+                    bad_shape,
+                    None,
+                    None,
+                    None,
+                    None
+                )
                 .is_err()
         );
     }
@@ -1847,8 +1897,73 @@ mod tests {
             None,
             Measured::default(),
             Some(camera),
+            None,
         )
         .unwrap()
+    }
+
+    fn person_ml(person: Vec<f32>) -> MlInputs {
+        MlInputs {
+            skin_width: 2,
+            skin_height: 2,
+            skin: vec![0.0; 4],
+            person,
+            faces: vec![],
+            models: vec![],
+        }
+    }
+
+    #[test]
+    fn person_mask_reaches_aux() {
+        let aux = aux_from(person_ml(vec![1.0, 0.0, 1.0, 0.0])).unwrap();
+        let person = aux.person.unwrap();
+        assert_eq!((person.width, person.height), (2, 2));
+        assert_eq!(person.data, vec![1.0, 0.0, 1.0, 0.0]);
+        assert!(aux_from(person_ml(vec![])).unwrap().person.is_none());
+    }
+
+    #[test]
+    fn person_mask_wrong_length_is_an_error() {
+        assert!(aux_from(person_ml(vec![1.0; 3])).is_err());
+    }
+
+    fn develop_portrait(f_number: Option<f32>) -> Result<DevelopResult, FfiError> {
+        let frames = lamp_burst();
+        develop_frames_late(
+            Burst::together(&frames),
+            || aux_from(person_ml(vec![1.0, 0.0, 1.0, 0.0])),
+            90,
+            1.0,
+            None,
+            None,
+            Measured::default(),
+            None,
+            f_number,
+        )
+    }
+
+    #[test]
+    fn develop_with_portrait_records_the_step() {
+        let has_portrait = |r: &DevelopResult| {
+            let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
+            rec["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["name"] == "portrait")
+        };
+        assert!(has_portrait(&develop_portrait(Some(2.8)).unwrap()));
+        assert!(!has_portrait(&develop_portrait(None).unwrap()));
+    }
+
+    #[test]
+    fn portrait_f_number_must_be_finite() {
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(develop_portrait(Some(bad)).is_err(), "{bad}");
+        }
+        // Finite values outside the look's range are the core's to clamp.
+        assert!(develop_portrait(Some(0.5)).is_ok());
+        assert!(develop_portrait(Some(64.0)).is_ok());
     }
 
     fn jpeg_step(r: &DevelopResult) -> serde_json::Value {
