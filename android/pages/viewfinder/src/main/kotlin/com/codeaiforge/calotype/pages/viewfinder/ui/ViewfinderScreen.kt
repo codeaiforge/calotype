@@ -49,6 +49,8 @@ internal fun ViewfinderScreen(
     bottom: @Composable () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     top: @Composable () -> Unit = {},
+    banner: @Composable () -> Unit = {},
+    above: @Composable () -> Unit = {},
     preview: @Composable BoxScope.() -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
@@ -73,6 +75,8 @@ internal fun ViewfinderScreen(
             modifier = Modifier.fillMaxWidth().aspectRatio(PREVIEW_ASPECT).background(CalotypeColor.Surface4)
         ) {
             preview()
+            // Under the overlay chips, over the live view's top (Figma 38:575).
+            Box(Modifier.align(Alignment.TopCenter)) { banner() }
             if (message != null) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -92,6 +96,9 @@ internal fun ViewfinderScreen(
         }
         // Figma screen 1: the mode strip and shutter bar sit right under the live view; extra
         // height on taller phones goes below them, not between.
-        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) { bottom() }
+        Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+            above()
+            bottom()
+        }
     }
 }

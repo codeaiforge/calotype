@@ -41,15 +41,15 @@ import com.codeaiforge.calotype.features.capturephoto.api.rememberSelfTimer
 import com.codeaiforge.calotype.features.capturephoto.api.rememberSteadiness
 import com.codeaiforge.calotype.features.grantpermissions.api.CameraAccess
 import com.codeaiforge.calotype.features.grantpermissions.api.rememberCameraAccess
-import com.codeaiforge.calotype.features.manualexposure.api.FOCUS_HINT
 import com.codeaiforge.calotype.features.manualexposure.api.FocusAndExposure
 import com.codeaiforge.calotype.features.switchlens.api.CameraFlip
 import com.codeaiforge.calotype.features.switchlens.api.Zoomer
 import com.codeaiforge.calotype.features.switchlens.api.pinchToZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.AspectMask
-import com.codeaiforge.calotype.pages.viewfinder.ui.CANCEL_CAPTION
 import com.codeaiforge.calotype.pages.viewfinder.ui.ModeOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.PhotoOptions
+import com.codeaiforge.calotype.pages.viewfinder.ui.PortraitBannerSlot
+import com.codeaiforge.calotype.pages.viewfinder.ui.PortraitSliderSlot
 import com.codeaiforge.calotype.pages.viewfinder.ui.SystemAlerts
 import com.codeaiforge.calotype.pages.viewfinder.ui.TimerOverlay
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderModes
@@ -57,10 +57,16 @@ import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderZoom
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZOOM_HINT
 import com.codeaiforge.calotype.pages.viewfinder.ui.ZoomControls
+import com.codeaiforge.calotype.pages.viewfinder.ui.captureModeOf
+import com.codeaiforge.calotype.pages.viewfinder.ui.rememberCameraState
+import com.codeaiforge.calotype.pages.viewfinder.ui.rememberChosenMode
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberPhotoChoices
+import com.codeaiforge.calotype.pages.viewfinder.ui.rememberPortraitBlur
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberShoot
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderMode
 import com.codeaiforge.calotype.pages.viewfinder.ui.rememberViewfinderZoom
+import com.codeaiforge.calotype.pages.viewfinder.ui.shotF
+import com.codeaiforge.calotype.pages.viewfinder.ui.shutterText
 import com.codeaiforge.calotype.shared.camera.CameraController
 import com.codeaiforge.calotype.shared.camera.CameraState
 import com.codeaiforge.calotype.shared.camera.Facing
@@ -80,9 +86,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Screen 1: the live viewfinder. The camera opens when the GL surface delivers a texture and
+ * Screen 1: the live viewfinder The camera opens when the GL surface delivers a texture and
  * closes when the screen pauses. Reports "fully drawn" when the first camera frame is on screen,
- * which is the cold-start budget's end point (docs/performance-budgets.md).
+ * which is the cold-start budget's end point (docs/performance-budgets.md). The camera flip is
+ * hidden, not disabled, when one side has no RAW camera.
  */
 @Composable
 fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenAssist: () -> Unit, onCameraBusy: () -> Unit) {
@@ -91,29 +98,24 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     // Shared with MainActivity, which may have started it (cold-start budget). An old InUse is stale: start decides afresh.
     val camera = remember { CameraController.get(context).apply { retry() } }
     LifecycleEventEffect(Lifecycle.Event.ON_START) { if (access.granted) camera.start() }
-    val capture = rememberCapturePhoto(camera)
-    val mode = rememberViewfinderMode(capture, camera) // Photo or Night (#76)
+    val chosen = rememberChosenMode()
+    val capture = rememberCapturePhoto(camera, captureModeOf(chosen.value))
+    val mode = rememberViewfinderMode(capture, camera, chosen)
+    val blur = rememberPortraitBlur()
     val steadiness = rememberSteadiness(camera).value
-    // Self-timer (Figma 32; pausing cancels it) and photo options (Figma 33, from the top bar's settings).
-    val timer = rememberSelfTimer(capture, camera)
-    val choices = rememberPhotoChoices()
-    val counting by timer.running.collectAsStateWithLifecycle()
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { camera.close() }
-    val state by camera.state.collectAsStateWithLifecycle()
-    LaunchedEffect(state) { if (state == CameraState.InUse) onCameraBusy() } // Figma screen 36
+    val timer = rememberSelfTimer(capture, camera) // Figma 32; pausing cancels it
+    val choices = rememberPhotoChoices() // photo options, Figma 33
+    val state = rememberCameraState(camera, onCameraBusy)
     val facing by camera.facing.collectAsStateWithLifecycle()
-    val selected by camera.selected.collectAsStateWithLifecycle()
     var settings by remember { mutableStateOf(loadOverlaySettings(context)) }
     val captureStatus by capture.status.collectAsStateWithLifecycle()
-    val framesReady by camera.frames.count.collectAsStateWithLifecycle()
     val latest = rememberLatestPhoto(captureStatus)
     val (progress, waits) = rememberAfterShutter(capture)
     val (message, action) = cameraMessage(access, state)
-    val ready = shutterReady(state, framesReady, waits)
-    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, ready, mode.nightShot)
+    val ready = shutterReady(state, camera.frames.count.collectAsStateWithLifecycle().value, waits)
+    val shoot = rememberShoot(timer, choices, state is CameraState.Previewing, ready, mode.nightShot, blur.shotF(mode))
     val zoomer = remember(camera) { Zoomer(camera) }
     val zoom = rememberViewfinderZoom(camera, zoomer)
-    val focusSet = camera.metering.collectAsStateWithLifecycle().value.point != null
     ViewfinderScreen(
         settings = settings,
         onSettingsChange = { settings = it.also { new -> saveOverlaySettings(context, new) } },
@@ -121,11 +123,13 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         message = message,
         action = action,
         top = { NextShotPill(developing = progress != null, waits) },
+        banner = { PortraitBannerSlot(mode) },
+        above = { PortraitSliderSlot(mode, blur) },
         bottom = {
             ViewfinderModes(mode, gyroscope = steadiness != null, back = facing == Facing.Back, onOpenAssist)
             ShutterBar(
                 enabled = ready,
-                status = shutterStatus(counting, captureStatus, facing, focusSet, waits) ?: ZOOM_HINT.takeIf { zoom.zooming },
+                status = shutterText(timer, captureStatus, camera, facing, waits, mode, ZOOM_HINT.takeIf { zoom.zooming }),
                 onShutter = shoot,
                 steadiness = steadiness,
                 thumbnail = progress?.quick ?: latest?.second,
@@ -133,7 +137,6 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
                 processing = progress?.fraction,
                 pending = progress?.pending ?: 0,
                 disabledReason = shutterWait(waits),
-                // Hidden, not disabled, when one side has no RAW camera (Figma: Camera flip).
                 trailing = if (camera.canSwitch) ({ CameraFlip(facing, onSwitch = camera::switchFacing) }) else null
             )
         }
@@ -144,7 +147,7 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
             }
         }
     }
-    PhotoOptions(choices, selected, onOpenSettings)
+    PhotoOptions(choices, camera.selected.collectAsStateWithLifecycle().value, onOpenSettings)
     SystemAlerts(capture)
 }
 
@@ -219,9 +222,6 @@ private fun LiveCamera(
     }
 }
 
-/** Under the shutter while the front camera is on (Figma screen 24, node 21:187). */
-private const val FRONT_CAPTION = "Your photo is saved as others see you (not mirrored)"
-
 /** "Front camera · mirrored preview" over the preview (Figma node 21:252). */
 @Composable
 private fun FrontCameraChip(modifier: Modifier = Modifier) {
@@ -267,7 +267,6 @@ private fun rememberLatestPhoto(captureStatus: CaptureStatus): Pair<Photo, Image
 
 /** Fewer frames than this merge too little to be worth a shot; the ring refills in ~0.15 s. */
 private const val MIN_FRAMES = 4
-private const val MS_PER_S = 1000.0
 
 /** The 52 dp thumbnail at up to xxxhdpi, in px. */
 private const val THUMBNAIL_SIDE = 208
@@ -278,23 +277,3 @@ private fun shutterReady(state: CameraState, framesReady: Int, waits: Boolean) =
 
 /** What TalkBack says for a disabled shutter. */
 private fun shutterWait(waits: Boolean) = if (waits) WAITING_TEXT else "Getting frames ready"
-
-/** Under the shutter while the next shot waits for memory (ADR-0031). */
-internal const val WAIT_CAPTION = "The phone is low on memory. Next shot in a moment."
-
-/**
- * Under the shutter: the self-timer's cancel hint, the memory wait, the capture's state, the
- * front-camera note, else the focus hint (Figma 30).
- */
-private fun shutterStatus(counting: Boolean, status: CaptureStatus, facing: Facing, focusSet: Boolean, waits: Boolean): String? =
-    CANCEL_CAPTION.takeIf { counting } ?: WAIT_CAPTION.takeIf { waits } ?: statusText(status)
-        ?: FRONT_CAPTION.takeIf { facing == Facing.Front } ?: FOCUS_HINT.takeIf { focusSet }
-
-private fun statusText(status: CaptureStatus): String? = when (status) {
-    CaptureStatus.Idle -> null
-    // Figma screen 7: the photo finishes on its own; the shutter is ready.
-    is CaptureStatus.Working -> "Keep shooting. Photos finish in the background."
-    is CaptureStatus.Saved -> "Saved · ${status.framesMerged} frames merged · %.1f s".format(status.developMs / MS_PER_S)
-    is CaptureStatus.Failed -> status.reason
-    is CaptureStatus.HoldingStill -> status.caption
-}

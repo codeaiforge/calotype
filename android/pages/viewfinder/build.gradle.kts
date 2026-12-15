@@ -11,6 +11,7 @@ dependencies {
     implementation(project(":widgets:shutter-bar"))
     implementation(project(":widgets:processing-card"))
     implementation(project(":widgets:night-countdown"))
+    implementation(project(":widgets:portrait-blur"))
     implementation(project(":features:capture-photo"))
     implementation(project(":features:switch-lens"))
     implementation(project(":features:toggle-overlays"))

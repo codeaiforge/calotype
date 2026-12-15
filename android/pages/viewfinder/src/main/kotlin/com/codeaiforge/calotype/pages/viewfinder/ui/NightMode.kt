@@ -14,6 +14,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.codeaiforge.calotype.entities.processingrecord.api.CaptureMode
 import com.codeaiforge.calotype.features.capturephoto.api.CapturePhoto
 import com.codeaiforge.calotype.features.capturephoto.api.NightCapture
 import com.codeaiforge.calotype.features.capturephoto.api.rememberNightCapture
@@ -23,14 +24,18 @@ import com.codeaiforge.calotype.widgets.nightcountdown.api.NightCountdown
 
 private const val PHOTO = "Photo"
 private const val NIGHT = "Night"
+private const val PORTRAIT = "Portrait"
 private const val ASSIST = "Assist"
 
 /** The lens switcher's height and its 12 dp from the preview's bottom. */
 private val LENS_SWITCHER_SPACE = 64.dp
 
-/** The mode strip: Night (#76) only with a gyroscope, which decides its frames, and on the back camera. */
+/**
+ * The mode strip: Night (#76) only with a gyroscope, which decides its frames, and on the back
+ * camera; Portrait (#78) on both cameras.
+ */
 internal fun modes(gyroscope: Boolean, back: Boolean = true) =
-    if (gyroscope && back) listOf(PHOTO, NIGHT, ASSIST) else listOf(PHOTO, ASSIST)
+    if (gyroscope && back) listOf(PHOTO, NIGHT, PORTRAIT, ASSIST) else listOf(PHOTO, PORTRAIT, ASSIST)
 
 /**
  * True from the first gyroscope reading on: the steadiness reading drops out between samples and
@@ -47,6 +52,10 @@ internal fun rememberGyroscopeSeen(reports: Boolean): Boolean {
 internal class ViewfinderMode(val night: NightCapture, private val chosen: MutableState<String>) {
     val name: String get() = chosen.value
     val isNight: Boolean get() = name == NIGHT
+    val isPortrait: Boolean get() = name == PORTRAIT
+
+    /** What the photo's record names as its capture mode: Portrait's, else Photo's (Night names its own). */
+    val captureMode: CaptureMode get() = captureModeOf(name)
 
     /** Night's capture while Night is chosen: the shutter and the volume keys start its shot. */
     val nightShot: NightCapture? get() = night.takeIf { isNight }
@@ -58,17 +67,23 @@ internal class ViewfinderMode(val night: NightCapture, private val chosen: Mutab
     }
 }
 
-/** The mode, Photo at first; Night's photos develop through [capture] (the processing card follows them). */
+/** The record's capture mode for the viewfinder mode [name]: Portrait names its own, the others are Photo's. */
+internal fun captureModeOf(name: String) = if (name == PORTRAIT) CaptureMode.Portrait else CaptureMode.Photo
+
+/** The chosen mode's name, Photo at first; the screen's capture is made for it (its record names the mode). */
 @Composable
-internal fun rememberViewfinderMode(capture: CapturePhoto, camera: CameraController): ViewfinderMode {
-    val chosen = rememberSaveable { mutableStateOf(PHOTO) }
+internal fun rememberChosenMode(): MutableState<String> = rememberSaveable { mutableStateOf(PHOTO) }
+
+/** The mode [chosen]; Night's photos develop through [capture] (the processing card follows them). */
+@Composable
+internal fun rememberViewfinderMode(capture: CapturePhoto, camera: CameraController, chosen: MutableState<String>): ViewfinderMode {
     val night = rememberNightCapture(capture, camera, active = chosen.value == NIGHT)
     return remember(night, chosen) { ViewfinderMode(night, chosen) }
 }
 
 /**
  * The strip: Night once the gyroscope has reported, on the back camera only
- * (flipping to the front leaves Night); Assist opens its screen.
+ * (flipping to the front leaves Night); Portrait stays on both cameras; Assist opens its screen.
  */
 @Composable
 internal fun ViewfinderModes(mode: ViewfinderMode, gyroscope: Boolean, back: Boolean, onOpenAssist: () -> Unit) {

@@ -42,8 +42,8 @@ class SelfTimerCapture internal constructor(
     /** From the start of the countdown until the frames are taken (or it is cancelled). */
     val running: StateFlow<Boolean> = mutableRunning.asStateFlow()
 
-    /** Counts [seconds] down, then takes the photo; [onTaken] gets whether it was taken. */
-    fun start(seconds: Int, onTaken: (Boolean) -> Unit = {}) {
+    /** Counts [seconds] down, then takes the photo ([portrait]: Portrait's f-number); [onTaken] gets whether it was taken. */
+    fun start(seconds: Int, portrait: Float? = null, onTaken: (Boolean) -> Unit = {}) {
         cancel()
         mutableRunning.value = true
         job =
@@ -55,7 +55,7 @@ class SelfTimerCapture internal constructor(
                     }
                     mutableRemaining.value = null
                     awaitFreshFrames(camera.frames, FRESH_FRAMES_WAIT_MS)
-                    onTaken(capture.capture())
+                    onTaken(capture.capture(portrait))
                 } finally {
                     // A cancelled countdown was already reset by cancel(), maybe followed by a new one.
                     if (job === coroutineContext.job) {
@@ -69,13 +69,14 @@ class SelfTimerCapture internal constructor(
 
     /**
      * The shutter with the self-timer set to [seconds]: cancels a running countdown, else takes the
-     * photo now (Off, 0 s) or starts counting down. [onTaken] gets whether a photo was taken.
+     * photo now (Off, 0 s) or starts counting down. [portrait] is Portrait's f-number, else null.
+     * [onTaken] gets whether a photo was taken.
      */
-    fun shutter(seconds: Int, onTaken: (Boolean) -> Unit) {
+    fun shutter(seconds: Int, portrait: Float? = null, onTaken: (Boolean) -> Unit) {
         when {
             running.value -> cancel()
-            seconds <= 0 -> onTaken(capture.capture())
-            else -> start(seconds, onTaken)
+            seconds <= 0 -> onTaken(capture.capture(portrait))
+            else -> start(seconds, portrait, onTaken)
         }
     }
 

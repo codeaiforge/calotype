@@ -23,8 +23,8 @@ import androidx.compose.ui.unit.dp
 import com.codeaiforge.calotype.entities.overlaysettings.api.OverlaySettings
 import com.codeaiforge.calotype.features.capturephoto.api.DevelopPhase
 import com.codeaiforge.calotype.features.capturephoto.api.DevelopProgress
-import com.codeaiforge.calotype.pages.viewfinder.api.WAIT_CAPTION
 import com.codeaiforge.calotype.pages.viewfinder.ui.ViewfinderScreen
+import com.codeaiforge.calotype.pages.viewfinder.ui.WAIT_CAPTION
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeColor
 import com.codeaiforge.calotype.shared.ui.theme.CalotypeTheme
 import com.codeaiforge.calotype.widgets.processingcard.api.NextShotPill
