@@ -44,5 +44,44 @@ reference frame (`CalotypeBlur`); it ignores OIS, so it reads about 2× the burs
   reference blur is the measure here.
 - **Volume key:** fired the shutter on all 30 presses with the viewfinder shown.
 
-Still to do (needs a hand on the phone): tap vs. volume key (step 3), animations off (step 4) and
-TalkBack (step 5). Steps 1–2 are done above.
+## Tap vs. volume key (Redmi, 2026-12-15, dim room, handheld, OIS on)
+
+Step 3, by hand: the shutter tapped, then a volume key pressed, meant to wait for a full arc each
+time. The arc was not visible on the phone yet (fixed below), so the presses waited on nothing; the
+arc's value at each press is logged all the same. The
+press kind is read from the system's input log (`MIUIInput`: a touch `ACTION_UP` or a `KeyEvent`
+just before each `press:` line). 38 bursts: 16 taps, then 22 volume-key presses.
+
+| Press | Bursts | Arc at the press | Gyro rate at the press, median (deg/s) | Burst source | Reference blur, median (px) | Frame blur, median (px) | Frames dropped, median |
+|---|---|---|---|---|---|---|---|
+| Tap | 16 | full on 12, ≥ 0.9 on 15 | 3.1 | 9 after the press (99–167 ms, ISO 2300–3900), 7 ring | 7.8 | 12.8 | 3.5 |
+| Volume key | 22 | full on 0, ≥ 0.9 on 2 (0.0–0.97) | 8.7 | all 22 ring (60–70 ms, ISO 3400–6600) | 7.0 | 15.4 | 6 |
+
+- **Pressing the side key shakes the phone more than tapping the screen.** The arc was never full at
+  a key press, though it was full before it: the squeeze reaches the gyroscope's last 0.3 s before
+  the key event does. (With `adb shell input keyevent`, no finger, the arc was full on 19 of 20.)
+- **The ring keeps key presses sharp.** The shake makes every key burst take ring frames from before
+  the press, so the reference blur is no worse than a tap's (7.0 against 7.8 px). The cost is noise:
+  ring frames are 60–70 ms at about ISO 5500, against 99–167 ms at about ISO 3000 for taps that waited.
+- **One burst (a tap) took a stray frame as its reference:** frame 1 of `085732_494` was 10 ms at
+  ISO 100 among 113 ms frames (sharpness 0, predicted blur 1.1 px, so the least blurred). The photo
+  is one dark frame lifted 16×. Fixed in the pipeline: frames far from the burst's exposure are left out.
+
+## The arc on the phone (2026-12-15)
+
+The arc had never shown on the Redmi: two bugs, both fixed.
+- **Drawn under the ring.** `Modifier.border` draws over the content, so the 4 dp grey ring hid the
+  4 dp amber arc exactly (a faint amber fringe only). The ring is now drawn behind it.
+  `SteadinessArcPixelTest` reads the top of the ring at fill 1: grey before, amber after.
+- **Blinking out.** The fill needs the newest RAW frame's exposure, and that frame often arrives
+  before its capture result: 30% of the 100 ms polls had no exposure, so no arc, and none for
+  seconds after the camera opened. The last exposure is kept until the camera closes: 0 of 60
+  polls without a fill after.
+
+## Animations off and TalkBack (Redmi, 2026-12-15)
+
+- **Step 4, animations off** (all three animation scales 0): the arc jumps to each new fill. Pass.
+- **Step 5, TalkBack:** the shutter reads "Take photo", then "Steady"; moving the phone with the
+  shutter focused announced nothing; outside Calotype the volume keys changed the volume. Pass.
+  The EV slide does not follow one-finger drags under TalkBack, as TalkBack takes them; its
+  actions ("Brighter", "Darker", "Focus on the centre", "Lock focus and exposure") do the same.

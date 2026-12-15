@@ -683,9 +683,13 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         if (gyroPeriodUs == null) return null
         val now = android.os.SystemClock.elapsedRealtimeNanos()
         val rate = meanRateDegPerS(gyroscope.ring.between(now - STEADY_WINDOW_NS, now), now - STEADY_WINDOW_NS, now)
-        val e = exposureNow() ?: return null
+        // The newest RAW frame often arrives before its result: keep the last exposure, or the arc blinks out.
+        val e = exposureNow()?.also { steadyExposure = it } ?: steadyExposure ?: return null
         return steadinessFill(rate, e.exposureNs, e.focalPx, e.oisOn)
     }
+
+    /** The exposure the arc last measured against; cleared when the camera closes. */
+    @Volatile private var steadyExposure: ExposureNow? = null
 
     /**
      * Takes [count] (at most the ring's capacity) frames of [exposureNs] at [iso] after the shutter (#97,
@@ -1025,6 +1029,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         activeSequence?.aborted()
         activeSequence = null
         lastCrop = null
+        steadyExposure = null
         synchronized(recentResults) { recentResults.clear() }
         if (gyroPeriodUs != null) gyroscope.stop()
         frames.clear()
