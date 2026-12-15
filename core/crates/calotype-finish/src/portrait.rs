@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Portrait mode: the person mask refined to the picture's edges, and the picture blurred with
+//! the person left out of the blur. The encode pass blends the blurred layer in behind the
+//! person, so the background goes soft like a wide lens while the subject stays sharp (#78).
+//! The blur is a disc, so a bright point becomes a round, neutral blob as it does in a lens.
+
+use crate::look::box_mean;
+use crate::{Colour, apply_clipped, local, luma};
+use calotype_image::{Plane, RgbF32Image};
+use rayon::prelude::*;
+
+/// A person under this share of the picture is noise in the mask, not a subject: no blur.
+pub const MIN_COVERAGE: f32 = 0.01;
+/// How much of the sharp picture stays where the mask says person; the encode pass uses it so
+/// the blur never reaches into the subject.
+pub const SUBJECT_KEEP: f32 = 0.98;
+/// The long edge, in pixels, the mask and the blurred layer are worked at.
+pub const WORK_LONG_EDGE: usize = 1000;
+/// Blur radius at f/2.8 as a share of the long edge. A 4000 px photo gets a 48 px disc.
+pub const K: f32 = 0.012;
+/// Radius, in working pixels, of the guided filter that pulls the mask onto the picture's edges.
+const GUIDE_RADIUS: usize = 8;
+/// Regularisation of the guided filter (luma 0..1, squared): flat areas keep the mask's shape,
+/// edges above about 3 % of the range pull it.
+const GUIDE_EPS: f32 = 1e-3;
+/// Mask share a pixel needs to count as person when measuring coverage.
+const PERSON_THRESHOLD: f32 = 0.5;
+
+/// The portrait layer, at working resolution (long edge at most [`WORK_LONG_EDGE`]).
+pub struct Layer {
+    /// Person share per pixel, 0..=1, refined to follow the picture's edges.
+    pub mask: Plane<f32>,
+    /// The picture with the background blurred and the person left out of the blur: linear sRGB
+    /// after white balance, colour matrix and the highlight blend.
+    pub blurred: RgbF32Image,
+    /// Blur radius in full-size pixels.
+    pub radius_px: f32,
+    /// Share of the picture that is person.
+    pub coverage: f32,
+}
+
+/// What [`prepare`] found.
+pub enum Prepared {
+    /// There is a person: the layer to blend in.
+    Applied(Layer),
+    /// Too little person to bother (`coverage` of the picture): leave the picture alone.
+    NoPerson { coverage: f32 },
+}
+
+/// Blur radius in full-size pixels for a picture with this long edge at this aperture. The
+/// aperture is held between f/1.4 and f/8, and the radius grows as it opens.
+pub fn radius_px(long_edge: usize, f_number: f32) -> f32 {
+    long_edge as f32 * K * 2.8 / f_number.clamp(1.4, 8.0)
+}
+
+/// Works out the portrait layer. `img` is the demosaiced camera RGB, full size, sensor
+/// orientation; `person` is the person probability, 0..=1, in the same orientation and any size.
+pub fn prepare(img: &RgbF32Image, colour: &Colour, person: &Plane<f32>, f_number: f32) -> Prepared {
+    let long = img.width.max(img.height);
+    let f = (long as f32 / WORK_LONG_EDGE as f32).max(1.0);
+    let ww = ((img.width as f32 / f).round() as usize).max(1);
+    let wh = ((img.height as f32 / f).round() as usize).max(1);
+
+    let raw = person_at(person, ww, wh);
+    let coverage =
+        raw.data.iter().filter(|&&m| m >= PERSON_THRESHOLD).count() as f32 / raw.data.len() as f32;
+    if coverage < MIN_COVERAGE {
+        return Prepared::NoPerson { coverage };
+    }
+
+    let work = downsample(img, ww, wh, colour);
+    let guide = Plane::from_vec(ww, wh, work.data.iter().map(|&p| luma(p)).collect());
+    let mask = guided(&guide, &raw);
+    let radius = radius_px(long, f_number);
+    let blurred = disc_blur(&work, &mask, radius / f);
+    Prepared::Applied(Layer {
+        mask,
+        blurred,
+        radius_px: radius,
+        coverage,
+    })
+}
+
+/// The mask resampled (bilinear) to `w` × `h`, clamped to 0..=1.
+fn person_at(person: &Plane<f32>, w: usize, h: usize) -> Plane<f32> {
+    let mut data = vec![0.0; w * h];
+    data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            *o = local::sample(person, x, y, w, h).clamp(0.0, 1.0);
+        }
+    });
+    Plane::from_vec(w, h, data)
+}
+
+/// `img` box-averaged to `w` × `h` in camera RGB, then through white balance, colour matrix and
+/// the highlight blend. Averaging first keeps a clipped point clipped in the blend's eyes.
+fn downsample(img: &RgbF32Image, w: usize, h: usize, colour: &Colour) -> RgbF32Image {
+    let span = |i: usize, n: usize, size: usize| {
+        let lo = i * size / n;
+        (lo, ((i + 1) * size / n).max(lo + 1).min(size))
+    };
+    let mut data = vec![[0.0f32; 3]; w * h];
+    data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let (y0, y1) = span(y, h, img.height);
+        for (x, o) in row.iter_mut().enumerate() {
+            let (x0, x1) = span(x, w, img.width);
+            let mut s = [0.0f32; 3];
+            for sy in y0..y1 {
+                for p in &img.data[sy * img.width + x0..sy * img.width + x1] {
+                    for c in 0..3 {
+                        s[c] += p[c];
+                    }
+                }
+            }
+            let n = ((y1 - y0) * (x1 - x0)) as f32;
+            *o = apply_clipped(colour, &s.map(|v| v / n));
+        }
+    });
+    Plane::from_vec(w, h, data)
+}
+
+/// Guided filter (He et al.): the mask `p` pulled onto the edges of `guide`, clamped to 0..=1.
+fn guided(guide: &Plane<f32>, p: &Plane<f32>) -> Plane<f32> {
+    let mul = |a: &Plane<f32>, b: &Plane<f32>| {
+        Plane::from_vec(
+            a.width,
+            a.height,
+            a.data.iter().zip(&b.data).map(|(x, y)| x * y).collect(),
+        )
+    };
+    let r = GUIDE_RADIUS;
+    let mean_i = box_mean(guide, r);
+    let mean_p = box_mean(p, r);
+    let corr_ip = box_mean(&mul(guide, p), r);
+    let corr_ii = box_mean(&mul(guide, guide), r);
+    let n = guide.data.len();
+    let (mut a, mut b) = (vec![0.0; n], vec![0.0; n]);
+    for i in 0..n {
+        let var = corr_ii.data[i] - mean_i.data[i] * mean_i.data[i];
+        let cov = corr_ip.data[i] - mean_i.data[i] * mean_p.data[i];
+        a[i] = cov / (var.max(0.0) + GUIDE_EPS);
+        b[i] = mean_p.data[i] - a[i] * mean_i.data[i];
+    }
+    let mean_a = box_mean(&Plane::from_vec(guide.width, guide.height, a), r);
+    let mean_b = box_mean(&Plane::from_vec(guide.width, guide.height, b), r);
+    let data = (0..n)
+        .map(|i| (mean_a.data[i] * guide.data[i] + mean_b.data[i]).clamp(0.0, 1.0))
+        .collect();
+    Plane::from_vec(guide.width, guide.height, data)
+}
+
+/// Disc blur of `img` by `radius` pixels, each pixel weighted `1 − mask` so the person adds
+/// nothing to it: `sum(w·c) / sum(w)`. Where nothing but person is in reach, the sharp pixel stays.
+/// Each row of the disc is one lookup in a running sum along the row.
+fn disc_blur(img: &RgbF32Image, mask: &Plane<f32>, radius: f32) -> RgbF32Image {
+    let (w, h) = (img.width, img.height);
+    let r = radius.max(0.0);
+    let ri = r.floor() as isize;
+    // Running sums along each row of w·c and w, with a leading zero: [r, g, b, w].
+    let mut sums = vec![[0.0f64; 4]; (w + 1) * h];
+    sums.par_chunks_mut(w + 1).enumerate().for_each(|(y, row)| {
+        for x in 0..w {
+            let wt = (1.0 - mask.get(x, y)) as f64;
+            let c = img.get(x, y);
+            let prev = row[x];
+            row[x + 1] = [
+                prev[0] + wt * c[0] as f64,
+                prev[1] + wt * c[1] as f64,
+                prev[2] + wt * c[2] as f64,
+                prev[3] + wt,
+            ];
+        }
+    });
+    // Half-width of the disc at each row offset.
+    let half: Vec<isize> = (-ri..=ri)
+        .map(|dy| ((r * r - (dy * dy) as f32).max(0.0)).sqrt().floor() as isize)
+        .collect();
+    let mut data = vec![[0.0f32; 3]; w * h];
+    data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let mut t = [0.0f64; 4];
+            for (k, &hw) in half.iter().enumerate() {
+                let sy = y as isize + k as isize - ri;
+                if sy < 0 || sy >= h as isize {
+                    continue;
+                }
+                let lo = (x as isize - hw).max(0) as usize;
+                let hi = ((x as isize + hw + 1) as usize).min(w);
+                let base = sy as usize * (w + 1);
+                let (a, b) = (sums[base + lo], sums[base + hi]);
+                for c in 0..4 {
+                    t[c] += b[c] - a[c];
+                }
+            }
+            *o = if t[3] < 1e-6 {
+                img.get(x, y)
+            } else {
+                [
+                    (t[0] / t[3]) as f32,
+                    (t[1] / t[3]) as f32,
+                    (t[2] / t[3]) as f32,
+                ]
+            };
+        }
+    });
+    Plane::from_vec(w, h, data)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn colour() -> Colour {
+        Colour::new(
+            [1.0, 1.0, 1.0],
+            &[1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0],
+        )
+    }
+
+    fn grey(w: usize, h: usize, v: f32) -> RgbF32Image {
+        Plane::new(w, h, [v; 3])
+    }
+
+    fn applied(p: Prepared) -> Layer {
+        match p {
+            Prepared::Applied(l) => l,
+            Prepared::NoPerson { coverage } => panic!("no person, coverage {coverage}"),
+        }
+    }
+
+    #[test]
+    fn radius_follows_f_number() {
+        assert_eq!(radius_px(4000, 2.8), 48.0);
+        assert_eq!(radius_px(4000, 1.4), 96.0);
+        assert_eq!(radius_px(4000, 20.0), radius_px(4000, 8.0));
+    }
+
+    #[test]
+    fn no_person_below_one_percent() {
+        let img = grey(400, 300, 0.5);
+        let mut m = Plane::new(400, 300, 0.0f32);
+        m.data[..600].fill(1.0);
+        match prepare(&img, &colour(), &m, 2.0) {
+            Prepared::NoPerson { coverage } => assert!(coverage < 0.01),
+            Prepared::Applied(_) => panic!("expected NoPerson"),
+        }
+    }
+
+    #[test]
+    fn background_blur_does_not_take_person_colour() {
+        let (w, h) = (400, 300);
+        let mut img = grey(w, h, 0.8);
+        let mut m = Plane::new(w, h, 0.0f32);
+        for y in 0..h {
+            for x in 0..w / 2 {
+                img.set(x, y, [0.8, 0.1, 0.1]);
+                m.set(x, y, 1.0);
+            }
+        }
+        let l = applied(prepare(&img, &colour(), &m, 1.4));
+        for y in 100..200 {
+            for x in w / 2 + 2..w / 2 + 20 {
+                let p = l.blurred.get(x, y);
+                assert!((p[0] - p[1]).abs() < 0.02 * p[1], "x {x}: {p:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn bright_point_becomes_neutral_disc() {
+        let (w, h) = (400, 300);
+        let mut img = grey(w, h, 0.05);
+        img.set(300, 150, [1.0, 1.0, 0.6]);
+        let mut m = Plane::new(w, h, 0.0f32);
+        for y in 0..h {
+            for x in 0..60 {
+                m.set(x, y, 1.0);
+            }
+        }
+        let l = applied(prepare(&img, &colour(), &m, 1.4));
+        let r = (l.radius_px / (w.max(h) as f32 / WORK_LONG_EDGE as f32).max(1.0)) as usize;
+        assert!(r >= 4);
+        // The blur tints nothing: where it adds light, the light is neutral.
+        for y in 0..h {
+            for x in 100..w {
+                let p = l.blurred.get(x, y);
+                assert!((p[0] - p[2]).abs() <= 0.03 * p[1], "({x},{y}): {p:?}");
+            }
+        }
+        // And it is spread over the disc, not left in one pixel.
+        let lit = (150 - r + 1..150 + r)
+            .flat_map(|y| (300 - r + 1..300 + r).map(move |x| (x, y)))
+            .filter(|&(x, y)| l.blurred.get(x, y)[1] > 0.05 + 1e-4)
+            .count();
+        assert!(lit >= r * r, "lit {lit}, r {r}");
+    }
+
+    #[test]
+    fn all_person_mask_gives_no_nan_and_no_change() {
+        let img = grey(400, 300, 0.3);
+        let m = Plane::new(400, 300, 1.0f32);
+        let l = applied(prepare(&img, &colour(), &m, 2.0));
+        assert_eq!(l.coverage, 1.0);
+        assert!(
+            l.blurred
+                .data
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()))
+        );
+        assert!(l.blurred.data.iter().all(|p| (p[1] - 0.3).abs() < 1e-3));
+    }
+
+    #[test]
+    fn refined_mask_follows_luma_edge() {
+        let (w, h) = (400, 300);
+        let mut img = grey(w, h, 0.0);
+        let mut m = Plane::new(w, h, 0.0f32);
+        for y in 0..h {
+            for x in 0..w {
+                if x >= 200 {
+                    img.set(x, y, [1.0; 3]);
+                }
+                m.set(x, y, ((x as f32 - 150.0) / 100.0).clamp(0.0, 1.0));
+            }
+        }
+        let l = applied(prepare(&img, &colour(), &m, 2.0));
+        let y = 150;
+        let x = (0..l.mask.width - 1)
+            .find(|&x| l.mask.get(x, y) < 0.5 && l.mask.get(x + 1, y) >= 0.5)
+            .expect("a crossing");
+        assert!((x as f32 - 200.0).abs() <= 6.0, "crossing at {x}");
+    }
+}

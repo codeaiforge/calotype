@@ -10,6 +10,7 @@ pub mod lens;
 pub mod local;
 pub mod look;
 pub mod ltm;
+pub mod portrait;
 pub mod ultra_hdr;
 
 pub type Mat3 = [f32; 9];
