@@ -50,7 +50,6 @@ internal fun ViewfinderScreen(
     onOpenSettings: () -> Unit = {},
     top: @Composable () -> Unit = {},
     banner: @Composable () -> Unit = {},
-    above: @Composable () -> Unit = {},
     preview: @Composable BoxScope.() -> Unit
 ) {
     Column(Modifier.fillMaxSize().background(CalotypeColor.BgCanvas)) {
@@ -97,7 +96,6 @@ internal fun ViewfinderScreen(
         // Figma screen 1: the mode strip and shutter bar sit right under the live view; extra
         // height on taller phones goes below them, not between.
         Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
-            above()
             bottom()
         }
     }

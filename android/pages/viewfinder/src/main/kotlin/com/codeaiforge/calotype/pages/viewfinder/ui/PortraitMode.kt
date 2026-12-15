@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.pages.viewfinder.ui
 
 import android.content.Context
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
@@ -9,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -50,8 +52,18 @@ internal fun PortraitBannerSlot(mode: ViewfinderMode) {
     if (mode.isPortrait) PortraitBanner(Modifier.padding(top = 8.dp))
 }
 
-/** The blur slider in its bar above the mode strip while Portrait is chosen (Figma 38:575). */
+/**
+ * The blur slider in its bar over the preview's bottom, above the lens switcher, while Portrait is
+ * chosen (Figma 38:575). It overlays the preview: the column under it has no spare height, and the
+ * shutter must stay where Photo has it.
+ */
 @Composable
-internal fun PortraitSliderSlot(mode: ViewfinderMode, blur: PortraitBlur) {
-    if (mode.isPortrait) PortraitBlurSlider(blur.fNumber, blur::choose, Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+internal fun BoxScope.PortraitSliderSlot(mode: ViewfinderMode, blur: PortraitBlur) {
+    if (mode.isPortrait) {
+        PortraitBlurSlider(
+            blur.fNumber,
+            blur::choose,
+            Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = LENS_SWITCHER_SPACE)
+        )
+    }
 }

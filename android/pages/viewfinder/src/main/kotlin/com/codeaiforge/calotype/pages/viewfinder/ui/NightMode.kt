@@ -27,7 +27,7 @@ private const val PORTRAIT = "Portrait"
 private const val ASSIST = "Assist"
 
 /** The lens switcher's height and its 12 dp from the preview's bottom. */
-private val LENS_SWITCHER_SPACE = 64.dp
+internal val LENS_SWITCHER_SPACE = 64.dp
 
 /**
  * The mode strip: Night (#76) only with a gyroscope, which decides its frames, and on the back

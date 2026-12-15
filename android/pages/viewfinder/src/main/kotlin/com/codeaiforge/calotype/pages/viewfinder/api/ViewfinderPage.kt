@@ -122,7 +122,6 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
         action = action,
         top = { NextShotPill(developing = progress != null, waits) },
         banner = { PortraitBannerSlot(mode) },
-        above = { PortraitSliderSlot(mode, blur) },
         bottom = {
             ViewfinderModes(mode, gyroscope = steadiness != null, back = facing == Facing.Back, onOpenAssist)
             ShutterBar(
@@ -141,7 +140,10 @@ fun ViewfinderPage(onOpenPhotos: () -> Unit, onOpenSettings: () -> Unit, onOpenA
     ) {
         if (access.granted) {
             CameraArea(camera, settings, choices.aspect, facing, zoom, zoomer, progress) {
-                ModeOverlay(mode) { TimerOverlay(choices, timer) }
+                ModeOverlay(mode) {
+                    TimerOverlay(choices, timer)
+                    PortraitSliderSlot(mode, blur)
+                }
             }
         }
     }
