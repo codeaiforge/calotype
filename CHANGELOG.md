@@ -15,6 +15,13 @@ milestone (M1 → 0.1.0 … M10 → 0.10.0).
   frames that shook far more than the steadiest one are left out, so a shaky hand no longer smears
   the face; dead sensor sites and sharpening no longer leave black specks in dim shadows.
 
+### Fixed
+
+- **Steadiness arc** (#102): the amber arc around the shutter now shows; it was drawn under the
+  grey ring and blinked out between frames.
+- **A dark, noisy photo from a stray frame** (#102): a frame taken with other settings than the
+  rest of the burst is left out instead of becoming the reference.
+
 ## [0.10.0] — 2026-12-12
 
 Your library (milestone M10): a full-screen viewer, selecting several photos, a Recently deleted

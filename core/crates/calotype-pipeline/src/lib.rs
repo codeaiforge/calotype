@@ -290,6 +290,9 @@ pub const BLUR_DROP_RATIO: f32 = 2.0;
 /// tell 0.3 px from 0.5 px apart, nor say what OIS removed.
 pub const BLUR_TIE_RATIO: f32 = 1.25;
 pub const BLUR_TIE_PX: f32 = 0.5;
+/// A frame whose exposure × ISO is more than this factor from the burst's median was not taken with
+/// the burst's settings and is left out (#102: a 10 ms ISO 100 frame among 113 ms ISO 3220 ones).
+pub const STRAY_LIGHT_RATIO: f32 = 2.0;
 
 /// The reference and the frames left out as clearly blurred, from each frame's gradient energy
 /// (`scores`) and gyro-predicted blur (`blur`, `None` = not known for that frame).
@@ -301,21 +304,38 @@ pub const BLUR_TIE_PX: f32 = 0.5;
 ///   least + [`BLUR_TIE_PX`] of the least blurred; among them (or among every kept frame when
 ///   none has a prediction) the highest gradient energy.
 ///
+/// - Stray: a frame whose `light` (exposure s × ISO) is more than [`STRAY_LIGHT_RATIO`] from the
+///   burst's median is always dropped, and counts for neither the limit nor the minimum.
+///
 /// Returns (reference, dropped indices in ascending order).
-pub fn select_reference(scores: &[f32], blur: &[Option<f32>]) -> (usize, Vec<usize>) {
+pub fn select_reference(
+    scores: &[f32],
+    blur: &[Option<f32>],
+    light: &[Option<f32>],
+) -> (usize, Vec<usize>) {
     assert_eq!(scores.len(), blur.len(), "one blur value per frame");
+    assert_eq!(scores.len(), light.len(), "one light value per frame");
     let n = scores.len();
+    let stray = stray_frames(light);
     let mut dropped: Vec<usize> = Vec::new();
-    if let Some(least) = blur.iter().flatten().copied().min_by(f32::total_cmp) {
+    let steady = |i: &usize| !stray.contains(i);
+    if let Some(least) = (0..n)
+        .filter(steady)
+        .filter_map(|i| blur[i])
+        .min_by(f32::total_cmp)
+    {
         let limit = BLUR_DROP_PX.max(BLUR_DROP_RATIO * least);
         dropped = (0..n)
+            .filter(steady)
             .filter(|&i| blur[i].is_some_and(|b| b > limit))
             .collect();
         // Most blurred first: the least blurred of them are given back first.
         dropped.sort_by(|&a, &b| blur[b].unwrap().total_cmp(&blur[a].unwrap()));
-        dropped.truncate(n.saturating_sub(MIN_FRAMES.min(n)));
-        dropped.sort_unstable();
+        let left = n - stray.len();
+        dropped.truncate(left.saturating_sub(MIN_FRAMES.min(left)));
     }
+    dropped.extend(&stray);
+    dropped.sort_unstable();
     let kept: Vec<usize> = (0..n).filter(|i| !dropped.contains(i)).collect();
     let least = kept.iter().filter_map(|&i| blur[i]).min_by(f32::total_cmp);
     let candidates: Vec<usize> = match least {
@@ -333,10 +353,36 @@ pub fn select_reference(scores: &[f32], blur: &[Option<f32>]) -> (usize, Vec<usi
     (r, dropped)
 }
 
+/// Frames whose light (exposure × ISO) is more than [`STRAY_LIGHT_RATIO`] from the burst's median:
+/// not taken with the burst's settings (#102). Frames without one are never stray.
+fn stray_frames(light: &[Option<f32>]) -> Vec<usize> {
+    let mut known: Vec<f32> = light
+        .iter()
+        .flatten()
+        .copied()
+        .filter(|&l| l > 0.0)
+        .collect();
+    if known.is_empty() {
+        return Vec::new();
+    }
+    known.sort_by(f32::total_cmp);
+    let median = known[known.len() / 2];
+    (0..light.len())
+        .filter(|&i| {
+            light[i].is_some_and(|l| l > 0.0 && (l / median).max(median / l) > STRAY_LIGHT_RATIO)
+        })
+        .collect()
+}
+
 /// How many of `frames` had optical stabilisation on; `None` if no frame says.
 fn ois_frames<'a>(frames: impl IntoIterator<Item = &'a RawFrame>) -> Option<u8> {
     let modes: Vec<_> = frames.into_iter().filter_map(|f| f.ois_on).collect();
     (!modes.is_empty()).then(|| modes.iter().filter(|&&on| on).count().min(u8::MAX as usize) as u8)
+}
+
+/// Exposure (s) × ISO of a frame, when it has them: what [`select_reference`] compares.
+fn light(frame: &RawFrame) -> Option<f32> {
+    exposure(frame).map(|(s, iso)| s * iso as f32)
 }
 
 /// (seconds, ISO) of a frame, when it has them.
@@ -463,7 +509,8 @@ pub fn develop_sharpest(
         .map(|f| calotype_align::sharpness(&f.luma_half(), floor))
         .collect();
     let blur: Vec<Option<f32>> = burst.iter().map(|f| f.predicted_blur_px).collect();
-    let (r, _) = select_reference(&scores, &blur);
+    let light: Vec<Option<f32>> = burst.iter().map(light).collect();
+    let (r, _) = select_reference(&scores, &blur, &light);
     let chosen_ms = started.elapsed().as_secs_f64() * 1e3;
     let mut dev = develop(std::slice::from_ref(&burst[r]), aux, settings)?;
     let best = scores.iter().copied().fold(f32::MIN_POSITIVE, f32::max);
@@ -557,7 +604,8 @@ pub fn develop_late(
                     .map(|l| calotype_align::sharpness(l, floor))
                     .collect();
                 let blur: Vec<Option<f32>> = burst.iter().map(|f| f.predicted_blur_px).collect();
-                let (r, dropped) = select_reference(&scores, &blur);
+                let light: Vec<Option<f32>> = burst.iter().map(light).collect();
+                let (r, dropped) = select_reference(&scores, &blur, &light);
                 let noise = burst[r]
                     .noise
                     .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
@@ -585,6 +633,7 @@ pub fn develop_late(
                         "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
                         "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
                         "dropped_frames": dropped,
+                        "stray_rule": format!("exposure × ISO more than {STRAY_LIGHT_RATIO}× from the burst's median: left out"),
                         "blur_drop_rule": format!("predicted blur above {BLUR_DROP_PX} px and above {BLUR_DROP_RATIO} × the least blurred frame's (measured on the Redmi, docs/tests/gyro-blur.md)"),
                         "predicted_shadow_noise_one_frame": predicted,
                         "frames_used": n,
@@ -1483,9 +1532,40 @@ mod tests {
         );
     }
 
+    /// #102: one burst on the Redmi had a 10 ms ISO 100 frame among 113 ms ISO 3220 ones. Its
+    /// short exposure made it the least blurred, so it became the reference and the photo was one
+    /// dark frame lifted 16×. A frame far from the burst's light (exposure × ISO) is not the burst's.
+    #[test]
+    fn a_frame_far_from_the_bursts_exposure_is_left_out() {
+        let blur = [
+            Some(18.0),
+            Some(1.1),
+            Some(16.0),
+            Some(9.0),
+            Some(10.7),
+            Some(11.7),
+        ];
+        let burst = 0.113 * 3220.0;
+        let light = [
+            Some(burst),
+            Some(0.010 * 100.0),
+            Some(burst),
+            Some(burst),
+            Some(burst * 1.1),
+            Some(burst),
+        ];
+        let (r, dropped) = select_reference(&[0.7, 0.0, 0.6, 0.9, 1.0, 0.6], &blur, &light);
+        // Without frame 1 the least is 9 px: candidates up to 11.75 px (3, 4, 5); 4 scores highest.
+        assert_eq!(r, 4);
+        assert!(dropped.contains(&1), "stray frame dropped: {dropped:?}");
+    }
+
     #[test]
     fn without_gyro_the_sharpest_frame_is_the_reference() {
-        assert_eq!(select_reference(&[1.0, 3.0, 2.0], &[None; 3]), (1, vec![]));
+        assert_eq!(
+            select_reference(&[1.0, 3.0, 2.0], &[None; 3], &[None; 12][..3]),
+            (1, vec![])
+        );
     }
 
     /// #100: the least blurred frames are the candidates, gradient energy picks among them, and
@@ -1496,7 +1576,10 @@ mod tests {
         let blur = [Some(1.0), Some(20.0), Some(1.2), Some(0.9), Some(30.0)];
         // Least 0.9 → candidates up to 0.9 × 1.25 + 0.5 = 1.625: frames 0, 2, 3; frame 2 scores
         // highest. Least 0.9 → limit max(12, 1.8) = 12 px: frames 1 and 4 go.
-        assert_eq!(select_reference(&scores, &blur), (2, vec![1, 4]));
+        assert_eq!(
+            select_reference(&scores, &blur, &[None; 12][..blur.len()]),
+            (2, vec![1, 4])
+        );
     }
 
     /// #122: a dim handheld selfie (80 ms, no OIS) whose hand shook through half the burst. The
@@ -1508,7 +1591,7 @@ mod tests {
             8.254, 5.79, 31.716, 11.277, 18.27, 24.17, 10.39, 8.25, 12.538, 7.951, 13.471, 30.925,
         ]
         .map(Some);
-        let (r, dropped) = select_reference(&[1.0; 12], &blur);
+        let (r, dropped) = select_reference(&[1.0; 12], &blur, &[None; 12][..blur.len()]);
         assert_eq!(r, 1);
         assert_eq!(dropped, vec![2, 4, 5, 8, 10, 11]);
     }
@@ -1516,7 +1599,7 @@ mod tests {
     #[test]
     fn a_burst_that_shook_throughout_keeps_its_frames() {
         let blur = [Some(20.0), Some(30.0), Some(35.0), Some(38.0)];
-        let (r, dropped) = select_reference(&[1.0; 4], &blur);
+        let (r, dropped) = select_reference(&[1.0; 4], &blur, &[None; 12][..blur.len()]);
         assert_eq!((r, dropped), (0, vec![]));
     }
 
@@ -1524,17 +1607,26 @@ mod tests {
     fn never_fewer_than_the_minimum_frames_stay() {
         // Limit 12 px: frame 2 is clearly blurred, but dropping it would leave 2.
         let three = [Some(0.5), Some(1.0), Some(30.0)];
-        assert_eq!(select_reference(&[2.0, 1.0, 1.0], &three), (0, vec![]));
+        assert_eq!(
+            select_reference(&[2.0, 1.0, 1.0], &three, &[None; 12][..three.len()]),
+            (0, vec![])
+        );
         // With a fourth frame it can go.
         let four = [Some(0.5), Some(1.0), Some(30.0), Some(0.8)];
-        assert_eq!(select_reference(&[1.0; 4], &four).1, vec![2]);
+        assert_eq!(
+            select_reference(&[1.0; 4], &four, &[None; 12][..four.len()]).1,
+            vec![2]
+        );
     }
 
     #[test]
     fn frames_without_a_prediction_are_kept_but_not_preferred() {
         let scores = [9.0, 1.0, 1.0, 2.0];
         let blur = [None, Some(1.0), Some(40.0), Some(1.1)];
-        assert_eq!(select_reference(&scores, &blur), (3, vec![2]));
+        assert_eq!(
+            select_reference(&scores, &blur, &[None; 12][..blur.len()]),
+            (3, vec![2])
+        );
     }
 
     /// The record lists each frame's predicted blur and sharpness, the dropped frames, and which
