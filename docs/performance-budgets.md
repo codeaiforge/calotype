@@ -459,3 +459,16 @@ the background after an install). The phone had been charging and shooting for h
 - The release build is not slower than the benchmark build; cold start was over 600 ms for both in
   this session (warm phone, charging), against 571 ms for the benchmark build earlier. Re-measure on
   a cool phone before the v1.0.0 gate (#107).
+
+## Dim selfie after the #122 fixes (2026-12-15)
+
+Debug build 822b0c7, front camera (5 MP, no OIS), lamp-lit room: 12 × 80 ms frames at ISO 2530,
+scene brightness 0.05, all 12 merged (the steadiest frame's predicted blur was 3.4 px and none went past 12 px).
+
+| Step | Time |
+|---|---|
+| Align (CPU; GPU merge overlapped, 249 ms) | 698 ms |
+| Cold-site fix (new) | 75 ms (9,210 sites fixed) |
+| Chroma denoise (new) | 120 ms |
+| Sharpen (with the darkening cap) | 42 ms |
+| **Develop total, models included** | **1.74 s**: budget ≤ 4.5 s, met |
