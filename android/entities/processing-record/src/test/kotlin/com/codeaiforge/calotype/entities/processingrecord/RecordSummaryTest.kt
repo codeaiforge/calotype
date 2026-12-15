@@ -88,6 +88,24 @@ class RecordSummaryTest {
     }
 
     @Test
+    fun readsPortraitStep() {
+        assertNull(RecordSummary.parse(record)!!.portraitFLook)
+        assertNull(RecordSummary.parse(record)!!.portraitApplied)
+        fun withStep(params: String): String {
+            val step = org.json.JSONObject("""{"name":"portrait","duration_ms":5.0,"params":$params}""")
+            return org.json.JSONObject(record).apply { getJSONArray("steps").put(step) }.toString()
+        }
+        val applied = RecordSummary.parse(withStep("""{"applied":true,"f_look":2.8,"coverage":0.2}"""))!!
+        assertEquals(2.8f, applied.portraitFLook)
+        assertEquals(true, applied.portraitApplied)
+        assertNull(applied.portraitReason)
+        val none = RecordSummary.parse(withStep("""{"applied":false,"reason":"no person found","f_look":2.8}"""))!!
+        assertEquals(false, none.portraitApplied)
+        assertEquals("no person found", none.portraitReason)
+        assertEquals(2.8f, none.portraitFLook)
+    }
+
+    @Test
     fun anything_else_is_not_a_record() {
         assertNull(RecordSummary.parse("{}"))
         assertNull(RecordSummary.parse("not json"))

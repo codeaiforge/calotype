@@ -16,7 +16,10 @@ enum class CaptureMode(val id: String) {
     Assist("assist"),
 
     /** Night (M12): long frames, handheld or on a tripod. */
-    Night("night");
+    Night("night"),
+
+    /** Portrait (#78): the background blurred around people; the record names the f-look. */
+    Portrait("portrait");
 
     companion object {
         private const val KEY = "capture_mode"

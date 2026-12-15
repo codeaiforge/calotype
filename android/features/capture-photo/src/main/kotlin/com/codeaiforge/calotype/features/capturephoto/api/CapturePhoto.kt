@@ -32,6 +32,7 @@ import com.codeaiforge.calotype.features.capturephoto.lib.developOrKeepOne
 import com.codeaiforge.calotype.features.capturephoto.lib.exposureLine
 import com.codeaiforge.calotype.features.capturephoto.lib.holdStill
 import com.codeaiforge.calotype.features.capturephoto.lib.measured
+import com.codeaiforge.calotype.features.capturephoto.lib.noPersonFound
 import com.codeaiforge.calotype.features.capturephoto.lib.planExposure
 import com.codeaiforge.calotype.features.capturephoto.lib.withPlace
 import com.codeaiforge.calotype.shared.c2pa.ContentCredentials
@@ -134,7 +135,14 @@ sealed interface CaptureStatus {
         val developing: Boolean get() = step == DEVELOPING
     }
 
-    data class Saved(val photo: Photo, val uri: Uri, val framesMerged: Int, val developMs: Long) : CaptureStatus
+    data class Saved(
+        val photo: Photo,
+        val uri: Uri,
+        val framesMerged: Int,
+        val developMs: Long,
+        /** A Portrait shot found nobody to blur around (#78): saved without blur. */
+        val noPerson: Boolean = false
+    ) : CaptureStatus
 
     data class Failed(val reason: String) : CaptureStatus
 
@@ -228,14 +236,15 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
      * Takes the frames; false if the ring was empty or the shot has to wait for memory (ADR-0031).
      * Cheap enough for the 150 ms budget. In dim light with a steady hand the frames are taken
      * after the press instead (#97): this returns at once and the status says "Hold still".
+     * [portrait] is the f-number of the portrait look (#78), given in Portrait mode.
      */
-    fun capture(): Boolean {
+    fun capture(portrait: Float? = null): Boolean {
         if (holding || !gate.fits(pending.get())) return false
         // The arc at the press, to sort bursts by it (docs/tests/steadiness.md).
         if (debug) Log.i(EXPOSURE_TAG, "press: steadiness=${camera.steadiness()}")
         val start = SystemClock.elapsedRealtimeNanos()
         val plan = planExposure(camera, exposureAfterPress(appContext))
-        if (plan?.afterPress != true) return take(camera.takeFrames(frameCap(appContext)), plan, start)
+        if (plan?.afterPress != true) return take(camera.takeFrames(frameCap(appContext)), plan, start, portrait = portrait)
         // Dim and steady (#97): the planned frames after the press, "Hold still" meanwhile, then
         // developed as usual (the same merge fallback, #83).
         holding = true
@@ -248,7 +257,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                     take = { camera.takeManual(plan.exposureNs.toLong(), plan.iso.toInt(), plan.frames.toInt(), ms + HOLD_SLACK_MS) },
                     resumeRaw = camera::resumeRaw,
                     failed = { mutableStatus.value = CaptureStatus.Failed("Could not take the photo. Try again.") },
-                    taken = { take(it, plan, start) }
+                    taken = { take(it, plan, start, portrait = portrait) }
                 )
             } finally {
                 holding = false
@@ -298,7 +307,13 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         return kept
     }
 
-    private fun take(taken: TakenFrames, plan: BurstExposurePlan?, start: Long, mode: CaptureMode = this.mode): Boolean {
+    private fun take(
+        taken: TakenFrames,
+        plan: BurstExposurePlan?,
+        start: Long,
+        mode: CaptureMode = this.mode,
+        portrait: Float? = null
+    ): Boolean {
         if (taken.count == 0) {
             Log.w(TAG, "capture: no frames in the ring")
             camera.resumeRaw()
@@ -328,7 +343,7 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         // The latest place already known, if fresh: never waits for one.
         val place = places.fixAt(SystemClock.elapsedRealtimeNanos())
         // The zoom shown and the shape chosen when the shutter was pressed (#71, #73), and the exposure (#97).
-        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure, mode)
+        val framing = Framing(camera.cropZoom.value, photoAspect(appContext).core(), exposure, mode, portrait)
         worker.launch { process(taken, shutterAt, place, framing) }
         return true
     }
@@ -374,7 +389,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
                 report(result.recordJson, copiedAt - t0, t2 - t1, result.coreMs, saveMs, result.width, result.height, peakHeap)
                 if (debug) Log.i(BLUR_TAG, blurLine(photo.name, JSONObject(result.recordJson), beforeShutterMs))
                 pending.decrementAndGet()
-                mutableStatus.value = CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1)
+                val noPerson = noPersonFound(RecordSummary.parse(result.recordJson))
+                mutableStatus.value =
+                    CaptureStatus.Saved(photo, uri, JSONObject(result.recordJson).getInt("frames_merged"), t2 - t1, noPerson)
                 if (!keptOne) saveBefore(frames, photo, result.recordJson, rotation, framing)
                 keepBurst(frames, photo, rotation, JSONObject(result.recordJson))
             }
@@ -403,7 +420,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
         framing: Framing,
         thermal: ThermalReading
     ): DevelopResult = developOrKeepOne(
-        develop = { frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal, framing.exposure, hardwareJpeg) },
+        develop = {
+            frames.develop(rotation, ml, lens, framing.zoom, framing.aspect, thermal, framing.exposure, hardwareJpeg, framing.portrait)
+        },
         fallback = { reason ->
             frames.developFallback(reason, rotation, lens, framing.zoom, framing.aspect, thermal, framing.exposure, hardwareJpeg)
         },
@@ -552,9 +571,16 @@ private fun MlSource.onAsked(asked: () -> Unit) = object : MlSource {
 
 /**
  * The viewfinder zoom (crop step) and chosen shape (aspect_crop step) at the shutter, and the
- * frames' exposure plan for the record (#97), and the mode the record names (Night's own, #76).
+ * frames' exposure plan for the record (#97), the mode the record names (Night's own, #76) and
+ * the portrait look's f-number (#78).
  */
-private class Framing(val zoom: Float, val aspect: CoreAspect, val exposure: BurstExposurePlan? = null, val mode: CaptureMode)
+private class Framing(
+    val zoom: Float,
+    val aspect: CoreAspect,
+    val exposure: BurstExposurePlan? = null,
+    val mode: CaptureMode,
+    val portrait: Float? = null
+)
 
 /** The shape for the core's develop (its aspect_crop step). */
 internal fun PhotoAspect.core() = CoreAspect(long.toUInt(), short.toUInt())

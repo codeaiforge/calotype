@@ -34,4 +34,10 @@ class CaptureModeTest {
         assertEquals(CaptureMode.Night, CaptureMode.of("""{"capture_mode":"night"}"""))
         assertEquals(CaptureMode.Night, CaptureMode.of(CaptureMode.Night.writeInto(record)))
     }
+
+    @Test
+    fun portraitModeRoundTrips() {
+        assertEquals(CaptureMode.Portrait, CaptureMode.of(CaptureMode.Portrait.writeInto(record)))
+        assertEquals(CaptureMode.Portrait, CaptureMode.of("""{"capture_mode":"portrait"}"""))
+    }
 }

@@ -28,6 +28,9 @@ import uniffi.calotype_ffi.PhotoAspect as CoreAspect
 
 private const val TAG = "CalotypeRedevelop"
 
+/** The portrait look a photo was taken with (#78), from its record; null for every other photo. */
+internal fun portraitLookOf(record: RecordSummary?): Float? = record?.portraitFLook
+
 sealed interface JobStatus {
     data object Waiting : JobStatus
 
@@ -103,7 +106,8 @@ class Redevelop private constructor(context: Context) {
                             },
                             zoom,
                             aspect,
-                            thermal
+                            thermal,
+                            portrait = portraitLookOf(oldRecord?.let(RecordSummary::parse))
                         )
                     }
                 }

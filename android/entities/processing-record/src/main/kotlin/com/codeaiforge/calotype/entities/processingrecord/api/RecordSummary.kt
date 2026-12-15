@@ -31,7 +31,13 @@ data class RecordSummary(
      * Why the frames could not be combined ("merge_fallback" step, #83): the photo is the
      * sharpest single frame. Null when the burst was developed together.
      */
-    val mergeFailed: String? = null
+    val mergeFailed: String? = null,
+    /** The f-number of the portrait look ("portrait" step, #78); null when none was asked for. */
+    val portraitFLook: Float? = null,
+    /** Whether the blur was applied; null when the record has no portrait step. */
+    val portraitApplied: Boolean? = null,
+    /** Why it was not applied ("no person found", "no person mask"); null when applied. */
+    val portraitReason: String? = null
 ) {
     /** [strongBox]: the signing key lives in a dedicated security chip. */
     data class Credentials(val strongBox: Boolean)
@@ -55,7 +61,10 @@ data class RecordSummary(
                 referenceIndex = (params("reference_selection") ?: params("merge_fallback"))?.optInt("reference_index") ?: 0,
                 credentials = o.optJSONObject("content_credentials")?.let { Credentials(it.getBoolean("strong_box")) },
                 cropZoom = params("crop")?.optDouble("zoom", 1.0)?.toFloat() ?: 1f,
-                mergeFailed = params("merge_fallback")?.optString("reason")
+                mergeFailed = params("merge_fallback")?.optString("reason"),
+                portraitFLook = params("portrait")?.takeIf { it.has("f_look") }?.getDouble("f_look")?.toFloat(),
+                portraitApplied = params("portrait")?.takeIf { it.has("applied") }?.getBoolean("applied"),
+                portraitReason = params("portrait")?.optString("reason")?.takeIf { it.isNotEmpty() }
             )
         }.getOrNull()
     }
