@@ -2,6 +2,7 @@
 package com.codeaiforge.calotype.shared.ml
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ModelsTest {
@@ -54,5 +55,26 @@ class ModelsTest {
         val e = listOf(-2f, -2f, 1f, 3f, -2f, -2f).map { kotlin.math.exp(it) }
         assertEquals((e[2] + e[3]) / e.sum(), skin[0], 1e-6f)
         assertEquals(1f / 3, skin[1], 1e-6f)
+    }
+
+    @Test
+    fun person_is_one_minus_the_background_share() {
+        // Pixel 0: background dominates. Pixel 1: clothes dominate.
+        val bg = listOf(4f, -2f, -2f, -2f, -2f, -2f)
+        val clothes = listOf(-2f, -2f, -2f, -2f, 4f, -2f)
+        val person = personProbability((bg + clothes).toFloatArray())
+        assertEquals(2, person.size)
+        val e = bg.map { kotlin.math.exp(it) }
+        assertEquals(1f - e[0] / e.sum(), person[0], 1e-6f)
+        assertTrue(person[0] < 0.05f)
+        assertTrue(person[1] > 0.95f)
+    }
+
+    @Test
+    fun skin_and_person_come_from_one_run() {
+        val logits = FloatArray(SEGMENTER_INPUT * SEGMENTER_INPUT * SEGMENTER_CLASSES)
+        val (skin, person) = masksFromLogits(logits)
+        assertEquals(SEGMENTER_INPUT * SEGMENTER_INPUT, skin.size)
+        assertEquals(SEGMENTER_INPUT * SEGMENTER_INPUT, person.size)
     }
 }

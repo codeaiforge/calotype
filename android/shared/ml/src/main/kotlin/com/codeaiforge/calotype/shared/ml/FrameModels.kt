@@ -85,6 +85,7 @@ object FrameModels {
             skinWidth = found.skinWidth.toUInt(),
             skinHeight = found.skinHeight.toUInt(),
             skin = found.skin.toList(),
+            person = found.person.toList(),
             faces = found.faces.map { FaceRect(it.x0, it.y0, it.x1, it.y1, it.score) },
             models = used.map { (card, accelerator) -> ModelInfo(card.name, card.version, recordedPurpose(card.purpose, accelerator)) }
         )

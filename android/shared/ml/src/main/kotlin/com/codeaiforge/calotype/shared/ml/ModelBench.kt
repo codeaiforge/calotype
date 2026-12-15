@@ -34,7 +34,7 @@ internal object ModelBench {
     fun run(context: Context, image: RgbImage) {
         Log.i(TAG, "bench on a ${image.width}x${image.height} preview, $WARM_RUNS warm runs per model and accelerator")
         ModelRuntime(context).use { runtime ->
-            val masks = measure(runtime, SEGMENTER_FILE) { segment(it, image) }
+            val masks = measure(runtime, SEGMENTER_FILE) { segment(it, image).first }
             compare(SEGMENTER_FILE, masks, "mask IoU") { gpu, other -> maskIou(gpu, other) }
 
             val faces = measure(runtime, DETECTOR_FILE) { detectFaces(it, image) }

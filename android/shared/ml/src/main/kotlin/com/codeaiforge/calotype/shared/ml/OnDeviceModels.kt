@@ -3,8 +3,8 @@ package com.codeaiforge.calotype.shared.ml
 
 import android.content.Context
 
-/** What the models found: a skin probability mask covering the whole image, and faces. */
-class Analysis(val skinWidth: Int, val skinHeight: Int, val skin: FloatArray, val faces: List<Face>)
+/** What the models found: skin and person probability masks covering the whole image, and faces. */
+class Analysis(val skinWidth: Int, val skinHeight: Int, val skin: FloatArray, val person: FloatArray, val faces: List<Face>)
 
 /** A model as its card in models/ names it, for the processing record. */
 data class ModelCard(val name: String, val version: String, val purpose: String)
@@ -13,9 +13,9 @@ internal const val SEGMENTER_FILE = "selfie_multiclass_256x256.tflite"
 internal const val DETECTOR_FILE = "blaze_face_short_range.tflite"
 internal const val SEGMENTER_INPUT = 256
 
-/** The segmenter's skin mask for [image], [SEGMENTER_INPUT]² (stretched, not letterboxed). */
-internal fun segment(model: LoadedModel, image: RgbImage): FloatArray =
-    skinProbability(model.run(toTensor(image, SEGMENTER_INPUT, letterbox = false).first)[0].readFloat())
+/** The segmenter's skin and person masks for [image], [SEGMENTER_INPUT]² (stretched, not letterboxed). */
+internal fun segment(model: LoadedModel, image: RgbImage): Pair<FloatArray, FloatArray> =
+    masksFromLogits(model.run(toTensor(image, SEGMENTER_INPUT, letterbox = false).first)[0].readFloat())
 
 /** The faces BlazeFace finds in [image]. */
 internal fun detectFaces(model: LoadedModel, image: RgbImage): List<Face> {
@@ -39,8 +39,10 @@ class OnDeviceModels(context: Context) : AutoCloseable {
     /** The models' cards with where each one runs, for the processing record. */
     val used: List<Pair<ModelCard, ModelAccelerator>> = cards.zip(listOf(segmenter.accelerator, detector.accelerator))
 
-    fun analyse(image: RgbImage): Analysis =
-        Analysis(SEGMENTER_INPUT, SEGMENTER_INPUT, segment(segmenter, image), detectFaces(detector, image))
+    fun analyse(image: RgbImage): Analysis {
+        val (skin, person) = segment(segmenter, image)
+        return Analysis(SEGMENTER_INPUT, SEGMENTER_INPUT, skin, person, detectFaces(detector, image))
+    }
 
     override fun close() {
         segmenter.close()
