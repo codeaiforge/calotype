@@ -935,6 +935,7 @@ pub fn develop_late(
                     "mask": segmenter,
                     "f_look": (f64::from(look.f_number) * 10.0).round() / 10.0,
                     "refine": "guided filter on luma",
+                    "edge": [calotype_finish::portrait::EDGE.0, calotype_finish::portrait::EDGE.1],
                     "subject_unchanged_above": calotype_finish::portrait::SUBJECT_KEEP,
                     "applied": applied,
                     "rule": rule,

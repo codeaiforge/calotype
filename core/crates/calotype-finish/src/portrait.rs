@@ -23,6 +23,10 @@ const GUIDE_RADIUS: usize = 8;
 /// Regularisation of the guided filter (luma 0..1, squared): flat areas keep the mask's shape,
 /// edges above about 3 % of the range pull it.
 const GUIDE_EPS: f32 = 1e-3;
+/// The refined mask's soft band is narrowed to these shares: at or below the first a pixel is
+/// background (fully blurred), at or above the second it is person (kept whole). A wide soft band
+/// mixed the person's edge with the blurred background, a pale fringe along shoulders (#78).
+pub const EDGE: (f32, f32) = (0.3, 0.6);
 /// Mask share a pixel needs to count as person when measuring coverage.
 const PERSON_THRESHOLD: f32 = 0.5;
 
@@ -70,7 +74,9 @@ pub fn prepare(img: &RgbF32Image, colour: &Colour, person: &Plane<f32>, f_number
 
     let work = downsample(img, ww, wh, colour);
     let guide = Plane::from_vec(ww, wh, work.data.iter().map(|&p| luma(p)).collect());
-    let mask = guided(&guide, &raw);
+    let mut mask = guided(&guide, &raw);
+    // ponytail: a fixed ramp; a per-pixel band from the segmenter's confidence if fringes persist.
+    mask.data.iter_mut().for_each(|m| *m = edge(*m));
     let radius = radius_px(long, f_number);
     let blurred = disc_blur(&work, &mask, radius / f);
     Prepared::Applied(Layer {
@@ -79,6 +85,12 @@ pub fn prepare(img: &RgbF32Image, colour: &Colour, person: &Plane<f32>, f_number
         radius_px: radius,
         coverage,
     })
+}
+
+/// Smoothstep over [`EDGE`]: 0 at or below its first share, 1 at or above its second.
+fn edge(m: f32) -> f32 {
+    let t = ((m - EDGE.0) / (EDGE.1 - EDGE.0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
 }
 
 /// The mask resampled (bilinear) to `w` × `h`, clamped to 0..=1.
@@ -228,6 +240,26 @@ mod tests {
             Prepared::Applied(l) => l,
             Prepared::NoPerson { coverage } => panic!("no person, coverage {coverage}"),
         }
+    }
+
+    /// A person pixel the segmenter is fairly sure of (0.65) must stay fully sharp, not be mixed
+    /// with the blurred background: that mix is the pale fringe along a shoulder (#78, phone).
+    #[test]
+    fn likely_person_is_kept_whole_and_likely_background_fully_blurred() {
+        let (w, h) = (400, 300);
+        let img = grey(w, h, 0.5);
+        let mut m = Plane::new(w, h, 0.0f32);
+        for y in 0..h {
+            for x in 0..w / 2 {
+                m.set(x, y, 0.65);
+            }
+            for x in w / 2..w * 3 / 4 {
+                m.set(x, y, 0.25);
+            }
+        }
+        let l = applied(prepare(&img, &colour(), &m, 2.0));
+        assert_eq!(l.mask.get(20, 150), 1.0);
+        assert_eq!(l.mask.get(290, 150), 0.0);
     }
 
     #[test]
