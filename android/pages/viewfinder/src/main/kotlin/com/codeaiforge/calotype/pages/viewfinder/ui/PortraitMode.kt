@@ -49,7 +49,8 @@ internal fun PortraitBlur.shotF(portrait: Boolean): Float? = fNumber.takeIf { po
 /** The banner under the overlay chips while Portrait is chosen; TalkBack hears it when it appears. */
 @Composable
 internal fun PortraitBannerSlot(mode: ViewfinderMode) {
-    if (mode.isPortrait) PortraitBanner(Modifier.padding(top = 8.dp))
+    // Below the self-timer chip (14 dp + 28 dp from the top), so the two never overlap.
+    if (mode.isPortrait) PortraitBanner(Modifier.padding(top = 50.dp))
 }
 
 /**
