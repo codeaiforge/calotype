@@ -933,7 +933,7 @@ pub fn develop_late(
                 json!({
                     "what": "background-only disc blur of the picture, blended by the refined person mask",
                     "mask": segmenter,
-                    "f_look": look.f_number,
+                    "f_look": (f64::from(look.f_number) * 10.0).round() / 10.0,
                     "refine": "guided filter on luma",
                     "subject_unchanged_above": calotype_finish::portrait::SUBJECT_KEEP,
                     "applied": applied,
@@ -1948,7 +1948,7 @@ mod tests {
         let d = develop(&[textured()], &aux, &portrait_settings(0)).unwrap();
         let p = &step(&d, "portrait").params;
         assert_eq!(p["applied"], Value::Bool(true));
-        assert_eq!(p["f_look"].as_f64(), Some(f64::from(2.8f32)));
+        assert_eq!(p["f_look"].as_f64(), Some(2.8));
         assert_eq!(p["subject_unchanged_above"].as_f64(), Some(0.98f32 as f64));
         assert!(p["coverage"].as_f64().unwrap() > 0.99);
         assert!(p["radius_px"].as_f64().unwrap() > 0.0);
@@ -1993,10 +1993,11 @@ mod tests {
         assert_eq!(d.image, photo.image);
     }
 
-    /// The upright left third is person; after the develop's rotation those pixels (88 px clear of the
-    /// boundary, which the look's and the denoise's windows reach across) are the Photo's own, and
-    /// the background is blurred. The frame is big enough, and the boundary a clear step in level, with texture on both sides, enough, for
-    /// the refined mask to hold it.
+    /// The upright left third is person. After the develop's rotation, the pixels well clear of
+    /// the boundary (88 px; the look's and the denoise's windows reach across it) are the
+    /// Photo's own, and the background is blurred. The frame is large, with a clear step in level
+    /// at the boundary and texture on both sides, so the refined mask holds the boundary and a
+    /// wrongly turned mask shows.
     #[test]
     fn portrait_mask_follows_rotation() {
         const W: usize = 512;
