@@ -149,8 +149,10 @@ fn guided(guide: &Plane<f32>, p: &Plane<f32>) -> Plane<f32> {
     Plane::from_vec(guide.width, guide.height, data)
 }
 
-/// Disc blur of `img` by `radius` pixels, each pixel weighted `1 − mask` so the person adds
-/// nothing to it: `sum(w·c) / sum(w)`. Where nothing but person is in reach, the sharp pixel stays.
+/// Disc blur of `img` by `radius` pixels: `sum(w·c) / sum(w)`, with weight `w = (1 − 2·mask)`
+/// clamped to 0..=1. Only pixels that are confidently background count; uncertain edge pixels
+/// (mask 0.5 and up) are left out so the person's colour cannot leak into the blur.
+/// Where nothing but person is in reach, the sharp pixel stays.
 /// Each row of the disc is one lookup in a running sum along the row.
 fn disc_blur(img: &RgbF32Image, mask: &Plane<f32>, radius: f32) -> RgbF32Image {
     let (w, h) = (img.width, img.height);
@@ -160,7 +162,7 @@ fn disc_blur(img: &RgbF32Image, mask: &Plane<f32>, radius: f32) -> RgbF32Image {
     let mut sums = vec![[0.0f64; 4]; (w + 1) * h];
     sums.par_chunks_mut(w + 1).enumerate().for_each(|(y, row)| {
         for x in 0..w {
-            let wt = (1.0 - mask.get(x, y)) as f64;
+            let wt = (1.0 - 2.0 * mask.get(x, y)).clamp(0.0, 1.0) as f64;
             let c = img.get(x, y);
             let prev = row[x];
             row[x + 1] = [
@@ -249,7 +251,7 @@ mod tests {
     #[test]
     fn background_blur_does_not_take_person_colour() {
         let (w, h) = (400, 300);
-        let mut img = grey(w, h, 0.8);
+        let mut img = grey(w, h, 0.4);
         let mut m = Plane::new(w, h, 0.0f32);
         for y in 0..h {
             for x in 0..w / 2 {
