@@ -7,8 +7,40 @@ milestone (M1 → 0.1.0 … M10 → 0.10.0).
 
 ## [Unreleased]
 
+## [0.11.0] — 2026-12-15
+
+The viewfinder (milestone M11): focus and exposure by touch, zoom, a self-timer, photo options, a
+steadiness ring and the volume keys as shutter; longer frames when the hand is steady, a Night
+mode, Ultra HDR photos, and dim indoor photos and selfies that look natural.
+
+### Added
+
+- **Focus and exposure** (#70): tap to focus, hold for an AE/AF lock, slide beside the box for
+  brighter or darker; TalkBack gets the same as actions.
+- **Zoom** (#71): pinch or drag the ruler; past 1× the photo is an honest crop of the merge, and
+  the record says so.
+- **Self-timer and photo options** (#72, #73): 3 s or 10 s, cancelled by the shutter; aspect
+  ratio cropped in develop; the resolution shown is the one you get.
+- **Steadiness ring and volume-key shutter** (#102): the amber ring around the shutter fills while
+  the phone is steady; either volume key takes the photo.
+- **Longer frames when steady** (#97, ADR-0035): in dim light, a steady hand gets up to 167 ms
+  frames taken after the press, for less noise; a moving one keeps the frames from before it.
+- **Night mode** (#76): on a tripod or a steady surface, a longer burst after a short settle,
+  with a countdown and a Stop that keeps the frames taken. Phone measurements are still under way.
+- **Ultra HDR** (#110): bright highlights keep their glow on HDR screens; other screens show the
+  same photo as before.
+- **Processing card and next shot** (#74, #93): the photo develops on screen while the next one
+  can already be taken when memory allows.
+- **Heat and storage alerts, camera in use, no RAW** (#84, #81, #82): plain messages instead of a
+  frozen camera.
+- **How Calotype works**, from Settings; a new launcher icon.
+
 ### Changed
 
+- **Sharper merges** (#100, #101): each frame's blur is predicted from the gyroscope, the least
+  blurred is the reference, and sharp tiles count for more than soft ones.
+- **Faster develop** (#108, #109, #111, #112): the models run on the fastest accelerator, the
+  develop asks the phone for performance and watches its heat, and align runs beside the merge.
 - **Dim indoor photos and selfies** (#122, ADR-0045): white balance is the camera's own, so
   lamp-lit rooms are no longer yellow-green; local contrast is halved in dim scenes, so faces are
   not carved; colour noise (purple and green blotches in skin) is cleaned in dim scenes, colour only;
