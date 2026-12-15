@@ -313,7 +313,7 @@ pub fn tone_curve(v: f32, gain: f32) -> f32 {
 /// White balance + colour matrix, tone curve and sRGB 16-bit encoding in one pass over the
 /// demosaiced image: no full-size intermediate images.
 pub fn finish_srgb16(img: &RgbF32Image, colour: &Colour, gain: f32) -> Rgb16Image {
-    finish_srgb16_local(img, colour, gain, None, None)
+    finish_srgb16_local(img, colour, gain, None, None, None)
 }
 
 /// [`finish_srgb16`] with a local exposure boost: `(weight, boost)` multiplies the gain by
@@ -325,8 +325,9 @@ pub fn finish_srgb16_local(
     gain: f32,
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
+    portrait: Option<&portrait::Layer>,
 ) -> Rgb16Image {
-    encode(img, colour, gain, boost, ltm, false, false).0
+    encode(img, colour, gain, boost, ltm, portrait, false, false).0
 }
 
 /// [`finish_srgb16_local`], also measuring [`look::small_luma`] of the result while each strip
@@ -338,8 +339,9 @@ pub fn finish_srgb16_measured(
     gain: f32,
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
+    portrait: Option<&portrait::Layer>,
 ) -> (Rgb16Image, Plane<f32>) {
-    let (out, small, _) = encode(img, colour, gain, boost, ltm, true, false);
+    let (out, small, _) = encode(img, colour, gain, boost, ltm, portrait, true, false);
     (out, small)
 }
 
@@ -352,16 +354,19 @@ pub fn finish_srgb16_hdr(
     gain: f32,
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
+    portrait: Option<&portrait::Layer>,
 ) -> (Rgb16Image, Plane<f32>, Plane<f32>) {
-    encode(img, colour, gain, boost, ltm, true, true)
+    encode(img, colour, gain, boost, ltm, portrait, true, true)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode(
     img: &RgbF32Image,
     colour: &Colour,
     gain: f32,
     boost: Option<(&Plane<f32>, f32)>,
     ltm: Option<&ltm::GainMap>,
+    portrait: Option<&portrait::Layer>,
     measure: bool,
     hdr: bool,
 ) -> (Rgb16Image, Plane<f32>, Plane<f32>) {
@@ -380,6 +385,23 @@ fn encode(
     };
     let boost_rows = boost.map(|(p, b)| (local::RowSampler::new(p.width, w, h), p, b));
     let ltm_rows = ltm.map(|m| (local::RowSampler::new(m.a.width, w, h), m));
+    // The portrait layer's mask and its blurred picture's channels, stretched over the image.
+    let portrait_rows = portrait.map(|l| {
+        let channel = |i: usize| {
+            Plane::from_vec(
+                l.blurred.width,
+                l.blurred.height,
+                l.blurred.data.iter().map(|p| p[i]).collect(),
+            )
+        };
+        let planes = [channel(0), channel(1), channel(2)];
+        (
+            local::RowSampler::new(l.mask.width, w, h),
+            local::RowSampler::new(l.blurred.width, w, h),
+            l,
+            planes,
+        )
+    });
     // `lum`, when given, gets each pixel's linear luminance before and after the tone curve.
     let encode_row = |y: usize, dst: &mut [[u16; 3]], src: &[[f32; 3]], lum: &mut [[f32; 2]]| {
         let (mut wr, mut ar, mut br) = (Vec::new(), Vec::new(), Vec::new());
@@ -389,6 +411,13 @@ fn encode(
         if let Some((s, m)) = &ltm_rows {
             s.row(&m.a, y, &mut ar);
             s.row(&m.b, y, &mut br);
+        }
+        let (mut mr, mut cr) = (Vec::new(), [Vec::new(), Vec::new(), Vec::new()]);
+        if let Some((ms, bs, l, planes)) = &portrait_rows {
+            ms.row(&l.mask, y, &mut mr);
+            for (plane, row) in planes.iter().zip(cr.iter_mut()) {
+                bs.row(plane, y, row);
+            }
         }
         // Each stage runs over a run of pixels before the next starts: the pixels of a run are
         // independent, so the core overlaps them (and vectorises the plain arithmetic) instead of
@@ -400,6 +429,18 @@ fn encode(
             let (cs, gs) = (&mut cs[..src.len()], &mut gs[..src.len()]);
             for (c, p) in cs.iter_mut().zip(src) {
                 *c = apply_clipped(colour, p);
+            }
+            // The background takes the blurred picture; the person (mask at least SUBJECT_KEEP)
+            // keeps the sharp one, bit for bit.
+            if let Some((ms, bs, _, _)) = &portrait_rows {
+                for (i, c) in cs.iter_mut().enumerate() {
+                    let m = ms.at(&mr, x0 + i);
+                    if m < portrait::SUBJECT_KEEP {
+                        for (v, row) in c.iter_mut().zip(&cr) {
+                            *v = m * *v + (1.0 - m) * bs.at(row, x0 + i);
+                        }
+                    }
+                }
             }
             match &boost_rows {
                 Some((s, _, b)) => {
@@ -648,5 +689,82 @@ mod tests {
         assert_eq!(srgb_encode(0.0), 0.0);
         assert!((srgb_encode(1.0) - 1.0).abs() < 1e-6);
         assert!((srgb_encode(0.18) - 0.4613).abs() < 1e-3);
+    }
+
+    fn synthetic() -> (RgbF32Image, Colour) {
+        let (w, h) = (64, 16);
+        let data = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                [x / 64.0, y / 16.0, ((x + y) % 7.0) / 7.0 * 1.3]
+            })
+            .collect();
+        let colour = Colour::new([0.6, 1.0, 0.8], &mat_inv(&SRGB_TO_XYZ).unwrap());
+        (Plane::from_vec(w, h, data), colour)
+    }
+
+    fn fnv(data: &[[u16; 3]]) -> u64 {
+        data.iter()
+            .flatten()
+            .fold(0xcbf2_9ce4_8422_2325u64, |h, &v| {
+                (h ^ u64::from(v)).wrapping_mul(0x0100_0000_01b3)
+            })
+    }
+
+    #[test]
+    fn portrait_none_is_bit_identical() {
+        // Hashes of the outputs before the portrait parameter existed.
+        let (img, colour) = synthetic();
+        let (m, _) = finish_srgb16_measured(&img, &colour, 1.7, None, None, None);
+        let (h, _, _) = finish_srgb16_hdr(&img, &colour, 1.7, None, None, None);
+        assert_eq!(fnv(&m.data), 0xff21_bcab_f343_2feb);
+        assert_eq!(fnv(&h.data), 0xff21_bcab_f343_2feb);
+    }
+
+    fn layer(mask_w: usize, mask: Vec<f32>) -> portrait::Layer {
+        portrait::Layer {
+            mask: Plane::from_vec(mask_w, mask.len() / mask_w, mask),
+            blurred: Plane::new(mask_w, 1, [0.2f32; 3]),
+            radius_px: 4.0,
+            coverage: 0.5,
+        }
+    }
+
+    #[test]
+    fn person_pixels_unchanged_where_mask_is_sure() {
+        let (img, colour) = synthetic();
+        let (w, h) = (img.width, img.height);
+        let mut l = layer(2, vec![1.0, 0.0, 1.0, 0.0]);
+        l.blurred = Plane::new(2, 2, [0.2f32; 3]);
+        let (plain, _) = finish_srgb16_measured(&img, &colour, 1.7, None, None, None);
+        let (out, _) = finish_srgb16_measured(&img, &colour, 1.7, None, None, Some(&l));
+        let row = |p: &Rgb16Image, y: usize, x: std::ops::Range<usize>| {
+            p.data[y * w + x.start..y * w + x.end].to_vec()
+        };
+        for y in 0..h {
+            assert_eq!(row(&out, y, 0..w / 4), row(&plain, y, 0..w / 4));
+            assert_ne!(row(&out, y, 3 * w / 4..w), row(&plain, y, 3 * w / 4..w));
+        }
+    }
+
+    #[test]
+    fn blend_samples_mask_over_a_wide_image() {
+        let (img, colour) = synthetic();
+        let w = img.width;
+        let mut mask = vec![0.0f32; 64];
+        for y in 0..8 {
+            mask[y * 8] = 1.0;
+        }
+        let mut l = layer(8, mask);
+        l.blurred = Plane::new(8, 8, [0.2f32; 3]);
+        let (plain, _) = finish_srgb16_measured(&img, &colour, 1.7, None, None, None);
+        let (out, _) = finish_srgb16_measured(&img, &colour, 1.7, None, None, Some(&l));
+        let changed: Vec<usize> = (0..w)
+            .filter(|&x| (0..img.height).any(|y| out.data[y * w + x] != plain.data[y * w + x]))
+            .collect();
+        assert_eq!(*changed.last().unwrap(), w - 1);
+        // The mask cell is 8 pixels wide and its value holds up to its centre, pixel 3.5.
+        assert!(changed[0] >= w / 16, "left cell stays: {changed:?}");
+        assert!(changed.len() >= w * 7 / 8, "{} columns", changed.len());
     }
 }

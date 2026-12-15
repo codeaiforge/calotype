@@ -117,8 +117,9 @@ mod tests {
     fn the_gain_map_leaves_the_photo_bit_for_bit_and_restores_the_highlights() {
         let (w, h) = (203, 37);
         let rgb = ramp(w, h);
-        let (img, small) = finish_srgb16_measured(&rgb, &neutral(), 2.0, None, None);
-        let (hdr_img, hdr_small, ratio) = finish_srgb16_hdr(&rgb, &neutral(), 2.0, None, None);
+        let (img, small) = finish_srgb16_measured(&rgb, &neutral(), 2.0, None, None, None);
+        let (hdr_img, hdr_small, ratio) =
+            finish_srgb16_hdr(&rgb, &neutral(), 2.0, None, None, None);
         assert_eq!(img, hdr_img, "the SDR photo does not change");
         assert_eq!(small, hdr_small);
         assert_eq!((ratio.width, ratio.height), (51, 10));
@@ -153,7 +154,7 @@ mod tests {
     #[test]
     fn a_photo_without_highlights_gets_no_gain_map() {
         let rgb = Plane::from_vec(16, 16, vec![[0.2f32; 3]; 256]);
-        let (_, _, ratio) = finish_srgb16_hdr(&rgb, &neutral(), 2.0, None, None);
+        let (_, _, ratio) = finish_srgb16_hdr(&rgb, &neutral(), 2.0, None, None, None);
         assert!(ratio.data.iter().all(|&v| v == 0.0));
         assert_eq!(quantize(&ratio), None);
     }

@@ -918,10 +918,16 @@ pub fn develop_late(
     let hdr = settings.hdr_gain_map;
     let (mut image, small_luma, ratio) = rec.step("encode", move || {
         let out = if hdr {
-            calotype_finish::finish_srgb16_hdr(&rgb, &colour, gain, local, ltm.as_ref())
+            calotype_finish::finish_srgb16_hdr(&rgb, &colour, gain, local, ltm.as_ref(), None)
         } else {
-            let (img, small) =
-                calotype_finish::finish_srgb16_measured(&rgb, &colour, gain, local, ltm.as_ref());
+            let (img, small) = calotype_finish::finish_srgb16_measured(
+                &rgb,
+                &colour,
+                gain,
+                local,
+                ltm.as_ref(),
+                None,
+            );
             (img, small, Plane::new(0, 0, 0.0))
         };
         (

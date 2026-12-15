@@ -344,9 +344,15 @@ mod tests {
         let boost = Plane::from_vec(7, 5, (0..35).map(|i| i as f32 / 35.0).collect());
         let ltm = crate::ltm::gain_map(&rgb, &colour, 2.0);
         let plain =
-            crate::finish_srgb16_local(&rgb, &colour, 2.0, Some((&boost, 1.5)), ltm.as_ref());
-        let (img, small) =
-            crate::finish_srgb16_measured(&rgb, &colour, 2.0, Some((&boost, 1.5)), ltm.as_ref());
+            crate::finish_srgb16_local(&rgb, &colour, 2.0, Some((&boost, 1.5)), ltm.as_ref(), None);
+        let (img, small) = crate::finish_srgb16_measured(
+            &rgb,
+            &colour,
+            2.0,
+            Some((&boost, 1.5)),
+            ltm.as_ref(),
+            None,
+        );
         assert_eq!(img, plain);
         assert_eq!(small, small_luma(&img));
 
