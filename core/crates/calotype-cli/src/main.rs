@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use calotype_pipeline::{Aspect, AuxInputs, PixelFormat, Pixels, Settings};
+use calotype_pipeline::{Aspect, AuxInputs, PixelFormat, Pixels, PortraitLook, Settings};
 use clap::{Parser, Subcommand};
 
 mod exposure;
@@ -35,6 +35,12 @@ enum Cmd {
         /// Crop the photo to this shape, longer side first: 4:3, 16:9 or 1:1 (aspect_crop step).
         #[arg(long, value_parser = parse_aspect)]
         aspect: Option<Aspect>,
+        /// Portrait look: blur the background as this f-number would (e.g. 2.8); needs --person-mask.
+        #[arg(long, requires = "person_mask")]
+        portrait: Option<f32>,
+        /// Person mask for --portrait: an image, white = person, upright, any size.
+        #[arg(long)]
+        person_mask: Option<PathBuf>,
     },
     /// What longer or shorter frames would give a real burst, and the exposure rule's choice
     /// (#97, docs/tests/burst-exposure.md).
@@ -98,7 +104,17 @@ fn main() -> Result<()> {
             record,
             zoom,
             aspect,
-        } => develop(&inputs, &output, record.as_deref(), zoom, aspect),
+            portrait,
+            person_mask,
+        } => develop(
+            &inputs,
+            &output,
+            record.as_deref(),
+            zoom,
+            aspect,
+            portrait,
+            person_mask.as_deref(),
+        ),
         Cmd::Exposure {
             inputs,
             motion,
@@ -121,7 +137,13 @@ fn develop(
     record: Option<&std::path::Path>,
     zoom: f32,
     aspect: Option<Aspect>,
+    portrait: Option<f32>,
+    person_mask: Option<&std::path::Path>,
 ) -> Result<()> {
+    let aux = AuxInputs {
+        person: person_mask.map(load_mask).transpose()?,
+        ..AuxInputs::default()
+    };
     let burst = inputs
         .iter()
         .map(|p| calotype_dng::read_dng(p).with_context(|| format!("reading {}", p.display())))
@@ -137,6 +159,7 @@ fn develop(
     let settings = Settings {
         crop_zoom: zoom,
         aspect,
+        portrait: portrait.map(|f_number| PortraitLook { f_number }),
         hdr_gain_map: is_jpeg,
         // A JPEG takes 8 bits, which the last finishing pass writes itself (#93); a PNG keeps 16.
         output: if is_jpeg {
@@ -146,7 +169,7 @@ fn develop(
         },
         ..Settings::default()
     };
-    let dev = calotype_pipeline::develop(&burst, &AuxInputs::default(), &settings)?;
+    let dev = calotype_pipeline::develop(&burst, &aux, &settings)?;
     write_image(&dev.image, output)?;
     // As on the phone (ADR-0034): the SDR JPEG as written, with the gain map added around it.
     if let Some(m) = &dev.gain_map {
@@ -206,6 +229,19 @@ fn write_image(img: &Pixels, path: &std::path::Path) -> Result<()> {
         _ => bail!("output must end in .jpg or .png"),
     }
     Ok(())
+}
+
+/// Loads a person mask: the image's luma / 255, so white is person.
+fn load_mask(path: &std::path::Path) -> Result<calotype_image::Plane<f32>> {
+    let img = image::open(path)
+        .with_context(|| format!("reading {}", path.display()))?
+        .to_luma8();
+    let data = img.pixels().map(|p| f32::from(p.0[0]) / 255.0).collect();
+    Ok(calotype_image::Plane::from_vec(
+        img.width() as usize,
+        img.height() as usize,
+        data,
+    ))
 }
 
 /// Loads an image as 0..=1 luma (Rec. 709 weights on the encoded values).
