@@ -383,13 +383,14 @@ pub fn select_reference(
         None => kept.clone(),
     };
     // Open eyes first (#129): among the candidates, else among the kept frames, else as before.
-    let open = |i: &usize| {
-        eyes_closed
-            .get(*i)
-            .copied()
-            .flatten()
-            .is_some_and(|c| c <= EYES_OPEN_MAX)
-    };
+    // Open means under the limit and near the most open kept frame, so a half blink loses.
+    let closed = |i: usize| eyes_closed.get(i).copied().flatten();
+    let most_open = kept
+        .iter()
+        .filter_map(|&i| closed(i))
+        .min_by(f32::total_cmp);
+    let limit = most_open.map_or(EYES_OPEN_MAX, |m| EYES_OPEN_MAX.min(m + EYES_OPEN_TIE));
+    let open = |i: &usize| closed(*i).is_some_and(|c| c <= limit);
     let open_candidates: Vec<usize> = candidates.iter().copied().filter(open).collect();
     let open_kept: Vec<usize> = kept.iter().copied().filter(open).collect();
     let pool = if !open_candidates.is_empty() {
@@ -409,6 +410,10 @@ pub fn select_reference(
 /// The face's eyes count as open at or below this eyes-closed score (the blendshapes' blink
 /// scores, the larger eye's; #129).
 pub const EYES_OPEN_MAX: f32 = 0.5;
+
+/// ...and within this of the most open kept frame: on the phone a half blink scored 0.49 next
+/// to 0.12 for the open frames, and looked shut in the photo (#129).
+pub const EYES_OPEN_TIE: f32 = 0.15;
 
 /// The part of `p` inside box `b` (x0, y0, x1, y1 as shares), at least 3 × 3 pixels.
 fn region_of(p: &Plane<f32>, b: [f32; 4]) -> Plane<f32> {
@@ -763,6 +768,7 @@ pub fn develop_late(
                         "sharpness": scores.iter().map(|&v| round(v / best)).collect::<Vec<_>>(),
                         "eyes_closed": eyes,
                         "eyes_open_max": EYES_OPEN_MAX,
+                        "eyes_open_tie": EYES_OPEN_TIE,
                         "sharpness_region": if region.is_some() { "face" } else { "frame" },
                         "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
                         "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
@@ -1896,6 +1902,12 @@ mod tests {
         let blur = [Some(1.0), Some(1.0), Some(4.0)];
         let shut = [Some(0.8), Some(0.9), Some(0.1)];
         assert_eq!(select_reference(&[3.0, 2.0, 1.0], &blur, &none, &shut).0, 2);
+        // Half shut (as on the phone: 0.49 sharpest, 0.12 nearly as sharp): the most open win.
+        let half = [Some(0.49), Some(0.12), Some(0.62)];
+        assert_eq!(
+            select_reference(&[1.0, 0.99, 0.9], &none, &none, &half).0,
+            1
+        );
         // Eyes closed in every frame, or not known: the sharpest, as before.
         let all = [Some(0.8); 3];
         assert_eq!(select_reference(&[1.0, 3.0, 2.0], &none, &none, &all).0, 1);

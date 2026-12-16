@@ -491,3 +491,18 @@ and `tone_local`. The blend itself is inside `encode`.
   fast guided filter), and the disc blur's running sums are f32.
 - Running the step alongside the tone steps slows `tone_local` by about 60 ms through contention,
   but saves about 120 ms against running it after them.
+
+## Selfie reference by eyes and face (#129, 2026-12-16)
+
+Debug build, front camera (5 MP), lamp-lit room, 11 frames, owner in frame. The face pass (face
+detector on frame 0, then the eye model on a crop of each frame) runs before alignment; develop
+waits for it at `reference_selection` ([ADR-0049](adr/0049-reference-by-eyes-and-face.md)).
+
+| Shot | Face pass (face / crops / eyes) | `reference_selection` | Develop |
+|---|---|---|---|
+| Normal | 1.66 s (0.39 / 0.30 / 0.97) | 1.57 s | 4.04 s |
+| Blink in frames 5–9 | 1.27 s (0.20 / 0.30 / 0.77) | 1.21 s | 3.32 s |
+
+- Budget ≤ 4.5 s: met, against 2.1–2.6 s before. The eye model is about 80 ms a frame.
+- The first shot after install, before the eye model was compiled at start, took 2.9 s for the
+  pass and 5.27 s to develop.

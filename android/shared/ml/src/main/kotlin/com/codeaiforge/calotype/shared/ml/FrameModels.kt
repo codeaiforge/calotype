@@ -41,13 +41,16 @@ object FrameModels {
      * use; null for a face the landmark model does not confirm.
      */
     fun expressions(context: Context, image: RgbImage, faces: List<Face>): List<Expression?> = synchronized(lock) {
-        val model = expressions ?: FaceExpressions(context.applicationContext).also { expressions = it }
-        faces.map { model.of(image, it) }
+        faces.map { expressionModel(context).of(image, it) }
     }
+
+    private fun expressionModel(context: Context) = expressions ?: FaceExpressions(context.applicationContext).also { expressions = it }
 
     /** Compiles the models ahead of the first photo; failures are logged and retried later. */
     fun warmUp(context: Context) = synchronized(lock) {
         runCatching { models(context) }.onFailure { Log.w(TAG, "model warm-up failed", it) }
+        // The eye model too: selfies need it before alignment (#129).
+        runCatching { expressionModel(context) }.onFailure { Log.w(TAG, "eye model warm-up failed", it) }
         Unit
     }
 
@@ -75,16 +78,19 @@ object FrameModels {
         val preview = frames.preview(PREVIEW_SIDE, rotation)
         val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
         val face = synchronized(lock) { mainFace(models(context).faces(image)) }
+        val found = SystemClock.elapsedRealtime()
         face?.let {
             val region = cropRegion(it)
             val inside = inCrop(it, region)
             val crops = frames.facePreviews(FaceRect(region.x0, region.y0, region.x1, region.y1, it.score), FACE_SIDE, rotation)
+            val cut = SystemClock.elapsedRealtime()
             val closed = crops.map { crop ->
                 val image = RgbImage(crop.width.toInt(), crop.height.toInt(), crop.rgb)
                 expressions(context, image, listOf(inside)).single()?.eyesClosed
             }
             val shown = closed.map { c -> c?.let { "%.2f".format(it) } }
-            Log.i(TAG, "eyes closed per frame $shown in ${SystemClock.elapsedRealtime() - start} ms")
+            val end = SystemClock.elapsedRealtime()
+            Log.i(TAG, "eyes closed per frame $shown in ${end - start} ms (face ${found - start}, crops ${cut - found}, eyes ${end - cut})")
             FrameFaceScores(FaceRect(it.x0, it.y0, it.x1, it.y1, it.score), closed)
         }
     } catch (

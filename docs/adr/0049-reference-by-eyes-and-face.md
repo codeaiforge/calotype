@@ -19,8 +19,10 @@ The models ran once, on a preview of frame 0, and develop waited for them only a
   models/face-expressions) on a 256 px crop of each frame, twice the face around its centre.
   `CopiedFrames.face_previews` cuts the crops from the copied RAW frames in parallel.
 - Develop asks for these scores when it chooses the reference (`MlSource.frame_faces`). Among
-  the frames the gyro keeps, those with eyes closed below `EYES_OPEN_MAX` (0.5) win; the
-  sharpest of them by gradient energy over the face box alone. Without a face or a score, the
+  the frames the gyro keeps, the open-eyed ones win: eyes closed at most `EYES_OPEN_MAX` (0.5)
+  and at most `EYES_OPEN_TIE` (0.15) above the most open frame. Then the sharpest of them by
+  gradient energy over the face box alone. The tie rule came from the phone: with the limit
+  alone, a half blink (0.49) beat frames at 0.12 and looked shut in the photo. Without a face or a score, the
   choice is the old one.
 - The segmenter runs after the face pass, still during alignment, so the models finish at the
   same point of develop as before.
@@ -28,7 +30,8 @@ The models ran once, on a preview of frame 0, and develop waited for them only a
   develop is near the budget). Re-develop asks for it when the photo's record says the reference
   was chosen by the face, so it picks the same frame.
 - The record's `reference_selection` step gives `eyes_closed` per frame, `eyes_open_max` and
-  `sharpness_region` (`face` or `frame`).
+  `eyes_open_tie` and `sharpness_region` (`face` or `frame`).
+- The eye model is compiled at start with the other models; on its first use it cost seconds.
 
 ## Consequences
 ### Positive
@@ -36,7 +39,11 @@ The models ran once, on a preview of frame 0, and develop waited for them only a
 - The face, not the background, decides which frame is sharpest.
 
 ### Negative
-- Develop waits for the face pass before alignment (measured below).
+- Develop waits for the face pass before alignment. On the Redmi Note 14 5G (front camera,
+  5 MP, 11 frames, lamp light) it took 1.27–1.66 s: the face 0.2–0.4 s, the crops 0.3 s, the eye
+  model 0.77–0.97 s (about 80 ms a frame). Develop went from 2.1–2.6 s to 3.3–4.0 s, inside the
+  4.5 s budget but with less room. Scoring only the steadiest frames, or the eye model on the GPU,
+  would take most of it back.
 - Only the largest face counts; in a group selfie the others may still blink.
 
 ## Alternatives considered
