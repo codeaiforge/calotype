@@ -408,9 +408,17 @@ fn encode(
         if let Some((s, p, _)) = &boost_rows {
             s.row(p, y, &mut wr);
         }
+        // The background's tone map, blurred with it (#78).
+        let bg_tone = portrait_rows
+            .as_ref()
+            .and_then(|(ms, _, l, _)| l.tone.as_ref().map(|t| (ms, t)));
+        let mut tr = Vec::new();
         if let Some((s, m)) = &ltm_rows {
             s.row(&m.a, y, &mut ar);
             s.row(&m.b, y, &mut br);
+            if let Some((_, t)) = bg_tone {
+                s.row(t, y, &mut tr);
+            }
         }
         let (mut mr, mut cr) = (Vec::new(), [Vec::new(), Vec::new(), Vec::new()]);
         if let Some((ms, bs, l, planes)) = &portrait_rows {
@@ -452,7 +460,15 @@ fn encode(
             }
             if let Some((s, m)) = &ltm_rows {
                 for (i, (g, c)) in gs.iter_mut().zip(cs.iter()).enumerate() {
-                    *g *= m.gain(s.at(&ar, x0 + i), s.at(&br, x0 + i), luma(*c));
+                    let x = x0 + i;
+                    let mut t = m.gain(s.at(&ar, x), s.at(&br, x), luma(*c));
+                    if let Some((ms, _)) = bg_tone {
+                        let k = ms.at(&mr, x);
+                        if k < portrait::SUBJECT_KEEP {
+                            t = k * t + (1.0 - k) * ltm::fast_exp2(s.at(&tr, x));
+                        }
+                    }
+                    *g *= t;
                 }
             }
             for (i, ((o, c), &g)) in dst.iter_mut().zip(cs.iter()).zip(gs.iter()).enumerate() {
@@ -727,6 +743,7 @@ mod tests {
             blurred: Plane::new(mask_w, 1, [0.2f32; 3]),
             radius_px: 4.0,
             coverage: 0.5,
+            tone: None,
         }
     }
 
@@ -766,5 +783,37 @@ mod tests {
         // The mask cell is 8 pixels wide and its value holds up to its centre, pixel 3.5.
         assert!(changed[0] >= w / 16, "left cell stays: {changed:?}");
         assert!(changed.len() >= w * 7 / 8, "{} columns", changed.len());
+    }
+
+    /// A window beside a dark wall, all background, blurred to a smooth slope: the slope's
+    /// brightness only falls (#78). Evaluating the tone map's sharp fit on the blurred pixels
+    /// drew a thin dark line along the window's outline (seen on the phone, 2026-12-16).
+    #[test]
+    fn blurred_background_slope_has_no_tone_line() {
+        let (w, h) = (256usize, 128usize);
+        let colour = Colour::new([1.0; 3], &mat_inv(&SRGB_TO_XYZ).unwrap());
+        let edge = |x: usize| if x < w / 2 { 0.9f32 } else { 0.004 };
+        let sharp = Plane::from_vec(w, h, (0..w * h).map(|i| [edge(i % w); 3]).collect());
+        let ltm = ltm::gain_map(&sharp, &colour, 1.0).expect("dark wall needs lifting");
+        // The background, blurred: a straight slope (in linear light) 96 px wide.
+        let slope = |x: usize| {
+            let t = ((x as f32 - 80.0) / 96.0).clamp(0.0, 1.0);
+            0.9 + (0.004 - 0.9) * t
+        };
+        let mut l = layer(4, vec![0.0; 16]);
+        l.blurred = Plane::from_vec(w, h, (0..w * h).map(|i| [slope(i % w); 3]).collect());
+        l.radius_px = 48.0;
+        l.tone = Some(ltm.background_log_gain(l.radius_px));
+        let out = finish_srgb16_local(&sharp, &colour, 1.0, None, Some(&ltm), Some(&l));
+        let y = h / 2;
+        let rise = (1..w)
+            .map(|x| f32::from(out.data[y * w + x][1]) - f32::from(out.data[y * w + x - 1][1]))
+            .fold(0.0f32, f32::max);
+        // The smooth background gain may rise gently into the dark wall (measured 37); the line
+        // rose by 268. A quarter of an 8-bit level is invisible.
+        assert!(
+            rise <= 64.0,
+            "brightness rises by {rise} (16-bit) along the slope"
+        );
     }
 }

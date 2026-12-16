@@ -978,13 +978,15 @@ pub fn develop_late(
                     json!({ "reason": "no person found", "coverage": coverage }),
                 ),
             ),
-            Some((calotype_finish::portrait::Prepared::Applied(layer), ms)) => {
+            Some((calotype_finish::portrait::Prepared::Applied(mut layer), ms)) => {
+                layer.tone = ltm.as_ref().map(|m| m.background_log_gain(layer.radius_px));
                 let p = with(
                     base(true),
                     json!({
                         "coverage": layer.coverage,
                         "radius_px": layer.radius_px,
                         "work_size_px": [layer.mask.width, layer.mask.height],
+                        "tone_local_background": if layer.tone.is_some() { "the local tone map's gain from the sharp picture, blurred with the background" } else { "no local tone map" },
                     }),
                 );
                 (Some(layer), ms, p)

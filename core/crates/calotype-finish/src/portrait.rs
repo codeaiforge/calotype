@@ -40,6 +40,9 @@ pub struct Layer {
     pub radius_px: f32,
     /// Share of the picture that is person.
     pub coverage: f32,
+    /// The background's log2 local-tone gain, blurred with it
+    /// ([`crate::ltm::GainMap::background_log_gain`]); set once the tone map exists.
+    pub tone: Option<Plane<f32>>,
 }
 
 /// What [`prepare`] found.
@@ -83,6 +86,7 @@ pub fn prepare(img: &RgbF32Image, colour: &Colour, person: &Plane<f32>, f_number
         blurred,
         radius_px: radius,
         coverage,
+        tone: None,
     })
 }
 
@@ -321,7 +325,7 @@ mod tests {
 
     /// The summed-area box mean gives the same window means as `look::box_mean`, edges included.
     #[test]
-    fn sat_mean_matches_sat_mean() {
+    fn sat_mean_matches_box_mean() {
         let (w, h) = (97, 61);
         let p = Plane::from_vec(
             w,

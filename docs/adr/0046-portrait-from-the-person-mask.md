@@ -26,6 +26,9 @@ record must say so (ADR-0008: `generative` stays false, nothing is invented).
   disc (lens-shaped) normalized convolution weighted by (1 - mask), so only background pixels feed
   the blur and no halo of person appears.
 - `encode`'s single fused pass blends per pixel in linear light: `m * sharp + (1 - m) * blurred`.
+  The local tone map's gain there is mixed the same way: the person keeps the per-pixel gain, the
+  background takes the map's gain from the sharp picture at 1/8 size, blurred as far as the
+  background. Evaluated on blurred pixels, the per-pixel fit drew thin lines along sharp outlines.
   Bright points become round discs. Where the mask is at least 0.98 the sharp pixel is used as is.
 - Strength is the f-look chosen before the shot: f/1.4 to f/8, default f/2.8; radius =
   `long_edge * K * (2.8 / f_number)`, K starting at 0.012.

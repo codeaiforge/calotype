@@ -45,6 +45,8 @@ pub struct GainMap {
     pub max_log: f32,
     pub ratio: f32,
     pub levels: usize,
+    /// The 1/[`SCALE`] luma the map was fitted on (linear, before the global gain).
+    pub small: Plane<f32>,
 }
 
 impl GainMap {
@@ -58,6 +60,25 @@ impl GainMap {
         let room = ((LIFT_END - y) / (LIFT_END - LIFT_START)).clamp(0.0, 1.0);
         let l = fast_log2(y.max(FLOOR));
         fast_exp2((a * l + b).clamp(MIN_LOG_GAIN, self.max_log * room))
+    }
+}
+
+impl GainMap {
+    /// The log2 gain for a portrait's blurred background (#78): the map's own gain at its
+    /// 1/[`SCALE`] size, from the sharp picture, then blurred about as far as the background
+    /// (`radius_px` at full size; two box passes of half the radius). Evaluating the per-pixel
+    /// fit on blurred pixels instead drew a thin line wherever a smooth slope crossed the fit's
+    /// clamp, along each sharp outline behind the person.
+    pub fn background_log_gain(&self, radius_px: f32) -> Plane<f32> {
+        let r = ((radius_px / SCALE as f32 / 2.0).round() as usize).max(1);
+        let log_gain = Plane::from_vec(
+            self.small.width,
+            self.small.height,
+            (0..self.small.data.len())
+                .map(|i| fast_log2(self.gain(self.a.data[i], self.b.data[i], self.small.data[i])))
+                .collect(),
+        );
+        box_mean(&box_mean(&log_gain, r), r)
     }
 }
 
@@ -277,6 +298,7 @@ pub fn gain_map(img: &RgbF32Image, colour: &Colour, gain: f32) -> Option<GainMap
         max_log: ratio.log2(),
         ratio,
         levels,
+        small: ys,
     })
 }
 

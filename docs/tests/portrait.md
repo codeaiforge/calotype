@@ -35,9 +35,9 @@ the times). Blank cells were not tested.
 |---|---|---|---|
 | Person: edges (hair, glasses, shoulders) | glasses and short hair clean; a jacket on the chair is kept sharp as clothing | clean | yes |
 | Person: halo | none after the edge ramp | a pale sweater fringe at f/1.4, fixed by the edge ramp (0.3–0.6) | yes |
-| Person: bright points are discs | | | |
+| Person: bright points are discs | | desktop develop of a kept burst: tree lights are round discs | yes |
 | No person: message and record | no blur, `portrait` step 28–38 ms | message shown, record says "no person found" | yes |
-| Hair against bright window | | | |
+| Hair against bright window | | crisp, no cutout or see-through | yes |
 | Develop time (≤ 4.5 s) | median 4.12 s (4.04–4.25), 12 MP | median 2.15 s, 5 MP | yes |
 | Native heap peak (≤ 700 MB) | 578 MB | 310 MB | yes |
 | Subject unchanged outside the edge band | | | desktop only |
@@ -45,3 +45,10 @@ the times). Blank cells were not tested.
 | Record and labels | f-look 1.4, 2.8 and 8 recorded; radius 48 px at f/2.8 | radius 31, 62 and 11 px at f/2.8, 1.4 and 8 | yes |
 
 Times per step are in docs/performance-budgets.md, "Portrait (#78)".
+
+Found in this session: a thin dark line along the tree's outline against a bright window. The
+local tone map's per-pixel fit, made on the sharp picture, was evaluated on blurred pixels, and a
+smooth slope crossing the fit's clamp drew a line. The background now takes the tone map's own
+gain, from the sharp picture at 1/8 size, blurred as far as the background
+(`blurred_background_slope_has_no_tone_line`). Re-developed on the desktop from the kept burst:
+the line is gone.
