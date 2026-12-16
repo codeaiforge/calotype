@@ -37,8 +37,10 @@ available). Lens calibration in the app (ADR-0019) covers distortion only.
 - Applying the map before demosaic means interpolation never mixes shaded and unshaded colours.
 
 ### Negative
-- Applying the gains raises the noise in the corners along with the signal. The merge has
-  already averaged it, and the map's gains on this phone are well under 4×.
+- Applying the gains raises the noise in the corners along with the signal. On the Redmi's front
+  camera the map runs from 1.01 at the centre to 4.6× at the extreme corner. On a lamp-lit
+  11-frame selfie, the corners at 100 % showed fine grain and no colour blotches: the merge has
+  already averaged most of the noise. The step took 43 ms of a 2.29 s develop (5 MP).
 - Samples clipped at white are scaled past 1.0, by a different gain per channel. The highlight
   step's threshold (it starts at 0.90) still counts them as clipped. A bright but unclipped
   corner that the gains lift over that threshold is blended towards neutral as if it were clipped.
