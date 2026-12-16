@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
-use calotype_pipeline::{Aspect, AuxInputs, PixelFormat, Pixels, PortraitLook, Settings};
+use calotype_pipeline::{Aspect, AuxInputs, FaceBox, PixelFormat, Pixels, PortraitLook, Settings};
 use clap::{Parser, Subcommand};
 
 mod exposure;
@@ -41,6 +41,13 @@ enum Cmd {
         /// Person mask for --portrait: an image, white = person, upright, any size.
         #[arg(long)]
         person_mask: Option<PathBuf>,
+        /// Skin mask, as the phone's segmenter gives it: an image, white = skin, upright, any size
+        /// (skin-aware tone and sharpening, #128).
+        #[arg(long)]
+        skin_mask: Option<PathBuf>,
+        /// A face box, x0,y0,x1,y1 as shares of the upright photo; repeat for more faces.
+        #[arg(long, value_parser = parse_face)]
+        face: Vec<FaceBox>,
     },
     /// What longer or shorter frames would give a real burst, and the exposure rule's choice
     /// (#97, docs/tests/burst-exposure.md).
@@ -92,6 +99,27 @@ fn verify(photo: &std::path::Path) -> Result<()> {
     Ok(())
 }
 
+fn parse_face(s: &str) -> Result<FaceBox, String> {
+    let v: Vec<f32> = s
+        .split(',')
+        .map(|t| {
+            t.trim()
+                .parse()
+                .map_err(|_| format!("{t:?} is not a number"))
+        })
+        .collect::<Result<_, _>>()?;
+    match v[..] {
+        [x0, y0, x1, y1] => Ok(FaceBox {
+            x0,
+            y0,
+            x1,
+            y1,
+            score: 1.0,
+        }),
+        _ => Err(format!("{s:?} is not x0,y0,x1,y1")),
+    }
+}
+
 fn parse_aspect(s: &str) -> Result<Aspect, String> {
     Aspect::parse(s).ok_or_else(|| format!("{s:?} is not a shape like 16:9"))
 }
@@ -106,6 +134,8 @@ fn main() -> Result<()> {
             aspect,
             portrait,
             person_mask,
+            skin_mask,
+            face,
         } => develop(
             &inputs,
             &output,
@@ -113,7 +143,12 @@ fn main() -> Result<()> {
             zoom,
             aspect,
             portrait,
-            person_mask.as_deref(),
+            AuxInputs {
+                person: person_mask.as_deref().map(load_mask).transpose()?,
+                skin: skin_mask.as_deref().map(load_mask).transpose()?,
+                faces: face,
+                ..AuxInputs::default()
+            },
         ),
         Cmd::Exposure {
             inputs,
@@ -138,12 +173,8 @@ fn develop(
     zoom: f32,
     aspect: Option<Aspect>,
     portrait: Option<f32>,
-    person_mask: Option<&std::path::Path>,
+    aux: AuxInputs,
 ) -> Result<()> {
-    let aux = AuxInputs {
-        person: person_mask.map(load_mask).transpose()?,
-        ..AuxInputs::default()
-    };
     let burst = inputs
         .iter()
         .map(|p| calotype_dng::read_dng(p).with_context(|| format!("reading {}", p.display())))
@@ -343,4 +374,17 @@ fn bench(frames: usize, width: usize, height: usize, which: &str) -> Result<()> 
         );
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn face_box_is_four_shares() {
+        let f = parse_face("0.2, 0.3,0.6,0.7").unwrap();
+        assert_eq!((f.x0, f.y0, f.x1, f.y1), (0.2, 0.3, 0.6, 0.7));
+        assert!(parse_face("0.2,0.3,0.6").is_err());
+        assert!(parse_face("a,b,c,d").is_err());
+    }
 }

@@ -57,6 +57,9 @@ mode, Ultra HDR photos, and dim indoor photos and selfies that look natural.
   so corners are no longer darker or tinted. This matters most for selfies on the wide front
   lens. Kept DNGs keep the map.
 
+- **Skin texture in selfies** (#128, ADR-0048): on a face's skin, sharpening leaves faint
+  texture (pores, fine lines) alone and keeps lashes, brows and glasses as sharp as before.
+
 ### Fixed
 
 - **Steadiness arc** (#102): the amber arc around the shutter now shows; it was drawn under the

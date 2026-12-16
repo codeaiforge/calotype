@@ -368,10 +368,10 @@ mod tests {
         assert!(look.is_some());
         let mut looked = img;
         look.unwrap().apply(&mut looked);
-        let fused = local::sharpen_into(&looked, [0u16; 3], None, |p| p);
+        let fused = local::sharpen_into(&looked, [0u16; 3], &[], None, |p| p);
         assert_eq!(fused, separate);
         // The 8 bits the JPEG takes, written straight from the pass.
-        let eight = local::sharpen_into(&looked, [0u8; 4], None, |p| {
+        let eight = local::sharpen_into(&looked, [0u8; 4], &[], None, |p| {
             [(p[0] >> 8) as u8, (p[1] >> 8) as u8, (p[2] >> 8) as u8, 255]
         });
         assert_eq!(
@@ -407,7 +407,7 @@ mod tests {
             if let Some(look) = Look::new(small_luma(&img), None, w, h, CLARITY) {
                 look.apply(&mut fused);
             }
-            let fused = local::sharpen_into(&fused, [0u16; 3], None, |p| p);
+            let fused = local::sharpen_into(&fused, [0u16; 3], &[], None, |p| p);
             assert_eq!(fused, separate, "{w}×{h}");
         }
     }

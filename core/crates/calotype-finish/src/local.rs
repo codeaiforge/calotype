@@ -34,6 +34,15 @@ pub const SHARPEN_CORING: f32 = 385.0;
 /// Sharpening darkens a pixel by at most this share of its luma: in a lifted dim shadow the
 /// undershoot beside an edge outweighs the pixel, and clipped every channel to black (#122).
 pub const SHARPEN_MAX_DARKEN: f32 = 0.5;
+/// On skin (#128), luma differences below this (16-bit; about 3 of 255 levels) are texture —
+/// pores, fine lines — and are not raised.
+pub const SKIN_TEXTURE: f32 = 770.0;
+/// On skin, differences above this (about 6 of 255 levels) are detail — lashes, brows, the iris,
+/// glasses rims — sharpened as anywhere else; between the two, a smooth ramp. Measured on a
+/// lamp-lit 12-frame selfie: texture −34 % on the cheek, −30 % on the forehead; eyes −7 %, brows
+/// −13 %. A boost above 1 on detail doubled the isolated dark specks (noise passes as detail in
+/// dim light), so there is none.
+pub const SKIN_DETAIL: f32 = 1540.0;
 
 /// Bilinear sample of `p`, which covers a `w` × `h` image, at that image's pixel (x, y).
 #[inline]
@@ -263,20 +272,23 @@ pub fn blur(p: &Plane<f32>, radius: usize) -> Plane<f32> {
 /// where `core` shrinks the difference towards 0 by [`SHARPEN_CORING`]. The same everywhere,
 /// faces included.
 pub fn sharpen(img: &mut Rgb16Image) {
-    *img = sharpen_into(img, [0; 3], None, |p| p);
+    *img = sharpen_into(img, [0; 3], &[], None, |p| p);
 }
 
 /// [`sharpen`], each sharpened pixel written to a new image through `store` (16-bit as it is, or
 /// the 8 bits a JPEG takes, #93). Bands of [`BAND_ROWS`] rows run in parallel; in each, the
 /// rows' luma is blurred across as they come, kept in a ring as tall as the blur, and a row is
 /// sharpened as soon as the rows below it are in. The blurred luma never exists at full size, and
-/// the image is read once. `keep` (a plane of any size, stretched over the image) scales the
-/// sharpening at each pixel by its value: the portrait's mask leaves the background unsharpened,
-/// the person as sharp as ever; `None` sharpens everywhere.
+/// the image is read once. Each plane of `strength` (any size, stretched over the image) scales
+/// the sharpening at each pixel by its value, and they multiply: the portrait's mask leaves the
+/// background unsharpened; none sharpens everywhere alike. `skin` (a probability plane, any
+/// size) gates the sharpening by contrast where it is high: faint texture left, strong detail
+/// sharpened as elsewhere (see [`SKIN_TEXTURE`], #128).
 pub fn sharpen_into<P: Copy + Send + Sync>(
     img: &Rgb16Image,
     fill: P,
-    keep: Option<&Plane<f32>>,
+    strength: &[&Plane<f32>],
+    skin: Option<&Plane<f32>>,
     store: impl Fn([u16; 3]) -> P + Sync,
 ) -> Plane<P> {
     let (w, h) = (img.width, img.height);
@@ -287,7 +299,11 @@ pub fn sharpen_into<P: Copy + Send + Sync>(
     let k = sharpen_kernel();
     let r = k.len() / 2;
     let n = 2 * r + 1;
-    let keep = keep.map(|m| (m, Sampler::of(m, w, h)));
+    let strength: Vec<_> = strength
+        .iter()
+        .map(|m| (*m, Sampler::of(m, w, h)))
+        .collect();
+    let skin = skin.map(|m| (m, Sampler::of(m, w, h)));
     let mut out = Plane::new(w, h, fill);
     out.data
         .par_chunks_mut(w * BAND_ROWS)
@@ -320,8 +336,9 @@ pub fn sharpen_into<P: Copy + Send + Sync>(
                     let row = &img.data[c * w..(c + 1) * w];
                     let o = &mut dst[(c - y0) * w..(c - y0 + 1) * w];
                     for (x, ((o, p), b)) in o.iter_mut().zip(row).zip(blurred.iter()).enumerate() {
-                        let amount = keep.as_ref().map_or(1.0, |(m, s)| s.at(m, x, c));
-                        *o = store(sharpened(*p, *b, amount));
+                        let amount: f32 = strength.iter().map(|(m, s)| s.at(m, x, c)).product();
+                        let skin = skin.as_ref().map_or(0.0, |(m, s)| s.at(m, x, c));
+                        *o = store(sharpened(*p, *b, amount, skin));
                     }
                 }
             },
@@ -387,10 +404,12 @@ fn blur_column<'a>(
 /// Pixel `p` sharpened by `amount` (0..=1) of the usual strength, given the blurred luma `b`
 /// around it.
 #[inline]
-fn sharpened(p: [u16; 3], b: f32, amount: f32) -> [u16; 3] {
+fn sharpened(p: [u16; 3], b: f32, amount: f32, skin: f32) -> [u16; 3] {
     let l = luma(p.map(f32::from));
     let diff = l - b;
-    let d = (SHARPEN * amount * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0))
+    let t = ((diff.abs() - SKIN_TEXTURE) / (SKIN_DETAIL - SKIN_TEXTURE)).clamp(0.0, 1.0);
+    let gate = 1.0 - skin * (1.0 - t * t * (3.0 - 2.0 * t));
+    let d = (SHARPEN * amount * gate * diff.signum() * (diff.abs() - SHARPEN_CORING).max(0.0))
         .max(-SHARPEN_MAX_DARKEN * l);
     p.map(|c| (f32::from(c) + d).round().clamp(0.0, 65535.0) as u16)
 }
@@ -449,6 +468,60 @@ mod tests {
             luma(p.map(f32::from)) >= 0.5 * luma([3000.0, 2000.0, 1500.0]) - 1.0,
             "{p:?}"
         );
+    }
+
+    /// #128: the strength planes multiply: one at zero anywhere leaves that pixel as it was.
+    #[test]
+    fn sharpen_strength_is_the_product_of_the_planes() {
+        let edge = Plane::from_vec(
+            16,
+            16,
+            (0..256)
+                .map(|i| {
+                    if i % 16 < 8 {
+                        [20000u16; 3]
+                    } else {
+                        [40000; 3]
+                    }
+                })
+                .collect(),
+        );
+        let half = Plane::new(4, 4, 0.5f32);
+        let mut off = Plane::new(4, 4, 1.0f32);
+        off.data[..8].fill(0.0); // the top half of the image
+        let full = sharpen_into(&edge, [0; 3], &[], None, |p| p);
+        let both = sharpen_into(&edge, [0; 3], &[&half, &off], None, |p| p);
+        assert_eq!(both.get(8, 2), edge.get(8, 2), "top: not sharpened");
+        let (f, b) = (full.get(8, 12)[1] - 40000, both.get(8, 12)[1] - 40000);
+        assert!(
+            b > 0 && b.abs_diff(f / 2) <= 2,
+            "bottom: half the overshoot, {b} vs {f}"
+        );
+    }
+
+    /// #128: on skin, faint texture (pores, fine lines) is not raised and strong detail (lashes,
+    /// brows, glasses rims) is sharpened as it is elsewhere.
+    #[test]
+    fn on_skin_faint_texture_is_left_and_strong_detail_sharpened_more() {
+        let stripes = |lo: u16, hi: u16| {
+            Plane::from_vec(
+                16,
+                16,
+                (0..256)
+                    .map(|i| [if i % 16 < 8 { lo } else { hi }; 3])
+                    .collect(),
+            )
+        };
+        let skin = Plane::new(2, 2, 1.0f32);
+        // A faint step (~6 of 255 levels): sharpened off skin, left as it is on skin.
+        let faint = stripes(30000, 31500);
+        assert!(sharpen_into(&faint, [0; 3], &[], None, |p| p) != faint);
+        assert!(sharpen_into(&faint, [0; 3], &[], Some(&skin), |p| p) == faint);
+        // A strong edge: the same overshoot on skin.
+        let strong = stripes(20000, 40000);
+        let off = sharpen_into(&strong, [0; 3], &[], None, |p| p).get(8, 8)[1];
+        let on = sharpen_into(&strong, [0; 3], &[], Some(&skin), |p| p).get(8, 8)[1];
+        assert!(off > 40000 && on == off, "{on} vs {off}");
     }
 
     #[test]

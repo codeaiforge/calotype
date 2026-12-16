@@ -170,25 +170,31 @@ const FACE_MIN_SKIN: f32 = 0.3;
 /// Mask blur radius in mask pixels: about 1/50 of the frame.
 const GUIDE_BLUR: usize = 5;
 
+/// The mask cells (x, y) inside face box `f` on a `w` × `h` mask.
+fn face_cells(f: &FaceBox, w: usize, h: usize) -> impl Iterator<Item = (usize, usize)> {
+    let span = |a: f32, b: f32, n: usize| {
+        let lo = (a.clamp(0.0, 1.0) * n as f32) as usize;
+        lo..((b.clamp(0.0, 1.0) * n as f32).ceil() as usize).clamp(lo, n)
+    };
+    let (xs, ys) = (span(f.x0, f.x1, w), span(f.y0, f.y1, h));
+    ys.flat_map(move |y| xs.clone().map(move |x| (x, y)))
+}
+
+/// The face boxes the skin mask agrees with (mean skin at least [`FACE_MIN_SKIN`]).
+fn confirmed_faces<'a>(
+    skin: &'a Plane<f32>,
+    faces: &'a [FaceBox],
+) -> impl Iterator<Item = &'a FaceBox> {
+    faces.iter().filter(|f| {
+        let (sum, n) = face_cells(f, skin.width, skin.height)
+            .fold((0.0, 0), |(s, n), (x, y)| (s + skin.get(x, y), n + 1));
+        n > 0 && sum / n as f32 >= FACE_MIN_SKIN
+    })
+}
+
 impl Guides {
     fn new(skin: &Plane<f32>, faces: &[FaceBox], rotation_degrees: u16) -> Self {
-        let (w, h) = (skin.width, skin.height);
-        let cells = |f: &FaceBox| {
-            let span = |a: f32, b: f32, n: usize| {
-                let lo = (a.clamp(0.0, 1.0) * n as f32) as usize;
-                lo..((b.clamp(0.0, 1.0) * n as f32).ceil() as usize).clamp(lo, n)
-            };
-            let (xs, ys) = (span(f.x0, f.x1, w), span(f.y0, f.y1, h));
-            ys.flat_map(move |y| xs.clone().map(move |x| (x, y)))
-        };
-        let confirmed = faces
-            .iter()
-            .filter(|f| {
-                let (sum, n) =
-                    cells(f).fold((0.0, 0), |(s, n), (x, y)| (s + skin.get(x, y), n + 1));
-                n > 0 && sum / n as f32 >= FACE_MIN_SKIN
-            })
-            .count();
+        let confirmed = confirmed_faces(skin, faces).count();
         // Upright → sensor: the inverse of the develop's final rotation.
         let back = (360 - rotation_degrees % 360) % 360;
         Self {
@@ -1144,26 +1150,42 @@ pub fn develop_late(
         settings.output
     };
     // The background keeps no more sharpening than the blur left it detail to sharpen.
-    let keep = portrait.as_ref().map(|l| &l.mask);
+    let strength: Vec<&Plane<f32>> = portrait.as_ref().map(|l| &l.mask).into_iter().collect();
+    // On a confirmed face's skin, sharpening is gated by contrast (#128).
+    let skin = guides.as_ref().filter(|g| g.confirmed > 0).map(|g| &g.skin);
+    let (gated, blurred_background) = (skin.is_some(), portrait.is_some());
     let image = rec.step("sharpen", move || {
         let sharpened = match format {
-            PixelFormat::Rgb16 => Pixels::Rgb16(local::sharpen_into(&image, [0; 3], keep, |p| p)),
-            PixelFormat::Rgb8 => {
-                Pixels::Rgb8(local::sharpen_into(&image, [0; 3], keep, pixels::to_rgb8))
+            PixelFormat::Rgb16 => {
+                Pixels::Rgb16(local::sharpen_into(&image, [0; 3], &strength, skin, |p| p))
             }
-            PixelFormat::Rgba8 => {
-                Pixels::Rgba8(local::sharpen_into(&image, [0; 4], keep, pixels::to_rgba8))
-            }
+            PixelFormat::Rgb8 => Pixels::Rgb8(local::sharpen_into(
+                &image,
+                [0; 3],
+                &strength,
+                skin,
+                pixels::to_rgb8,
+            )),
+            PixelFormat::Rgba8 => Pixels::Rgba8(local::sharpen_into(
+                &image,
+                [0; 4],
+                &strength,
+                skin,
+                pixels::to_rgba8,
+            )),
         };
         (
             sharpened,
             json!({
-                "method": "unsharp mask on sRGB luma, same on faces",
+                "method": "unsharp mask on sRGB luma; on skin gated by contrast",
+                "skin_gate": gated,
+                "skin_texture_16bit": local::SKIN_TEXTURE,
+                "skin_detail_16bit": local::SKIN_DETAIL,
                 "amount": local::SHARPEN,
                 "sigma_px": local::SHARPEN_SIGMA,
                 "coring_16bit": local::SHARPEN_CORING,
                 "skin_smoothing": false,
-                "portrait_mask": keep.is_some(),
+                "portrait_mask": blurred_background,
                 "pass": "bands of rows, the blurred luma kept for the blur's height only",
                 "output": format!("{format:?}"),
             }),
@@ -2146,6 +2168,30 @@ mod tests {
 
     /// Skin marked in the upright top half must brighten the top of the upright photo, whatever
     /// the rotation: the mask is turned back to the sensor for finishing, then forward again.
+    /// #128: sharpening is gated on skin only when a face is confirmed there.
+    #[test]
+    fn skin_gate_needs_a_confirmed_face() {
+        let gate = |faces: Vec<FaceBox>| {
+            let aux = AuxInputs {
+                skin: Some(Plane::new(8, 8, 0.9f32)),
+                faces,
+                ..Default::default()
+            };
+            let d = develop(&[frame(500)], &aux, &Settings::default()).unwrap();
+            let step = d.record.steps.iter().find(|s| s.name == "sharpen").unwrap();
+            step.params["skin_gate"].clone()
+        };
+        let face = FaceBox {
+            x0: 0.2,
+            y0: 0.2,
+            x1: 0.8,
+            y1: 0.8,
+            score: 0.9,
+        };
+        assert_eq!(gate(vec![face]), true);
+        assert_eq!(gate(vec![]), false);
+    }
+
     #[test]
     fn skin_boost_lands_where_the_models_saw_skin() {
         // Dark scene with two bright sensor rows, so the global gain stays near 1.
