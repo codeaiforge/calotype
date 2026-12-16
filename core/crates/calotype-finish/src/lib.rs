@@ -11,6 +11,7 @@ pub mod local;
 pub mod look;
 pub mod ltm;
 pub mod portrait;
+pub mod skin;
 pub mod ultra_hdr;
 
 pub type Mat3 = [f32; 9];
@@ -171,6 +172,15 @@ impl Colour {
             gains: neutral.map(|n| g / n.max(1e-6)),
             m: camera_to_srgb(color_matrix),
         }
+    }
+
+    /// This colour followed by per-channel gains `k` on its linear sRGB output (the skin veto,
+    /// #127).
+    pub fn tinted(mut self, k: [f32; 3]) -> Self {
+        for (i, v) in self.m.iter_mut().enumerate() {
+            *v *= k[i / 3];
+        }
+        self
     }
 
     #[inline]

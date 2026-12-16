@@ -15,6 +15,7 @@ use std::sync::OnceLock;
 
 use calotype_align::{AlignParams, Aligner};
 use calotype_finish::local;
+use calotype_finish::skin;
 use calotype_gpu::{Backend, CpuBackend, GpuReport};
 use calotype_image::{Cfa, Plane, RawFrame};
 use calotype_merge::{MergeParams, SharpnessRef};
@@ -994,6 +995,18 @@ pub fn develop_late(
             None => (as_shot, "as_shot_neutral"),
         };
         let c = calotype_finish::Colour::new(neutral, &reference.color_matrix);
+        // Skin as a constraint, never a target (#127, ADR-0050): only skin outside every skin
+        // tone's hue moves the white balance, and only part way.
+        let veto = guides
+            .as_ref()
+            .filter(|g| g.confirmed > 0)
+            .and_then(|g| skin::skin_median(&rgb, &c, &g.skin))
+            .map(skin::veto);
+        let k = veto.as_ref().and_then(|v| v.gains);
+        let c = match k {
+            Some(k) => c.tinted(k),
+            None => c,
+        };
         (
             c,
             json!({
@@ -1001,6 +1014,15 @@ pub fn develop_late(
                 "as_shot_neutral": as_shot,
                 "gains": c.gains,
                 "output": "linear sRGB D65",
+                "skin_veto": {
+                    "applied": k.is_some(),
+                    "hue": veto.as_ref().map(|v| v.hue),
+                    "chroma": veto.as_ref().map(|v| v.chroma),
+                    "output_gains": k,
+                    "hue_range": [skin::HUE_MIN, skin::HUE_MAX],
+                    "share": skin::VETO_SHARE,
+                    "rule": "with a face confirmed: skin median hue (CIELAB) outside the range moves the white balance this share of the way to its edge",
+                },
             }),
         )
     });
@@ -1245,6 +1267,24 @@ pub fn develop_late(
                 },
             }),
         )
+    });
+    // Skin chroma towards the preferred one, hue and lightness kept (#127, ADR-0050).
+    rec.step("skin_colour", || {
+        let p = match guides.as_ref().filter(|g| g.confirmed > 0) {
+            None => json!({"applied": false, "reason": "no face confirmed"}),
+            Some(g) => match skin::lift(&mut image, &g.skin) {
+                None => json!({"applied": false, "reason": "no sure skin"}),
+                Some((c, f)) => json!({
+                    "applied": true,
+                    "median_chroma": c,
+                    "factor": f,
+                    "target_chroma": skin::LIFT_TARGET,
+                    "max_factor": skin::LIFT_MAX,
+                    "rule": "CIELAB a*, b* on skin × one factor (target / skin median chroma, 1 to max), weighted by the mask; L* and hue kept",
+                }),
+            },
+        };
+        ((), p)
     });
     // Colour noise in dim scenes (#122, ADR-0045); luma, where the detail is, is untouched.
     let strength = 1.0 - calotype_finish::brightness_t(scene_brightness);
@@ -1596,6 +1636,7 @@ mod tests {
                 "tone_local",
                 "encode",
                 "look",
+                "skin_colour",
                 "chroma_denoise",
                 "sharpen"
             ]
@@ -1826,6 +1867,7 @@ mod tests {
                 "tone_local",
                 "encode",
                 "look",
+                "skin_colour",
                 "chroma_denoise",
                 "sharpen"
             ]
@@ -2440,6 +2482,49 @@ mod tests {
         };
         assert_eq!(gate(vec![face]), true);
         assert_eq!(gate(vec![]), false);
+    }
+
+    /// #127: the skin's colour steers white balance and chroma only with a confirmed face.
+    #[test]
+    fn skin_colour_needs_a_confirmed_face() {
+        let params = |faces: Vec<FaceBox>| {
+            let aux = AuxInputs {
+                skin: Some(Plane::new(8, 8, 0.9f32)),
+                faces,
+                ..Default::default()
+            };
+            let d = develop(&[frame(500)], &aux, &Settings::default()).unwrap();
+            let p = |n: &str| {
+                d.record
+                    .steps
+                    .iter()
+                    .find(|s| s.name == n)
+                    .unwrap()
+                    .params
+                    .clone()
+            };
+            (
+                p("white_balance_ccm")["skin_veto"].clone(),
+                p("skin_colour"),
+            )
+        };
+        let face = FaceBox {
+            x0: 0.2,
+            y0: 0.2,
+            x1: 0.8,
+            y1: 0.8,
+            score: 0.9,
+        };
+        let (veto, lift) = params(vec![face]);
+        // Grey "skin": its hue says nothing, so the white balance stays; the lift is measured.
+        assert_eq!(veto["applied"], false);
+        assert!(veto["chroma"].as_f64().unwrap() < 5.0, "{veto}");
+        assert_eq!(lift["applied"], true);
+        assert!(lift["median_chroma"].is_number(), "{lift:?}");
+        let (veto, lift) = params(vec![]);
+        assert_eq!(veto["applied"], false);
+        assert_eq!(lift["applied"], false);
+        assert_eq!(lift["reason"], "no face confirmed");
     }
 
     #[test]

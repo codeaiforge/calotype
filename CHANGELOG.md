@@ -63,6 +63,10 @@ mode, Ultra HDR photos, and dim indoor photos and selfies that look natural.
 - **Open eyes in selfies** (#129, ADR-0049): the frame the others are merged onto is one with
   open eyes and the sharpest face, not the sharpest background.
 
+- **Natural skin colour** (#127, ADR-0050): skin in selfies is a little more colourful, its hue
+  and lightness unchanged, by the same rule for every skin tone. White balance that would turn
+  skin green or blue is pulled part way back.
+
 ### Fixed
 
 - **Steadiness arc** (#102): the amber arc around the shutter now shows; it was drawn under the
