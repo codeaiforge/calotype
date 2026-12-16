@@ -11,7 +11,7 @@ processed outputs (YUV and JPEG). The camera does report its map with each frame
 so until now its photos kept the lens's vignetting and colour shading. The corners came out
 darker, and on a small front lens slightly tinted. This shows most in selfies: a wide lens (about
 91° diagonal on the Redmi Note 14 5G's front camera), with the face often near a darkened edge
-(#125, Selfie quality milestone).
+(#125, milestone M16 — Selfie quality).
 
 Both cameras of the Redmi offer the map (17 × 17 points on the front camera, map mode ON
 available). Lens calibration in the app (ADR-0019) covers distortion only.
