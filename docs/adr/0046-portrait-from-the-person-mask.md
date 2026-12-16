@@ -18,7 +18,10 @@ record must say so (ADR-0008: `generative` stays false, nothing is invented).
 ## Decision
 - Portrait blurs the background behind **people**, using person = 1 − background from the shipped
   segmenter. Its model card gains the purpose "Portrait background blur" and the limit "people
-  only".
+  only". The "others" class (glasses, earrings, hats) counts as the person only within
+  r = 0.1 × √(face area) of the face skin, fading to nothing at 3r: on the phone the segmenter took
+  a treetop behind the head for a hat and kept it sharp. Glasses and a hat's brim stay sharp; the
+  top of a tall hat may soften.
 - A new core step `portrait` runs on its own thread alongside `tone_global`, `tone_skin` and
   `tone_local`, before `encode`. It prepares the blur at a long edge of about 1000 px: the mask is
   refined with a fast guided filter (He & Sun, at half that size) on the photo's luma, then narrowed with a smoothstep over 0.3–0.6 so a shoulder keeps no pale fringe, and

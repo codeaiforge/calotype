@@ -51,4 +51,9 @@ local tone map's per-pixel fit, made on the sharp picture, was evaluated on blur
 smooth slope crossing the fit's clamp drew a line. The background now takes the tone map's own
 gain, from the sharp picture at 1/8 size, blurred as far as the background
 (`blurred_background_slope_has_no_tone_line`). Re-developed on the desktop from the kept burst:
-the line is gone.
+the line is gone, and a new front-camera shot on the phone confirms it.
+
+Then: the treetop right above the head stayed sharp. The segmenter classed it "others" (its
+accessory class, as for glasses), and person was 1 − background. "Others" now counts only close
+around the face (`accessories_count_as_the_person_only_close_around_the_face`); checked by running
+the segmenter on that photo on the desktop.

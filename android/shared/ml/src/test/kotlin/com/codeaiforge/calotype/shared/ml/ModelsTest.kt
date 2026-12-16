@@ -58,16 +58,42 @@ class ModelsTest {
     }
 
     @Test
-    fun person_is_one_minus_the_background_share() {
+    fun person_is_one_minus_the_background_and_far_accessories() {
         // Pixel 0: background dominates. Pixel 1: clothes dominate.
         val bg = listOf(4f, -2f, -2f, -2f, -2f, -2f)
         val clothes = listOf(-2f, -2f, -2f, -2f, 4f, -2f)
         val person = personProbability((bg + clothes).toFloatArray())
         assertEquals(2, person.size)
+        // No face here, so the "others" share does not count as the person either.
         val e = bg.map { kotlin.math.exp(it) }
-        assertEquals(1f - e[0] / e.sum(), person[0], 1e-6f)
+        assertEquals(1f - (e[0] + e[5]) / e.sum(), person[0], 1e-6f)
         assertTrue(person[0] < 0.05f)
         assertTrue(person[1] > 0.95f)
+    }
+
+    @Test
+    fun accessories_count_as_the_person_only_close_around_the_face() {
+        // 64×64: face skin in rows 30..44, cols 24..40. "Others" (glasses, or a treetop the
+        // segmenter took for a hat) on the face's edge and far above it.
+        val side = 64
+        val face = listOf(-2f, -2f, -2f, 4f, -2f, -2f)
+        val others = listOf(-2f, -2f, -2f, -2f, -2f, 4f)
+        val bg = listOf(4f, -2f, -2f, -2f, -2f, -2f)
+        val logits = FloatArray(side * side * SEGMENTER_CLASSES)
+        for (y in 0 until side) {
+            for (x in 0 until side) {
+                val cls = when {
+                    y in 30..44 && x in 24..40 -> face
+                    y == 30 && x in 41..43 -> others // a glasses arm at the temple
+                    y in 2..10 && x in 28..36 -> others // far above the head
+                    else -> bg
+                }
+                cls.forEachIndexed { c, v -> logits[(y * side + x) * SEGMENTER_CLASSES + c] = v }
+            }
+        }
+        val person = personProbability(logits)
+        assertTrue("glasses arm next to the face is the person", person[30 * side + 42] > 0.9f)
+        assertTrue("an accessory far from the face is background", person[5 * side + 32] < 0.05f)
     }
 
     @Test
