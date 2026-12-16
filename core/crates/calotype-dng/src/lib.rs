@@ -8,7 +8,7 @@
 
 use std::path::Path;
 
-use calotype_image::{Cfa, Plane, RawFrame};
+use calotype_image::{Cfa, Plane, RawFrame, ShadingMap};
 
 #[derive(Debug, thiserror::Error)]
 pub enum DngError {
@@ -55,6 +55,7 @@ mod tag {
     pub const AS_SHOT_NEUTRAL: u16 = 50728;
     pub const ILLUMINANT_1: u16 = 50778;
     pub const ILLUMINANT_2: u16 = 50779;
+    pub const OPCODE_LIST_2: u16 = 51009;
     pub const NOISE_PROFILE: u16 = 51041;
 }
 
@@ -379,6 +380,81 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         exposure_compensation_ev: None,
         metering_point: None,
         predicted_blur_px: None,
+        shading: match lookup(tag::OPCODE_LIST_2) {
+            Some(e) => gain_maps(t.bytes(e.at, e.count)?, cfa, width, height),
+            None => None,
+        },
+    })
+}
+
+const GAIN_MAP: u32 = 9;
+
+/// The OpcodeList2 bytes of `map`: one GainMap per Bayer site, each covering the whole image
+/// with a pitch of 2, as Android's DngCreator writes them (DNG 1.4 §6, big-endian).
+fn gain_map_opcodes(map: &ShadingMap, cfa: Cfa, w: u32, h: u32) -> Vec<u8> {
+    let (mw, mh) = (map.width as u32, map.height as u32);
+    let mut b = 4u32.to_be_bytes().to_vec();
+    for (y, x) in [(0, 0), (0, 1), (1, 0), (1, 1)] {
+        let slot = ShadingMap::slot(cfa, x, y);
+        let mut p: Vec<u8> = [y as u32, x as u32, h, w, 0, 1, 2, 2, mh, mw]
+            .iter()
+            .flat_map(|v| v.to_be_bytes())
+            .collect();
+        let spacing = |n: u32| 1.0 / f64::from(n.max(2) - 1);
+        for v in [spacing(mh), spacing(mw), 0.0, 0.0] {
+            p.extend(v.to_be_bytes());
+        }
+        p.extend(1u32.to_be_bytes());
+        p.extend(map.gains.iter().flat_map(|g| g[slot].to_be_bytes()));
+        for v in [GAIN_MAP, 0x0103_0000, 0, p.len() as u32] {
+            b.extend(v.to_be_bytes());
+        }
+        b.extend(p);
+    }
+    b
+}
+
+/// The shading map from an OpcodeList2: four whole-image, pitch-2 GainMaps of one size, one per
+/// Bayer site. Anything else (other opcodes, partial maps, truncated bytes) gives None.
+fn gain_maps(b: &[u8], cfa: Cfa, w: usize, h: usize) -> Option<ShadingMap> {
+    let u32_at = |at: usize| Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?));
+    let (mut at, mut size, mut gains) = (4, None, vec![[0.0f32; 4]; 0]);
+    let mut seen = [false; 4];
+    for _ in 0..u32_at(0)? {
+        let (id, len) = (u32_at(at)?, u32_at(at + 12)? as usize);
+        let p = at + 16;
+        at = p + len;
+        if id != GAIN_MAP {
+            continue;
+        }
+        let v: Vec<u32> = (0..10).map(|i| u32_at(p + 4 * i)).collect::<Option<_>>()?;
+        let (top, left, bottom, right) = (v[0] as usize, v[1] as usize, v[2] as usize, v[3]);
+        let (mh, mw) = (v[8] as usize, v[9] as usize);
+        if top > 1 || left > 1 || bottom != h || right as usize != w || v[6] != 2 || v[7] != 2 {
+            return None;
+        }
+        if *size.get_or_insert((mw, mh)) != (mw, mh) || mw == 0 || mh == 0 {
+            return None;
+        }
+        // A map larger than the bytes that hold it is a broken file, not an allocation.
+        let n = mw
+            .checked_mul(mh)
+            .filter(|n| n.saturating_mul(4) <= b.len())?;
+        if gains.is_empty() {
+            gains = vec![[1.0; 4]; n];
+        }
+        let slot = ShadingMap::slot(cfa, left, top);
+        let g0 = p + 40 + 32 + 4;
+        for (i, g) in gains.iter_mut().enumerate() {
+            g[slot] = f32::from_bits(u32_at(g0 + 4 * i)?);
+        }
+        seen[slot] = true;
+    }
+    let (width, height) = size?;
+    seen.iter().all(|&s| s).then_some(ShadingMap {
+        width,
+        height,
+        gains,
     })
 }
 
@@ -399,6 +475,7 @@ pub fn write_dng_bytes(frame: &RawFrame) -> Vec<u8> {
         Rational(Vec<(u32, u32)>),
         SRational(Vec<(i32, i32)>),
         Double(Vec<f64>),
+        Undefined(Vec<u8>),
     }
     let rat = |v: f64| ((v * 1_000_000.0).round().max(0.0) as u32, 1_000_000u32);
     let srat = |v: f32| ((v as f64 * 65536.0).round() as i32, 65536i32);
@@ -458,6 +535,12 @@ pub fn write_dng_bytes(frame: &RawFrame) -> Vec<u8> {
         let v = [ns as f64, no as f64];
         tags.push((tag::NOISE_PROFILE, V::Double(v.repeat(3))));
     }
+    if let Some(map) = &frame.shading {
+        tags.push((
+            tag::OPCODE_LIST_2,
+            V::Undefined(gain_map_opcodes(map, frame.cfa, w, h)),
+        ));
+    }
     tags.sort_by_key(|(t, _)| *t);
 
     let ifd_len = 2 + 12 * tags.len() + 4;
@@ -470,6 +553,7 @@ pub fn write_dng_bytes(frame: &RawFrame) -> Vec<u8> {
             V::Short(x) => (3, x.len(), x.iter().flat_map(|v| v.to_le_bytes()).collect()),
             V::Long(x) => (4, x.len(), x.iter().flat_map(|v| v.to_le_bytes()).collect()),
             V::Byte(x) => (1, x.len(), x.clone()),
+            V::Undefined(x) => (7, x.len(), x.clone()),
             V::Ascii(s) => {
                 let mut b = s.as_bytes().to_vec();
                 b.push(0);
@@ -549,6 +633,7 @@ mod tests {
             exposure_compensation_ev: None,
             metering_point: None,
             predicted_blur_px: None,
+            shading: None,
         }
     }
 
@@ -570,6 +655,31 @@ mod tests {
         for (a, b) in g.as_shot_neutral.iter().zip(&f.as_shot_neutral) {
             assert!((a - b).abs() < 1e-5);
         }
+    }
+
+    /// #125: the lens shading map is kept as four DNG GainMaps (one per Bayer site) and read back.
+    #[test]
+    fn shading_map_round_trips_as_gain_maps() {
+        let map = calotype_image::ShadingMap {
+            width: 3,
+            height: 2,
+            gains: (0..6)
+                .map(|i| {
+                    let g = 1.0 + i as f32 / 8.0;
+                    [g, g + 0.01, g + 0.02, g + 0.03]
+                })
+                .collect(),
+        };
+        let f = RawFrame {
+            shading: Some(map.clone()),
+            ..frame()
+        };
+        let g = read_dng_bytes(&write_dng_bytes(&f)).unwrap();
+        assert_eq!(g.shading, Some(map));
+        assert_eq!(
+            read_dng_bytes(&write_dng_bytes(&frame())).unwrap().shading,
+            None
+        );
     }
 
     #[test]

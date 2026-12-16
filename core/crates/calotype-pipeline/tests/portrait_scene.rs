@@ -65,6 +65,7 @@ fn frame() -> RawFrame {
         exposure_compensation_ev: None,
         metering_point: None,
         predicted_blur_px: None,
+        shading: None,
     }
 }
 

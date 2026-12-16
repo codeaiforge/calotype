@@ -98,6 +98,18 @@ pub struct FrameMeta {
     /// Motion blur the gyroscope predicts for the frame, in sensor pixels (#100); None when
     /// unknown. Finite and not negative.
     pub predicted_blur_px: Option<f32>,
+    /// The lens shading map (STATISTICS_LENS_SHADING_CORRECTION_MAP, #125); None when the camera
+    /// gave none.
+    pub shading: Option<ShadingMeta>,
+}
+
+/// A lens shading map as Camera2 gives it: `width` × `height` points, row-major, four gains each
+/// (R, G on even rows, G on odd rows, B). Gains are finite and positive.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct ShadingMeta {
+    pub width: u32,
+    pub height: u32,
+    pub gains: Vec<f32>,
 }
 
 /// The phone's thermal state just before a develop, for the record (#109).
@@ -406,6 +418,29 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
         predicted_blur_px: meta
             .predicted_blur_px
             .filter(|b| b.is_finite() && *b >= 0.0),
+        shading: match &meta.shading {
+            Some(m) => Some(shading_map(m)?),
+            None => None,
+        },
+    })
+}
+
+/// The core's shading map from Camera2's, or an error when its size or gains are wrong.
+fn shading_map(m: &ShadingMeta) -> Result<calotype_image::ShadingMap, FfiError> {
+    let (w, h) = (m.width as usize, m.height as usize);
+    if w == 0 || h == 0 || m.gains.len() != w * h * 4 {
+        return Err(invalid(format!(
+            "shading: {} gains for a {w}x{h} map",
+            m.gains.len()
+        )));
+    }
+    if !m.gains.iter().all(|g| g.is_finite() && *g > 0.0) {
+        return Err(invalid("shading: gains must be finite and positive"));
+    }
+    Ok(calotype_image::ShadingMap {
+        width: w,
+        height: h,
+        gains: m.gains.as_chunks::<4>().0.to_vec(),
     })
 }
 
@@ -1310,6 +1345,7 @@ mod tests {
             exposure_compensation_ev: f.exposure_compensation_ev,
             metering_point: f.metering_point.map(|p| p.to_vec()),
             predicted_blur_px: f.predicted_blur_px,
+            shading: None,
         }
     }
 
@@ -1345,6 +1381,41 @@ mod tests {
         assert_eq!(g.data, f.data);
         assert_eq!(g.cfa, f.cfa);
         assert_eq!(g.noise, f.noise);
+    }
+
+    #[test]
+    fn shading_map_reaches_the_frame_and_a_wrong_one_is_refused() {
+        let spec = BurstSpec {
+            width: 8,
+            height: 8,
+            frames: 1,
+            cfa: Cfa::Rggb,
+            max_shift: 0.0,
+            exposure: 0.5,
+            noise: [0.002, 0.0004],
+            seed: 1,
+            moving_square: false,
+        };
+        let (frames, _) = synth::burst(&Waves::new(1), &spec);
+        let f = &frames[0];
+        let mut m = meta(f);
+        m.shading = Some(ShadingMeta {
+            width: 2,
+            height: 2,
+            gains: (1..=16).map(|v| v as f32).collect(),
+        });
+        let g = frame_from_parts(&m, f.data.data.clone(), "Test").unwrap();
+        let map = g.shading.expect("a shading map");
+        assert_eq!((map.width, map.height), (2, 2));
+        assert_eq!(map.gains[1], [5.0, 6.0, 7.0, 8.0]);
+        for gains in [vec![1.0; 15], vec![f32::NAN; 16], vec![0.0; 16]] {
+            m.shading = Some(ShadingMeta {
+                width: 2,
+                height: 2,
+                gains,
+            });
+            assert!(frame_from_parts(&m, f.data.data.clone(), "Test").is_err());
+        }
     }
 
     #[test]

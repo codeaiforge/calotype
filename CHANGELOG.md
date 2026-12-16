@@ -53,6 +53,10 @@ mode, Ultra HDR photos, and dim indoor photos and selfies that look natural.
   frames that shook far more than the steadiest one are left out, so a shaky hand no longer smears
   the face; dead sensor sites and sharpening no longer leave black specks in dim shadows.
 
+- **Even corners** (#125, ADR-0047): the camera's lens shading map is applied to every photo,
+  so corners are no longer darker or tinted. This matters most for selfies on the wide front
+  lens. Kept DNGs keep the map.
+
 ### Fixed
 
 - **Steadiness arc** (#102): the amber arc around the shutter now shows; it was drawn under the

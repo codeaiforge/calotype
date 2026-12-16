@@ -1011,6 +1011,8 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
             request.set(CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE, CameraMetadata.LENS_OPTICAL_STABILIZATION_MODE_ON)
         }
         request.set(CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE, CameraMetadata.CONTROL_VIDEO_STABILIZATION_MODE_OFF)
+        // RAW is never shading-corrected: the map comes with each frame for the core (#125).
+        request.set(CaptureRequest.STATISTICS_LENS_SHADING_MAP_MODE, CameraMetadata.STATISTICS_LENS_SHADING_MAP_MODE_ON)
     }
 
     private fun closeOnCameraThread() {

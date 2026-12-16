@@ -37,6 +37,7 @@ fn develop_writes_jpeg_and_record() {
         exposure_compensation_ev: None,
         metering_point: None,
         predicted_blur_px: None,
+        shading: None,
     };
     calotype_dng::write_dng(&dng, &frame).unwrap();
 

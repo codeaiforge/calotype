@@ -197,6 +197,62 @@ pub struct RawFrame {
     /// path the image travelled during the exposure (rolling shutter included). `None` when
     /// unknown (no gyroscope, a kept DNG, desktop files); OIS may have removed part of it.
     pub predicted_blur_px: Option<f32>,
+    /// The lens shading map to apply before demosaic; `None` when the camera gave none.
+    pub shading: Option<ShadingMap>,
+}
+
+/// The camera's lens shading map (Camera2 `STATISTICS_LENS_SHADING_CORRECTION_MAP`, DNG
+/// `GainMap`): gains (≥ 1) that undo the lens's darker corners, on a `width` × `height` grid
+/// spanning the whole frame, first and last points on its edges. Four gains per point, in
+/// Camera2's order: R, G on even rows, G on odd rows, B. RAW is never shading-corrected (#125).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShadingMap {
+    pub width: usize,
+    pub height: usize,
+    /// Row-major, `width * height` points.
+    pub gains: Vec<[f32; 4]>,
+}
+
+impl ShadingMap {
+    /// Which of a point's four gains applies to the site at (x, y) of `cfa`.
+    pub fn slot(cfa: Cfa, x: usize, y: usize) -> usize {
+        match cfa.channel(x, y) {
+            Channel::R => 0,
+            Channel::G if y & 1 == 0 => 1,
+            Channel::G => 2,
+            Channel::B => 3,
+        }
+    }
+
+    /// The gain for the sample at (x, y) of a `w` × `h` mosaic: bilinear between grid points.
+    pub fn gain(&self, cfa: Cfa, x: usize, y: usize, w: usize, h: usize) -> f32 {
+        let at = |v: usize, n: usize, points: usize| {
+            let f = v as f32 / (n.max(2) - 1) as f32 * (points.max(1) - 1) as f32;
+            let i = (f as usize).min(points.saturating_sub(2));
+            (i, (i + 1).min(points - 1), f - i as f32)
+        };
+        let (x0, x1, tx) = at(x, w, self.width);
+        let (y0, y1, ty) = at(y, h, self.height);
+        let s = Self::slot(cfa, x, y);
+        let g = |px: usize, py: usize| self.gains[py * self.width + px][s];
+        let top = g(x0, y0) + (g(x1, y0) - g(x0, y0)) * tx;
+        let bottom = g(x0, y1) + (g(x1, y1) - g(x0, y1)) * tx;
+        top + (bottom - top) * ty
+    }
+
+    /// Multiplies each sample of `mosaic` (black-subtracted) by its gain.
+    pub fn apply(&self, mosaic: &mut BayerPlane<f32>, cfa: Cfa) {
+        let (w, h) = (mosaic.width, mosaic.height);
+        mosaic
+            .data
+            .par_chunks_mut(w)
+            .enumerate()
+            .for_each(|(y, row)| {
+                for (x, v) in row.iter_mut().enumerate() {
+                    *v *= self.gain(cfa, x, y, w, h);
+                }
+            });
+    }
 }
 
 impl RawFrame {
@@ -262,6 +318,46 @@ pub mod synth;
 mod tests {
     use super::*;
 
+    /// One grid cell (2 × 2 points), each point's four gains distinct, over a 5 × 3 BGGR mosaic.
+    fn cell() -> ShadingMap {
+        ShadingMap {
+            width: 2,
+            height: 2,
+            gains: vec![
+                [1.0, 2.0, 3.0, 4.0],
+                [5.0, 6.0, 7.0, 8.0],
+                [9.0, 10.0, 11.0, 12.0],
+                [13.0, 14.0, 15.0, 16.0],
+            ],
+        }
+    }
+
+    #[test]
+    fn shading_gain_picks_the_channel_of_each_bayer_site() {
+        let (m, w, h) = (cell(), 5, 3);
+        // BGGR: (0,0) B, (1,0) G on an even row, (0,1) G on an odd row, (1,1) R.
+        assert_eq!(m.gain(Cfa::Bggr, 0, 0, w, h), 4.0);
+        assert_eq!(m.gain(Cfa::Bggr, 4, 0, w, h), 8.0);
+        assert_eq!(m.gain(Cfa::Bggr, 4, 2, w, h), 16.0);
+        // Halfway down the left edge: between points 0 and 2.
+        assert_eq!(m.gain(Cfa::Bggr, 0, 1, w, h), (3.0 + 11.0) / 2.0);
+        // Middle of the cell, an R site would average all four R gains.
+        let r = |x, y| m.gain(Cfa::Rggb, x, y, w, h);
+        assert_eq!(r(2, 0), (1.0 + 5.0) / 2.0);
+    }
+
+    #[test]
+    fn shading_apply_multiplies_each_sample_by_its_gain() {
+        let m = ShadingMap {
+            width: 3,
+            height: 3,
+            gains: vec![[2.0; 4]; 9],
+        };
+        let mut p = Plane::from_vec(4, 4, vec![0.25f32; 16]);
+        m.apply(&mut p, Cfa::Bggr);
+        assert!(p.data.iter().all(|&v| v == 0.5));
+    }
+
     #[test]
     fn raw_luma_half_equals_luma_of_normalized() {
         let (w, h) = (10, 6);
@@ -283,6 +379,7 @@ mod tests {
             exposure_compensation_ev: None,
             metering_point: None,
             predicted_blur_px: None,
+            shading: None,
         };
         let (a, b) = (f.luma_half(), bayer::luma_half(&f.normalized()));
         let worst = a
@@ -358,6 +455,7 @@ mod tests {
             exposure_compensation_ev: None,
             metering_point: None,
             predicted_blur_px: None,
+            shading: None,
         };
         assert_eq!(f.normalized().data, vec![0.0, 1.0]);
     }

@@ -9,6 +9,7 @@ import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
 import android.util.Pair
 import uniffi.calotype_ffi.FrameMeta
+import uniffi.calotype_ffi.ShadingMeta
 
 /** 10-bit sensors, when neither the result nor the camera reports a white level. */
 private const val DEFAULT_WHITE_LEVEL = 1023
@@ -81,9 +82,23 @@ internal fun frameMeta(
         oisOn = result?.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON },
         exposureCompensationEv = exposureCompensationEv(camera, result),
         meteringPoint = meteringPoint(camera, result),
-        predictedBlurPx = predictedBlurPx
+        predictedBlurPx = predictedBlurPx,
+        shading = result?.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)?.let { map ->
+            shadingMeta(map.columnCount, map.rowCount, FloatArray(map.gainFactorCount).also { map.copyGainFactors(it, 0) })
+        }
     )
 }
+
+/**
+ * The lens shading map for the core (#125): Camera2's gains as they come, four per point
+ * (R, G even row, G odd row, B), row-major; null when there is none or it is the wrong size.
+ */
+internal fun shadingMeta(columns: Int, rows: Int, gains: FloatArray): ShadingMeta? =
+    if (columns < 1 || rows < 1 || gains.size != columns * rows * 4) {
+        null
+    } else {
+        ShadingMeta(width = columns.toUInt(), height = rows.toUInt(), gains = gains.toList())
+    }
 
 /** The exposure compensation the frame was taken with, in EV (its steps × the camera's step). */
 private fun exposureCompensationEv(camera: CameraCharacteristics, result: CaptureResult?): Float? {

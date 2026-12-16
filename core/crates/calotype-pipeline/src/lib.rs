@@ -201,7 +201,7 @@ impl Guides {
 }
 
 /// A small, upright sRGB view of a RAW frame for the on-device models: 2×2 quads averaged into
-/// RGB, box-downscaled to at most `max_side`, then the same white balance, colour matrix, tone
+/// RGB (lens shading corrected), box-downscaled to at most `max_side`, then the same white balance, colour matrix, tone
 /// curve and encoding as a developed photo, so the models see what the photo will look like.
 pub fn preview(frame: &RawFrame, max_side: usize, rotation_degrees: u16) -> Plane<[u8; 3]> {
     use calotype_image::Channel;
@@ -217,7 +217,10 @@ pub fn preview(frame: &RawFrame, max_side: usize, rotation_degrees: u16) -> Plan
         for y in oy..oy + 2 * k {
             for x in ox..ox + 2 * k {
                 let site = Cfa::site(x, y);
-                let v = (p.get(x, y) as f32 - frame.black[site]) * scale[site];
+                let mut v = (p.get(x, y) as f32 - frame.black[site]) * scale[site];
+                if let Some(map) = &frame.shading {
+                    v *= map.gain(frame.cfa, x, y, p.width, p.height);
+                }
                 let c = match frame.cfa.channel(x, y) {
                     Channel::R => 0,
                     Channel::G => 1,
@@ -602,7 +605,7 @@ pub fn develop_late(
         let name = be.as_ref().map_or("unavailable".into(), |b| b.name());
         (be, json!({ "backend": name, "selected_now": selected_now }))
     })?;
-    let (mosaic, reference) = match normalized {
+    let (mut mosaic, reference) = match normalized {
         Ok(single) => (single, first),
         Err(lumas) => {
             let (r, used, noise) = rec.step("reference_selection", || {
@@ -806,6 +809,25 @@ pub fn develop_late(
         }
     };
 
+    // RAW is never shading-corrected by the camera; its own map lifts the corners (#125).
+    rec.step("lens_shading", || {
+        let Some(map) = &reference.shading else {
+            return ((), json!({ "applied": false }));
+        };
+        map.apply(&mut mosaic, reference.cfa);
+        let (lo, hi) = map
+            .gains
+            .iter()
+            .flatten()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &g| (lo.min(g), hi.max(g)));
+        let p = json!({
+            "applied": true,
+            "map": [map.width, map.height],
+            "gain_range": [lo, hi],
+            "source": "STATISTICS_LENS_SHADING_CORRECTION_MAP of the reference frame, bilinear per Bayer site",
+        });
+        ((), p)
+    });
     // `move`: each finishing step consumes its input, so only two images are alive at once.
     let rgb = rec.step("demosaic", move || {
         (
@@ -1306,6 +1328,7 @@ mod tests {
             exposure_compensation_ev: None,
             metering_point: None,
             predicted_blur_px: None,
+            shading: None,
         }
     }
 
@@ -1423,6 +1446,7 @@ mod tests {
             [
                 "normalize",
                 "backend",
+                "lens_shading",
                 "demosaic",
                 "models",
                 "white_balance_ccm",
@@ -1516,6 +1540,61 @@ mod tests {
         assert_eq!(step.params["gains"], json!(expected));
     }
 
+    /// #125: the models see the corners lifted too, as in the photo.
+    #[test]
+    fn preview_applies_the_lens_shading_map() {
+        let f = RawFrame {
+            data: Plane::new(64, 48, 300),
+            shading: Some(calotype_image::ShadingMap {
+                width: 2,
+                height: 2,
+                gains: vec![[1.0; 4], [2.0; 4], [1.0; 4], [2.0; 4]],
+            }),
+            ..frame(300)
+        };
+        let p = preview(&f, 32, 0);
+        assert!(p.get(30, 12)[1] > p.get(1, 12)[1] + 20);
+    }
+
+    /// #125: the camera's lens shading map lifts what the lens darkened before demosaic.
+    #[test]
+    fn lens_shading_lifts_the_side_the_map_says_is_dark() {
+        // Flat grey; the map says the right half of the frame lost half its light.
+        let flat = |v: u16| RawFrame {
+            data: Plane::new(64, 48, v),
+            shading: Some(calotype_image::ShadingMap {
+                width: 2,
+                height: 2,
+                gains: vec![[1.0; 4], [2.0; 4], [1.0; 4], [2.0; 4]],
+            }),
+            ..frame(v)
+        };
+        let d = develop(&[flat(300)], &AuxInputs::default(), &Settings::default()).unwrap();
+        let step = d
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "lens_shading")
+            .unwrap();
+        assert_eq!(step.params["applied"], true);
+        assert_eq!(step.params["map"], json!([2, 2]));
+        assert_eq!(step.params["gain_range"], json!([1.0, 2.0]));
+        let Pixels::Rgb16(rgb) = &d.image else {
+            panic!("16-bit output by default")
+        };
+        let at = |x: usize| rgb.get(x, 24)[1];
+        assert!(at(60) > at(3) + 5000, "right {} vs left {}", at(60), at(3));
+
+        let plain = develop(&[frame(300)], &AuxInputs::default(), &Settings::default()).unwrap();
+        let step = plain
+            .record
+            .steps
+            .iter()
+            .find(|s| s.name == "lens_shading")
+            .unwrap();
+        assert_eq!(step.params["applied"], false);
+    }
+
     #[test]
     fn hot_pixels_step_recorded_for_long_frames() {
         let long = |v: u16| {
@@ -1597,6 +1676,7 @@ mod tests {
                 "align",
                 "merge",
                 "hot_pixels",
+                "lens_shading",
                 "demosaic",
                 "models",
                 "white_balance_ccm",
