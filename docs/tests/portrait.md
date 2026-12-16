@@ -58,6 +58,12 @@ accessory class, as for glasses), and person was 1 − background. "Others" now 
 around the face (`accessories_count_as_the_person_only_close_around_the_face`); checked by running
 the segmenter on that photo on the desktop. Re-shot on the phone: glasses sharp, the tree blurred.
 
-Known limit: an object touching the head's outline with about the hair's brightness (a dark tree
-star) can stay sharp. The segmenter calls it background; the guided filter, which follows the
-photo's edges, carries the person mask into it.
+Then: a tree star touching the top of the head stayed sharp. The phone's own mask (dumped from a
+debug build) had a noise floor of about 0.07 and faint ghosts of background objects, from the GPU
+running the segmenter at FP16; the star's ghost merged with the head's edge. The desktop CPU mask
+of the same preview had none. The GPU now runs at FP32 (ADR-0027,
+`gpu_runs_the_models_at_full_precision`); re-shot on the phone, the mask matches the CPU's and the
+star is blurred. Develop time: 2.50 s (debug build), as before.
+
+Known limit: an ornament right against the ear can stay sharp. The segmenter itself labels it face
+skin, on the CPU too, so no mask refinement removes it.

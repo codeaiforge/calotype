@@ -31,6 +31,15 @@ val PREFERRED_ACCELERATOR = ModelAccelerator.GPU
 internal fun fallbackChain(preferred: ModelAccelerator): List<ModelAccelerator> = ModelAccelerator.entries.drop(preferred.ordinal)
 
 /**
+ * Options for compiling a model on [accelerators]. FP32 on the GPU: its FP16 default left a noise
+ * floor and ghosts of background objects in the person mask, enough for Portrait to keep a star on
+ * the head sharp (#78). The models run while the frames are aligned, so the cost is hidden.
+ */
+internal fun compileOptions(accelerators: Set<Accelerator>) = CompiledModel.Options(accelerators).apply {
+    gpuOptions = CompiledModel.GpuOptions(precision = CompiledModel.GpuOptions.Precision.FP32)
+}
+
+/**
  * A model's purpose as the processing record lists it, with where it ran, e.g. "faces on gpu".
  * The record has no field of its own for the accelerator yet (ADR-0027).
  */
@@ -122,7 +131,7 @@ internal class ModelRuntime(private val context: Context) : AutoCloseable {
     fun loadOn(file: String, accelerator: ModelAccelerator): LoadedModel {
         val env = environment(accelerator) ?: error("no NPU environment")
         val accelerators = setOf(accelerator.litert, Accelerator.CPU)
-        val model = CompiledModel.create(context.assets, file, CompiledModel.Options(accelerators), env)
+        val model = CompiledModel.create(context.assets, file, compileOptions(accelerators), env)
         val buffers = mutableListOf<TensorBuffer>()
         try {
             val inputs = model.createInputBuffers().also { buffers += it }

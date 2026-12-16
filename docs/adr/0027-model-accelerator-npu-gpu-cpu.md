@@ -82,6 +82,11 @@ version change is needed):
 - The NPU runtime (about 0.5 MB) ships even while the GPU is the default.
 - With the GPU default nothing changes at run time; the NPU is only used by the debug benchmark.
 - `purpose` now mixes two facts until the core gets its own field.
+- Amended 2026-12-16 (#78): the GPU runs the models at FP32, not LiteRT's FP16 default. FP16
+  left the person mask a noise floor (never below about 0.07) and faint ghosts of background
+  objects; one merged with the head's outline and kept a tree star sharp in Portrait. At FP32 the
+  phone's mask matches the desktop CPU's. Develop time on the phone did not change (the models
+  run while the frames are aligned).
 
 ## Alternatives considered
 - NNAPI: deprecated, not used (docs/VERSIONS.md).

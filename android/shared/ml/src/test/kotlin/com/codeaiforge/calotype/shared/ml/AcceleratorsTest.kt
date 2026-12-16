@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.shared.ml
 
+import com.google.ai.edge.litert.Accelerator
+import com.google.ai.edge.litert.CompiledModel
 import com.google.ai.edge.litert.Environment
 import java.io.File
 import kotlin.io.path.createTempDirectory
@@ -20,6 +22,13 @@ class AcceleratorsTest {
     fun the_gpu_stays_the_default_until_the_phone_says_otherwise() {
         // ADR-0027: flip to NPU only with docs/tests/model-accelerators.md showing it faster with parity.
         assertEquals(ModelAccelerator.GPU, PREFERRED_ACCELERATOR)
+    }
+
+    @Test
+    fun gpu_runs_the_models_at_full_precision() {
+        // FP16 left a noise floor and ghosts in the person mask (#78).
+        val options = compileOptions(setOf(Accelerator.GPU, Accelerator.CPU))
+        assertEquals(CompiledModel.GpuOptions.Precision.FP32, options.gpuOptions?.precision)
     }
 
     @Test
