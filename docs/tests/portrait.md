@@ -56,4 +56,8 @@ the line is gone, and a new front-camera shot on the phone confirms it.
 Then: the treetop right above the head stayed sharp. The segmenter classed it "others" (its
 accessory class, as for glasses), and person was 1 − background. "Others" now counts only close
 around the face (`accessories_count_as_the_person_only_close_around_the_face`); checked by running
-the segmenter on that photo on the desktop.
+the segmenter on that photo on the desktop. Re-shot on the phone: glasses sharp, the tree blurred.
+
+Known limit: an object touching the head's outline with about the hair's brightness (a dark tree
+star) can stay sharp. The segmenter calls it background; the guided filter, which follows the
+photo's edges, carries the person mask into it.
