@@ -1,0 +1,45 @@
+<!-- SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary -->
+# ADR-0049: In selfies, the reference frame has open eyes and the sharpest face
+- Status: accepted
+- Date: 2026-12-16
+- Deciders: Dimitris Sofianos
+
+## Context
+Every other frame is aligned and merged onto the reference, so the reference decides the face:
+its eyes, its expression, its sharpness. It was the frame with the most gradient energy over the
+whole picture (after the gyro drop, ADR-0030). In a selfie the background and clothes outweigh
+the face, and a blink is invisible to that score. #129 asked for open eyes and a sharp face.
+
+The models ran once, on a preview of frame 0, and develop waited for them only after merge
+(#93): too late for the reference.
+
+## Decision
+- On the front camera, the app runs a face pass before the segmenter: the face detector on frame
+  0's preview (512 px), then, for the largest face, the eye model (models/face-landmarks,
+  models/face-expressions) on a 256 px crop of each frame, twice the face around its centre.
+  `CopiedFrames.face_previews` cuts the crops from the copied RAW frames in parallel.
+- Develop asks for these scores when it chooses the reference (`MlSource.frame_faces`). Among
+  the frames the gyro keeps, those with eyes closed below `EYES_OPEN_MAX` (0.5) win; the
+  sharpest of them by gradient energy over the face box alone. Without a face or a score, the
+  choice is the old one.
+- The segmenter runs after the face pass, still during alignment, so the models finish at the
+  same point of develop as before.
+- The back camera skips the face pass (people are rarely close enough to matter, and its 12 MP
+  develop is near the budget). Re-develop asks for it when the photo's record says the reference
+  was chosen by the face, so it picks the same frame.
+- The record's `reference_selection` step gives `eyes_closed` per frame, `eyes_open_max` and
+  `sharpness_region` (`face` or `frame`).
+
+## Consequences
+### Positive
+- A blink in the sharpest frame no longer becomes the photo's eyes.
+- The face, not the background, decides which frame is sharpest.
+
+### Negative
+- Develop waits for the face pass before alignment (measured below).
+- Only the largest face counts; in a group selfie the others may still blink.
+
+## Alternatives considered
+- **Detecting faces in every frame**: one detection is enough, the frames are already
+  steady enough to merge; the crop is twice the face, so small shifts stay inside it.
+- **Choosing by eyes after merge**: the reference is fixed by then.

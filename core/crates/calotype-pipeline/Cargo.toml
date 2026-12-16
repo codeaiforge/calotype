@@ -13,6 +13,7 @@ calotype-merge = { workspace = true }
 calotype-gpu = { workspace = true }
 calotype-image = { workspace = true }
 calotype-finish = { workspace = true }
+rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

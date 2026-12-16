@@ -25,6 +25,8 @@ data class RecordSummary(
     val referenceIndex: Int,
     /** Content Credentials attached (ADR-0010); null if the photo was saved unsigned. */
     val credentials: Credentials? = null,
+    /** The reference was chosen by the face's sharpness and open eyes (#129), so re-develop asks for them too. */
+    val faceReference: Boolean = false,
     /** The viewfinder zoom the photo was cropped to ("crop" step); 1 for the whole frame. */
     val cropZoom: Float = 1f,
     /**
@@ -60,6 +62,7 @@ data class RecordSummary(
                 generative = o.getBoolean("generative"),
                 referenceIndex = (params("reference_selection") ?: params("merge_fallback"))?.optInt("reference_index") ?: 0,
                 credentials = o.optJSONObject("content_credentials")?.let { Credentials(it.getBoolean("strong_box")) },
+                faceReference = params("reference_selection")?.optString("sharpness_region") == "face",
                 cropZoom = params("crop")?.optDouble("zoom", 1.0)?.toFloat() ?: 1f,
                 mergeFailed = params("merge_fallback")?.optString("reason"),
                 portraitFLook = params("portrait")?.takeIf { it.has("f_look") }?.getDouble("f_look")?.toFloat(),

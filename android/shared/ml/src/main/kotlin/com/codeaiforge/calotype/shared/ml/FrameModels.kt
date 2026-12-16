@@ -7,6 +7,7 @@ import android.util.Log
 import java.util.concurrent.CompletableFuture
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.FaceRect
+import uniffi.calotype_ffi.FrameFaceScores
 import uniffi.calotype_ffi.MlInputs
 import uniffi.calotype_ffi.MlSource
 import uniffi.calotype_ffi.ModelInfo
@@ -16,6 +17,9 @@ private const val TAG = "CalotypeModels"
 /** Longer side of the models' preview, in px: above both inputs (256 and 128). */
 private const val PREVIEW_SIDE = 512u
 private const val HALF = 0.5f
+
+/** Longer side of each frame's face crop, in px: the eye model's input. */
+private const val FACE_SIDE = 256u
 
 /**
  * The on-device models, shared by capture, re-develop and Assist: compiled once per process
@@ -51,11 +55,43 @@ object FrameModels {
      * [analyse] started now on a background thread; develop asks for the result after merge, so
      * the models (GPU) run while the frames are aligned (CPU) instead of before (#93).
      */
-    fun analyseLater(context: Context, frames: CopiedFrames, rotation: UShort): MlSource {
-        val found = CompletableFuture.supplyAsync { analyse(context, frames, rotation) }
+    fun analyseLater(context: Context, frames: CopiedFrames, rotation: UShort, eyes: Boolean = false): MlSource {
+        // Eyes first (the reference is chosen before merge), then the segmenter (needed after it).
+        val faces = CompletableFuture.supplyAsync { if (eyes) frameFaces(context, frames, rotation) else null }
+        val found = faces.handleAsync { _, _ -> analyse(context, frames, rotation) }
         return object : MlSource {
             override fun get(): MlInputs? = found.join()
+
+            override fun frameFaces(): FrameFaceScores? = faces.join()
         }
+    }
+
+    /**
+     * The largest face in frame 0's preview and how closed its eyes are in each frame (#129), so
+     * develop picks an open-eyed, face-sharp reference. Null without a face or on any failure.
+     */
+    fun frameFaces(context: Context, frames: CopiedFrames, rotation: UShort): FrameFaceScores? = try {
+        val start = SystemClock.elapsedRealtime()
+        val preview = frames.preview(PREVIEW_SIDE, rotation)
+        val image = RgbImage(preview.width.toInt(), preview.height.toInt(), preview.rgb)
+        val face = synchronized(lock) { mainFace(models(context).faces(image)) }
+        face?.let {
+            val region = cropRegion(it)
+            val inside = inCrop(it, region)
+            val crops = frames.facePreviews(FaceRect(region.x0, region.y0, region.x1, region.y1, it.score), FACE_SIDE, rotation)
+            val closed = crops.map { crop ->
+                val image = RgbImage(crop.width.toInt(), crop.height.toInt(), crop.rgb)
+                expressions(context, image, listOf(inside)).single()?.eyesClosed
+            }
+            val shown = closed.map { c -> c?.let { "%.2f".format(it) } }
+            Log.i(TAG, "eyes closed per frame $shown in ${SystemClock.elapsedRealtime() - start} ms")
+            FrameFaceScores(FaceRect(it.x0, it.y0, it.x1, it.y1, it.score), closed)
+        }
+    } catch (
+        @Suppress("TooGenericExceptionCaught") e: Exception
+    ) {
+        Log.w(TAG, "per-frame eye check failed; choosing the reference without it", e)
+        null
     }
 
     /**

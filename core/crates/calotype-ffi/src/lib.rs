@@ -10,7 +10,7 @@ uniffi::setup_scaffolding!();
 use calotype_finish::lens::LensProfile;
 use calotype_image::{Cfa, Plane, RawFrame};
 use calotype_pipeline::{
-    AuxInputs, FaceBox, ModelUse, PixelFormat, Pixels, PortraitLook, Settings,
+    AuxInputs, FaceBox, FrameFaces, ModelUse, PixelFormat, Pixels, PortraitLook, Settings,
 };
 use std::sync::Arc;
 
@@ -313,6 +313,33 @@ pub struct MlInputs {
     pub models: Vec<ModelInfo>,
 }
 
+/// The burst's main face and how closed its eyes are in each frame (0 open … 1 closed; None
+/// where the eye models did not see it): the reference frame prefers open eyes (#129).
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct FrameFaceScores {
+    /// In the upright photo, as shares.
+    pub face: FaceRect,
+    pub eyes_closed: Vec<Option<f32>>,
+}
+
+/// The core's [`FrameFaces`]; a score that is not a number from 0 to 1 counts as unknown.
+fn faces_from(f: FrameFaceScores) -> FrameFaces {
+    FrameFaces {
+        face: FaceBox {
+            x0: f.face.x0,
+            y0: f.face.y0,
+            x1: f.face.x1,
+            y1: f.face.y1,
+            score: f.face.score,
+        },
+        eyes_closed: f
+            .eyes_closed
+            .into_iter()
+            .map(|c| c.filter(|c| (0.0..=1.0).contains(c)))
+            .collect(),
+    }
+}
+
 fn aux_from(ml: MlInputs) -> Result<AuxInputs, FfiError> {
     let (w, h) = (ml.skin_width as usize, ml.skin_height as usize);
     let skin = if ml.skin.is_empty() {
@@ -360,6 +387,7 @@ fn aux_from(ml: MlInputs) -> Result<AuxInputs, FfiError> {
             })
             .collect(),
         lens: None,
+        frame_faces: None,
     })
 }
 
@@ -457,6 +485,7 @@ fn develop_frames(
 ) -> Result<DevelopResult, FfiError> {
     develop_frames_late(
         Burst::together(burst),
+        || aux.frame_faces.clone(),
         || Ok(aux.clone()),
         rotation_degrees,
         crop_zoom,
@@ -489,6 +518,7 @@ impl<'a> Burst<'a> {
 #[allow(clippy::too_many_arguments)] // each is a separate fact the app passes through
 fn develop_frames_late(
     burst: Burst<'_>,
+    faces: impl FnOnce() -> Option<FrameFaces>,
     aux: impl FnOnce() -> Result<AuxInputs, FfiError>,
     rotation_degrees: u16,
     crop_zoom: f32,
@@ -526,6 +556,7 @@ fn develop_frames_late(
     let dev = match burst.fallback {
         None => calotype_pipeline::develop_late(
             burst.frames,
+            faces,
             || {
                 aux().unwrap_or_else(|e| {
                     late_error = Some(e);
@@ -860,6 +891,7 @@ impl CopiedFrames {
         let lens = lens.map(|l| LensProfile { k1: l.k1, k2: l.k2 });
         develop_frames_late(
             Burst::together(&self.frames),
+            || ml.frame_faces().map(faces_from),
             || {
                 let mut aux = ml.get().map(aux_from).transpose()?.unwrap_or_default();
                 aux.lens = lens;
@@ -901,6 +933,7 @@ impl CopiedFrames {
                 frames: &self.frames,
                 fallback: Some(&reason),
             },
+            || None,
             || Ok(aux),
             rotation_degrees,
             crop_zoom,
@@ -944,6 +977,29 @@ impl CopiedFrames {
             height: img.height as u32,
             rgb: img.data.iter().flatten().copied().collect(),
         }
+    }
+
+    /// A small upright sRGB crop of `region` (shares of the upright photo) from every frame, for
+    /// the eye models (#129); only the region's pixels are read, the frames in parallel.
+    pub fn face_previews(
+        &self,
+        region: FaceRect,
+        max_side: u32,
+        rotation_degrees: u16,
+    ) -> Vec<PreviewImage> {
+        calotype_pipeline::face_previews(
+            &self.frames,
+            [region.x0, region.y0, region.x1, region.y1],
+            max_side as usize,
+            rotation_degrees,
+        )
+        .into_iter()
+        .map(|img| PreviewImage {
+            width: img.width as u32,
+            height: img.height as u32,
+            rgb: img.data.iter().flatten().copied().collect(),
+        })
+        .collect()
     }
 
     /// Keeps the burst for re-developing (ADR-0011): every frame as a zstd-compressed DNG
@@ -1081,6 +1137,9 @@ pub fn decode_jpeg(jpeg: Vec<u8>, max_side: u32) -> Result<PreviewImage, FfiErro
 #[uniffi::export(with_foreign)]
 pub trait MlSource: Send + Sync {
     fn get(&self) -> Option<MlInputs>;
+    /// The face and each frame's eyes (#129), asked for before alignment: Kotlin runs these
+    /// models first, ahead of the segmenter. None develops as before.
+    fn frame_faces(&self) -> Option<FrameFaceScores>;
 }
 
 /// The key that signs Content Credentials (ADR-0010), implemented in Kotlin over an Android
@@ -1350,16 +1409,86 @@ mod tests {
     }
 
     /// The models' findings, ready at once.
-    struct Ready(Option<MlInputs>);
+    struct Ready(Option<MlInputs>, Option<FrameFaceScores>);
 
     impl MlSource for Ready {
         fn get(&self) -> Option<MlInputs> {
             self.0.clone()
         }
+        fn frame_faces(&self) -> Option<FrameFaceScores> {
+            self.1.clone()
+        }
     }
 
     fn ready(ml: Option<MlInputs>) -> Arc<dyn MlSource> {
-        Arc::new(Ready(ml))
+        Arc::new(Ready(ml, None))
+    }
+
+    /// #129: a crop of the face from every frame for the eye models, and their scores reach the
+    /// reference choice; scores out of range are dropped, not trusted.
+    #[test]
+    fn face_crops_and_eye_scores_reach_the_reference_choice() {
+        let spec = BurstSpec {
+            width: 96,
+            height: 64,
+            frames: 3,
+            cfa: Cfa::Rggb,
+            max_shift: 1.0,
+            exposure: 0.5,
+            noise: [0.002, 0.0004],
+            seed: 5,
+            moving_square: false,
+        };
+        let copied = CopiedFrames {
+            frames: synth::burst(&Waves::new(3), &spec).0,
+        };
+        let face = FaceRect {
+            x0: 0.25,
+            y0: 0.25,
+            x1: 0.75,
+            y1: 0.75,
+            score: 0.9,
+        };
+        let crops = copied.face_previews(face.clone(), 16, 0);
+        assert_eq!(crops.len(), 3);
+        assert_eq!(
+            (crops[0].width, crops[0].height),
+            (12, 8),
+            "24x16 quads / 2"
+        );
+
+        let record = |eyes: Vec<Option<f32>>| -> serde_json::Value {
+            let faces = FrameFaceScores {
+                face: face.clone(),
+                eyes_closed: eyes,
+            };
+            let r = copied
+                .develop(
+                    0,
+                    Arc::new(Ready(None, Some(faces))),
+                    None,
+                    1.0,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+            let rec: serde_json::Value = serde_json::from_str(&r.record_json).unwrap();
+            rec["steps"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|s| s["name"] == "reference_selection")
+                .unwrap()["params"]
+                .clone()
+        };
+        let p = record(vec![Some(0.9), Some(0.1), Some(0.9)]);
+        assert_eq!(p["reference_index"], 1, "the only open eyes");
+        assert_eq!(p["sharpness_region"], "face");
+        let p = record(vec![Some(f32::NAN), Some(1.5), Some(0.1)]);
+        assert_eq!(p["eyes_closed"], serde_json::json!([null, null, 0.1f32]));
     }
 
     #[test]
@@ -1961,6 +2090,7 @@ mod tests {
     fn develop_with(frames: &[RawFrame], camera: Arc<FakeCamera>) -> DevelopResult {
         develop_frames_late(
             Burst::together(frames),
+            || None,
             || Ok(AuxInputs::default()),
             90,
             1.0,
@@ -2002,6 +2132,7 @@ mod tests {
         let frames = lamp_burst();
         develop_frames_late(
             Burst::together(&frames),
+            || None,
             || aux_from(person_ml(vec![1.0, 0.0, 1.0, 0.0])),
             90,
             1.0,

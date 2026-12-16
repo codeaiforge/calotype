@@ -66,6 +66,7 @@ import org.json.JSONObject
 import uniffi.calotype_ffi.BurstExposurePlan
 import uniffi.calotype_ffi.CopiedFrames
 import uniffi.calotype_ffi.DevelopResult
+import uniffi.calotype_ffi.FrameFaceScores
 import uniffi.calotype_ffi.LensCorrection
 import uniffi.calotype_ffi.MlInputs
 import uniffi.calotype_ffi.MlSource
@@ -367,7 +368,9 @@ class CapturePhoto internal constructor(context: Context, private val camera: Ca
             mutableStatus.value = CaptureStatus.Working(DEVELOPING, pending.get(), quick, t1, taken.count, expected = expected)
             copied.use { frames ->
                 // The core asks for the models' findings after merge and demosaic: the card's one real signal.
-                val ml = FrameModels.analyseLater(appContext, frames, rotation).onAsked {
+                // Selfies: the reference is the frame with open eyes and the sharpest face (#129).
+                val eyes = camera.facing.value == Facing.Front
+                val ml = FrameModels.analyseLater(appContext, frames, rotation, eyes).onAsked {
                     mutableStatus.update { (it as? CaptureStatus.Working)?.copy(merged = true) ?: it }
                 }
                 val lens = lensCorrection(camera.selected.value)
@@ -568,6 +571,8 @@ private fun MlSource.onAsked(asked: () -> Unit) = object : MlSource {
         asked()
         return this@onAsked.get()
     }
+
+    override fun frameFaces(): FrameFaceScores? = this@onAsked.frameFaces()
 }
 
 /**

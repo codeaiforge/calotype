@@ -41,8 +41,11 @@ class OnDeviceModels(context: Context) : AutoCloseable {
 
     fun analyse(image: RgbImage): Analysis {
         val (skin, person) = segment(segmenter, image)
-        return Analysis(SEGMENTER_INPUT, SEGMENTER_INPUT, skin, person, detectFaces(detector, image))
+        return Analysis(SEGMENTER_INPUT, SEGMENTER_INPUT, skin, person, faces(image))
     }
+
+    /** The face detector alone (about 17 ms), for the per-frame eye check ahead of the segmenter. */
+    fun faces(image: RgbImage): List<Face> = detectFaces(detector, image)
 
     override fun close() {
         segmenter.close()

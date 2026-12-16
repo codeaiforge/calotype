@@ -140,6 +140,19 @@ pub struct AuxInputs {
     /// The camera's distortion from the in-app calibration (#36); None leaves the photo as the
     /// lens drew it.
     pub lens: Option<calotype_finish::lens::LensProfile>,
+    /// The face and each frame's eyes, for the reference frame (#129); [`develop_late`] takes it
+    /// on its own, earlier than the rest.
+    pub frame_faces: Option<FrameFaces>,
+}
+
+/// The main face of a burst and, per frame, how closed its eyes are (0 open … 1 closed; None
+/// where the eye models did not see the face): the reference frame prefers open eyes and the
+/// sharpest face (#129).
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameFaces {
+    /// In the upright photo, like [`AuxInputs::faces`].
+    pub face: FaceBox,
+    pub eyes_closed: Vec<Option<f32>>,
 }
 
 /// A detected face: a box in 0..=1 coordinates of the upright frame, and the detector's score.
@@ -210,15 +223,26 @@ impl Guides {
 /// RGB (lens shading corrected), box-downscaled to at most `max_side`, then the same white balance, colour matrix, tone
 /// curve and encoding as a developed photo, so the models see what the photo will look like.
 pub fn preview(frame: &RawFrame, max_side: usize, rotation_degrees: u16) -> Plane<[u8; 3]> {
+    let (qw, qh) = (frame.data.width / 2, frame.data.height / 2);
+    preview_window(frame, [0, 0, qw, qh], max_side, rotation_degrees)
+}
+
+/// [`preview`] of the quads x0..x1, y0..y1 (2×2 Bayer sites each) of `frame`.
+fn preview_window(
+    frame: &RawFrame,
+    [qx0, qy0, qx1, qy1]: [usize; 4],
+    max_side: usize,
+    rotation_degrees: u16,
+) -> Plane<[u8; 3]> {
     use calotype_image::Channel;
     let p = &frame.data;
-    let (qw, qh) = (p.width / 2, p.height / 2);
+    let (qw, qh) = (qx1 - qx0, qy1 - qy0);
     let k = qw.max(qh).div_ceil(max_side.max(1)).max(1);
     let (w, h) = ((qw / k).max(1), (qh / k).max(1));
     let scale: [f32; 4] = std::array::from_fn(|s| 1.0 / (frame.white - frame.black[s]).max(1.0));
     let mut rgb = Plane::new(w, h, [0.0f32; 3]);
     for (i, out) in rgb.data.iter_mut().enumerate() {
-        let (ox, oy) = ((i % w) * k * 2, (i / w) * k * 2);
+        let (ox, oy) = ((qx0 + (i % w) * k) * 2, (qy0 + (i / w) * k) * 2);
         let (mut sum, mut n) = ([0.0f32; 3], [0.0f32; 3]);
         for y in oy..oy + 2 * k {
             for x in ox..ox + 2 * k {
@@ -323,6 +347,7 @@ pub fn select_reference(
     scores: &[f32],
     blur: &[Option<f32>],
     light: &[Option<f32>],
+    eyes_closed: &[Option<f32>],
 ) -> (usize, Vec<usize>) {
     assert_eq!(scores.len(), blur.len(), "one blur value per frame");
     assert_eq!(scores.len(), light.len(), "one light value per frame");
@@ -355,13 +380,86 @@ pub fn select_reference(
             .copied()
             .filter(|&i| blur[i].is_some_and(|b| b <= m * BLUR_TIE_RATIO + BLUR_TIE_PX))
             .collect(),
-        None => kept,
+        None => kept.clone(),
     };
-    let r = candidates
+    // Open eyes first (#129): among the candidates, else among the kept frames, else as before.
+    let open = |i: &usize| {
+        eyes_closed
+            .get(*i)
+            .copied()
+            .flatten()
+            .is_some_and(|c| c <= EYES_OPEN_MAX)
+    };
+    let open_candidates: Vec<usize> = candidates.iter().copied().filter(open).collect();
+    let open_kept: Vec<usize> = kept.iter().copied().filter(open).collect();
+    let pool = if !open_candidates.is_empty() {
+        open_candidates
+    } else if !open_kept.is_empty() {
+        open_kept
+    } else {
+        candidates
+    };
+    let r = pool
         .into_iter()
         .max_by(|&a, &b| scores[a].total_cmp(&scores[b]))
         .expect("at least one frame is kept");
     (r, dropped)
+}
+
+/// The face's eyes count as open at or below this eyes-closed score (the blendshapes' blink
+/// scores, the larger eye's; #129).
+pub const EYES_OPEN_MAX: f32 = 0.5;
+
+/// The part of `p` inside box `b` (x0, y0, x1, y1 as shares), at least 3 × 3 pixels.
+fn region_of(p: &Plane<f32>, b: [f32; 4]) -> Plane<f32> {
+    let q = |v: f32, n: usize| ((v.clamp(0.0, 1.0) * n as f32) as usize).min(n.saturating_sub(3));
+    let (x0, y0) = (q(b[0], p.width), q(b[1], p.height));
+    let w = ((b[2] - b[0]).max(0.0) * p.width as f32) as usize;
+    let h = ((b[3] - b[1]).max(0.0) * p.height as f32) as usize;
+    p.cropped(x0, y0, w.clamp(3, p.width - x0), h.clamp(3, p.height - y0))
+}
+
+/// A box (x0, y0, x1, y1, shares of the upright photo) in the sensor's orientation, before the
+/// develop's final clockwise turn by `rotation_degrees`.
+pub fn upright_to_sensor(b: [f32; 4], rotation_degrees: u16) -> [f32; 4] {
+    let [x0, y0, x1, y1] = b;
+    match rotation_degrees % 360 {
+        90 => [y0, 1.0 - x1, y1, 1.0 - x0],
+        180 => [1.0 - x1, 1.0 - y1, 1.0 - x0, 1.0 - y0],
+        270 => [1.0 - y1, x0, 1.0 - y0, x1],
+        _ => b,
+    }
+}
+
+/// [`preview`] of one region of each frame (x0, y0, x1, y1 as shares of the upright photo), in
+/// parallel: the face crops the eye models score per frame (#129). Only the region's pixels are
+/// read.
+pub fn face_previews(
+    frames: &[RawFrame],
+    region: [f32; 4],
+    max_side: usize,
+    rotation_degrees: u16,
+) -> Vec<Plane<[u8; 3]>> {
+    use rayon::prelude::*;
+    let s = upright_to_sensor(region, rotation_degrees);
+    frames
+        .par_iter()
+        .map(|f| {
+            let (qw, qh) = (f.data.width / 2, f.data.height / 2);
+            let q = |v: f32, n: usize| ((v.clamp(0.0, 1.0) * n as f32).round() as usize).min(n);
+            let (x0, y0) = (q(s[0], qw), q(s[1], qh));
+            let (x1, y1) = (
+                q(s[2], qw).max(x0 + 1).min(qw),
+                q(s[3], qh).max(y0 + 1).min(qh),
+            );
+            preview_window(
+                f,
+                [x0.min(qw - 1), y0.min(qh - 1), x1, y1],
+                max_side,
+                rotation_degrees,
+            )
+        })
+        .collect()
 }
 
 /// Frames whose light (exposure × ISO) is more than [`STRAY_LIGHT_RATIO`] from the burst's median:
@@ -505,7 +603,7 @@ pub fn develop(
     aux: &AuxInputs,
     settings: &Settings,
 ) -> Result<Developed, DevelopError> {
-    develop_late(burst, || aux.clone(), settings)
+    develop_late(burst, || aux.frame_faces.clone(), || aux.clone(), settings)
 }
 
 /// When the burst could not be developed together (#83, ADR-0037), for `reason` (the class of the
@@ -531,7 +629,7 @@ pub fn develop_sharpest(
         .collect();
     let blur: Vec<Option<f32>> = burst.iter().map(|f| f.predicted_blur_px).collect();
     let light: Vec<Option<f32>> = burst.iter().map(light).collect();
-    let (r, _) = select_reference(&scores, &blur, &light);
+    let (r, _) = select_reference(&scores, &blur, &light, &[]);
     let chosen_ms = started.elapsed().as_secs_f64() * 1e3;
     let mut dev = develop(std::slice::from_ref(&burst[r]), aux, settings)?;
     let best = scores.iter().copied().fold(f32::MIN_POSITIVE, f32::max);
@@ -564,6 +662,7 @@ pub fn develop_sharpest(
 /// the app runs the models while the frames are aligned and merged (#93).
 pub fn develop_late(
     burst: &[RawFrame],
+    faces: impl FnOnce() -> Option<FrameFaces>,
     aux: impl FnOnce() -> AuxInputs,
     settings: &Settings,
 ) -> Result<Developed, DevelopError> {
@@ -620,13 +719,24 @@ pub fn develop_late(
                 let floor = first
                     .noise
                     .unwrap_or_else(|| calotype_merge::estimate_noise(&first.normalized()));
+                // With a face, its region's sharpness and its eyes decide (#129); the face pass
+                // runs ahead of the other models, so this waits for it alone.
+                let faces = faces().filter(|f| f.eyes_closed.len() == lumas.len());
+                let region = faces
+                    .as_ref()
+                    .map(|f| upright_to_sensor([f.face.x0, f.face.y0, f.face.x1, f.face.y1], settings.rotation_degrees));
                 let scores: Vec<f32> = lumas
                     .iter()
-                    .map(|l| calotype_align::sharpness(l, floor))
+                    .map(|l| match region {
+                        Some(b) => calotype_align::sharpness(&region_of(l, b), floor),
+                        None => calotype_align::sharpness(l, floor),
+                    })
                     .collect();
+                let eyes: Vec<Option<f32>> =
+                    faces.as_ref().map(|f| f.eyes_closed.clone()).unwrap_or_default();
                 let blur: Vec<Option<f32>> = burst.iter().map(|f| f.predicted_blur_px).collect();
                 let light: Vec<Option<f32>> = burst.iter().map(light).collect();
-                let (r, dropped) = select_reference(&scores, &blur, &light);
+                let (r, dropped) = select_reference(&scores, &blur, &light, &eyes);
                 let noise = burst[r]
                     .noise
                     .unwrap_or_else(|| calotype_merge::estimate_noise(&burst[r].normalized()));
@@ -651,6 +761,9 @@ pub fn develop_late(
                         "reference_index": r,
                         // Relative to the sharpest frame, so bursts compare (the CalotypeBlur log).
                         "sharpness": scores.iter().map(|&v| round(v / best)).collect::<Vec<_>>(),
+                        "eyes_closed": eyes,
+                        "eyes_open_max": EYES_OPEN_MAX,
+                        "sharpness_region": if region.is_some() { "face" } else { "frame" },
                         "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
                         "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
                         "dropped_frames": dropped,
@@ -1767,16 +1880,141 @@ mod tests {
             Some(burst * 1.1),
             Some(burst),
         ];
-        let (r, dropped) = select_reference(&[0.7, 0.0, 0.6, 0.9, 1.0, 0.6], &blur, &light);
+        let (r, dropped) = select_reference(&[0.7, 0.0, 0.6, 0.9, 1.0, 0.6], &blur, &light, &[]);
         // Without frame 1 the least is 9 px: candidates up to 11.75 px (3, 4, 5); 4 scores highest.
         assert_eq!(r, 4);
         assert!(dropped.contains(&1), "stray frame dropped: {dropped:?}");
     }
 
+    /// #129: a blink in the sharpest frame: the sharpest frame with open eyes is the reference.
+    #[test]
+    fn a_blink_in_the_sharpest_frame_picks_open_eyes() {
+        let none = [None; 3];
+        let eyes = [Some(0.1), Some(0.9), Some(0.2)];
+        assert_eq!(select_reference(&[1.0, 3.0, 2.0], &none, &none, &eyes).0, 2);
+        // Open eyes outside the steadiest frames still win over closed ones among them.
+        let blur = [Some(1.0), Some(1.0), Some(4.0)];
+        let shut = [Some(0.8), Some(0.9), Some(0.1)];
+        assert_eq!(select_reference(&[3.0, 2.0, 1.0], &blur, &none, &shut).0, 2);
+        // Eyes closed in every frame, or not known: the sharpest, as before.
+        let all = [Some(0.8); 3];
+        assert_eq!(select_reference(&[1.0, 3.0, 2.0], &none, &none, &all).0, 1);
+        assert_eq!(select_reference(&[1.0, 3.0, 2.0], &none, &none, &[]).0, 1);
+    }
+
+    /// #129: with a face, the reference is the frame with open eyes and the sharpest face, not
+    /// the sharpest frame overall.
+    #[test]
+    fn the_reference_follows_the_face_and_its_eyes() {
+        // 64 × 48; the face box is the left half. Checkers of `amp` inside or outside it.
+        let textured = |amp_face: u16, amp_rest: u16| {
+            let mut f = RawFrame {
+                data: Plane::new(64, 48, 400),
+                noise: Some([1e-6, 1e-8]),
+                ..frame(400)
+            };
+            for y in 0..48 {
+                for x in 0..64 {
+                    let amp = if x < 32 { amp_face } else { amp_rest };
+                    let on = (x / 4 + y / 4) % 2 == 0;
+                    f.data.set(x, y, if on { 400 + amp } else { 400 });
+                }
+            }
+            f
+        };
+        // Frame 0: sharp face, soft elsewhere. Frame 1: soft face, very sharp elsewhere.
+        // Frame 2: the sharpest face, eyes closed.
+        let burst = [textured(300, 0), textured(50, 500), textured(400, 0)];
+        let face = FaceBox {
+            x0: 0.0,
+            y0: 0.0,
+            x1: 0.5,
+            y1: 1.0,
+            score: 0.9,
+        };
+        let pick = |faces: Option<FrameFaces>| {
+            let aux = AuxInputs {
+                frame_faces: faces,
+                ..Default::default()
+            };
+            let d = develop(&burst, &aux, &Settings::default()).unwrap();
+            let step = d
+                .record
+                .steps
+                .iter()
+                .find(|s| s.name == "reference_selection")
+                .unwrap();
+            (
+                step.params["reference_index"].clone(),
+                step.params["eyes_closed"].clone(),
+            )
+        };
+        let eyes = vec![Some(0.1), Some(0.1), Some(0.95)];
+        let (r, closed) = pick(Some(FrameFaces {
+            face,
+            eyes_closed: eyes.clone(),
+        }));
+        assert_eq!(r, 0, "open eyes, then the sharpest face");
+        assert_eq!(closed, json!(eyes));
+        assert_eq!(pick(None).0, 1, "no face: the sharpest frame overall");
+    }
+
+    /// #129: a face box in the upright photo, back in the sensor's orientation (the inverse of
+    /// `Plane::rotated`).
+    #[test]
+    fn an_upright_box_maps_back_to_the_sensor() {
+        let b = [0.1, 0.2, 0.3, 0.6];
+        assert_eq!(upright_to_sensor(b, 0), b);
+        for rot in [90u16, 180, 270] {
+            // A marked sensor cell lands in the box after the turn.
+            let (w, h) = (20usize, 10usize);
+            let s = upright_to_sensor(b, rot);
+            let (x, y) = (
+                ((s[0] + s[2]) / 2.0 * w as f32) as usize,
+                ((s[1] + s[3]) / 2.0 * h as f32) as usize,
+            );
+            let mut p = Plane::new(w, h, 0u8);
+            p.set(x, y, 1);
+            let up = p.rotated(rot);
+            let i = up.data.iter().position(|&v| v == 1).unwrap();
+            let (u, v) = (
+                (i % up.width) as f32 / up.width as f32,
+                (i / up.width) as f32 / up.height as f32,
+            );
+            assert!(
+                u >= b[0] && u <= b[2] && v >= b[1] && v <= b[3],
+                "{rot}: {u}, {v}"
+            );
+        }
+    }
+
+    /// #129: a preview of one region of each frame: the whole frame gives the usual preview, a
+    /// region only its part.
+    #[test]
+    fn face_previews_cover_their_region_of_each_frame() {
+        let mut f = RawFrame {
+            data: Plane::new(64, 48, 100),
+            ..frame(100)
+        };
+        for y in 0..24 {
+            for x in 32..64 {
+                f.data.set(x, y, 900);
+            }
+        }
+        let whole = face_previews(std::slice::from_ref(&f), [0.0, 0.0, 1.0, 1.0], 32, 0);
+        assert_eq!(whole[0], preview(&f, 32, 0));
+        // The bright top-right quarter alone: one level all over, where the whole frame has two.
+        let part = face_previews(&[f.clone(), f], [0.5, 0.0, 1.0, 0.5], 16, 0);
+        assert_eq!(part.len(), 2);
+        let uniform = |p: &Plane<[u8; 3]>| p.data.iter().all(|v| *v == p.data[0]);
+        assert!(uniform(&part[1]) && !uniform(&whole[0]));
+        assert_eq!((part[1].width, part[1].height), (16, 12));
+    }
+
     #[test]
     fn without_gyro_the_sharpest_frame_is_the_reference() {
         assert_eq!(
-            select_reference(&[1.0, 3.0, 2.0], &[None; 3], &[None; 12][..3]),
+            select_reference(&[1.0, 3.0, 2.0], &[None; 3], &[None; 12][..3], &[]),
             (1, vec![])
         );
     }
@@ -1790,7 +2028,7 @@ mod tests {
         // Least 0.9 → candidates up to 0.9 × 1.25 + 0.5 = 1.625: frames 0, 2, 3; frame 2 scores
         // highest. Least 0.9 → limit max(12, 1.8) = 12 px: frames 1 and 4 go.
         assert_eq!(
-            select_reference(&scores, &blur, &[None; 12][..blur.len()]),
+            select_reference(&scores, &blur, &[None; 12][..blur.len()], &[]),
             (2, vec![1, 4])
         );
     }
@@ -1804,7 +2042,7 @@ mod tests {
             8.254, 5.79, 31.716, 11.277, 18.27, 24.17, 10.39, 8.25, 12.538, 7.951, 13.471, 30.925,
         ]
         .map(Some);
-        let (r, dropped) = select_reference(&[1.0; 12], &blur, &[None; 12][..blur.len()]);
+        let (r, dropped) = select_reference(&[1.0; 12], &blur, &[None; 12][..blur.len()], &[]);
         assert_eq!(r, 1);
         assert_eq!(dropped, vec![2, 4, 5, 8, 10, 11]);
     }
@@ -1812,7 +2050,7 @@ mod tests {
     #[test]
     fn a_burst_that_shook_throughout_keeps_its_frames() {
         let blur = [Some(20.0), Some(30.0), Some(35.0), Some(38.0)];
-        let (r, dropped) = select_reference(&[1.0; 4], &blur, &[None; 12][..blur.len()]);
+        let (r, dropped) = select_reference(&[1.0; 4], &blur, &[None; 12][..blur.len()], &[]);
         assert_eq!((r, dropped), (0, vec![]));
     }
 
@@ -1821,13 +2059,13 @@ mod tests {
         // Limit 12 px: frame 2 is clearly blurred, but dropping it would leave 2.
         let three = [Some(0.5), Some(1.0), Some(30.0)];
         assert_eq!(
-            select_reference(&[2.0, 1.0, 1.0], &three, &[None; 12][..three.len()]),
+            select_reference(&[2.0, 1.0, 1.0], &three, &[None; 12][..three.len()], &[]),
             (0, vec![])
         );
         // With a fourth frame it can go.
         let four = [Some(0.5), Some(1.0), Some(30.0), Some(0.8)];
         assert_eq!(
-            select_reference(&[1.0; 4], &four, &[None; 12][..four.len()]).1,
+            select_reference(&[1.0; 4], &four, &[None; 12][..four.len()], &[]).1,
             vec![2]
         );
     }
@@ -1837,7 +2075,7 @@ mod tests {
         let scores = [9.0, 1.0, 1.0, 2.0];
         let blur = [None, Some(1.0), Some(40.0), Some(1.1)];
         assert_eq!(
-            select_reference(&scores, &blur, &[None; 12][..blur.len()]),
+            select_reference(&scores, &blur, &[None; 12][..blur.len()], &[]),
             (3, vec![2])
         );
     }

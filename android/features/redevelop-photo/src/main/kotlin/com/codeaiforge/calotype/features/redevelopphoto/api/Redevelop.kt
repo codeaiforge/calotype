@@ -100,7 +100,12 @@ class Redevelop private constructor(context: Context) {
                     DevelopPerformance.run(appContext) { thermal ->
                         frames.develop(
                             rotation,
-                            FrameModels.analyseLater(appContext, frames, rotation),
+                            FrameModels.analyseLater(
+                                appContext,
+                                frames,
+                                rotation,
+                                eyes = oldRecord?.let(RecordSummary::parse)?.faceReference == true
+                            ),
                             lenses.get(burst.cameraId)?.let {
                                 LensCorrection(it.k1, it.k2)
                             },

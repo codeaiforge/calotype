@@ -60,6 +60,9 @@ mode, Ultra HDR photos, and dim indoor photos and selfies that look natural.
 - **Skin texture in selfies** (#128, ADR-0048): on a face's skin, sharpening leaves faint
   texture (pores, fine lines) alone and keeps lashes, brows and glasses as sharp as before.
 
+- **Open eyes in selfies** (#129, ADR-0049): the frame the others are merged onto is one with
+  open eyes and the sharpest face, not the sharpest background.
+
 ### Fixed
 
 - **Steadiness arc** (#102): the amber arc around the shutter now shows; it was drawn under the

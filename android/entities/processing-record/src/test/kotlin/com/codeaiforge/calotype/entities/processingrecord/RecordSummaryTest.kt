@@ -49,6 +49,14 @@ class RecordSummaryTest {
         assertEquals(RecordSummary.Credentials(strongBox = true), RecordSummary.parse(signed)!!.credentials)
     }
 
+    /** Re-develop picks the reference as capture did: by the face and its eyes when the record says so (#129). */
+    @Test
+    fun a_reference_chosen_by_the_face_is_read() {
+        assertFalse(RecordSummary.parse(record)!!.faceReference)
+        val byFace = record.replace("\"reference_index\":3}", "\"reference_index\":3,\"sharpness_region\":\"face\"}")
+        assertTrue(RecordSummary.parse(byFace)!!.faceReference)
+    }
+
     /** Re-develop crops again by the recorded zoom (#71); whole-frame photos read as 1×. */
     @Test
     fun the_recorded_crop_zoom_is_read() {
