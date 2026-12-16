@@ -28,17 +28,20 @@ record; no images of people are committed, only numbers and verdicts.
 
 ## Results
 
-Not measured yet: needs the owner with the phone.
+Owner session, 2026-12-16, on the Redmi Note 14 5G (debug build for the looks, benchmark build for
+the times). Blank cells were not tested.
 
 | Check | Back | Front | Pass |
 |---|---|---|---|
-| Person: edges (hair, glasses, shoulders) | | | |
-| Person: halo | | | |
+| Person: edges (hair, glasses, shoulders) | glasses and short hair clean; a jacket on the chair is kept sharp as clothing | clean | yes |
+| Person: halo | none after the edge ramp | a pale sweater fringe at f/1.4, fixed by the edge ramp (0.3–0.6) | yes |
 | Person: bright points are discs | | | |
-| No person: message and record | | | |
+| No person: message and record | no blur, `portrait` step 28–38 ms | message shown, record says "no person found" | yes |
 | Hair against bright window | | | |
-| Develop time (≤ 4.5 s) | | | |
-| Native heap peak (≤ 700 MB) | | | |
-| Subject unchanged outside the edge band | | | |
-| Edge band: width and largest difference | | | |
-| Record and labels | | | |
+| Develop time (≤ 4.5 s) | median 4.12 s (4.04–4.25), 12 MP | median 2.15 s, 5 MP | yes |
+| Native heap peak (≤ 700 MB) | 578 MB | 310 MB | yes |
+| Subject unchanged outside the edge band | | | desktop only |
+| Edge band: width and largest difference | | | desktop only |
+| Record and labels | f-look 1.4, 2.8 and 8 recorded; radius 48 px at f/2.8 | radius 31, 62 and 11 px at f/2.8, 1.4 and 8 | yes |
+
+Times per step are in docs/performance-budgets.md, "Portrait (#78)".

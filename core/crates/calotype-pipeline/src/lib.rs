@@ -868,119 +868,131 @@ pub fn develop_late(
             }),
         )
     });
-    let (gain, scene_brightness) = rec.step("tone_global", || {
-        let t = calotype_finish::tone_gain(&rgb, &colour, exposure(reference));
-        (
-            (t.gain, t.scene_brightness),
-            json!({
-                "exposure_gain": t.gain,
-                "p99_target": t.target,
-                "scene_brightness": t.scene_brightness,
-                "rule": "99th-percentile luminance to 0.95 in bright scenes, 0.55 in dim ones (log-interpolated by scene brightness); never darkens",
-                "curve": "linear + highlight shoulder above 0.7",
-            }),
-        )
-    });
-    let boost = guides.as_ref().map(|g| {
-        rec.step("tone_skin", || {
-            let mut e = local::skin_exposure(&rgb, &colour, gain, &g.skin);
-            if g.confirmed == 0 && e.fallback.is_none() {
-                // Skin without a face (arms, wood tones the mask took for skin): leave it.
-                (e.boost, e.fallback) = (1.0, Some("no face confirmed"));
-            }
-            let p = json!({
-                "applied": e.fallback.is_none() && e.boost > 1.0,
-                "fallback": e.fallback,
-                "extra_gain": e.boost,
-                "skin_coverage": e.coverage,
-                "mask_confidence": e.confidence,
-                "faces_confirmed": g.confirmed,
-                "faces_rejected": g.rejected,
-                "rule": "with a face confirmed, lift skin below linear 0.12 towards it, at most 1 stop; never darken",
-            });
-            (e.boost, p)
+    // The portrait layer needs only the demosaiced picture and the mask, not the tone steps: it
+    // is worked out alongside them (#78), and its step keeps its own time (as align/merge do).
+    let prepare_portrait = || {
+        settings.portrait.zip(person.as_ref()).map(|(look, mask)| {
+            let t = Instant::now();
+            let p = calotype_finish::portrait::prepare(&rgb, &colour, mask, look.f_number);
+            (p, t.elapsed().as_secs_f64() * 1e3)
         })
-    });
-    let ltm = rec.step("tone_local", || {
-        let m = calotype_finish::ltm::gain_map(&rgb, &colour, gain);
-        let p = json!({
-            "applied": m.is_some(),
-            "method": "exposure fusion (Mertens) of two synthetic exposures on the 1/8-size luma, as a log2 gain map, guided-filter upsampled against log-luma",
-            "exposure_ratio": m.as_ref().map(|m| m.ratio),
-            "pyramid_levels": m.as_ref().map(|m| m.levels),
-            "max_ratio": calotype_finish::ltm::MAX_RATIO,
-            "shadow_target": calotype_finish::ltm::SHADOW_TARGET,
-            "weight_sigma": calotype_finish::ltm::SIGMA,
-            "guided_radius_px": calotype_finish::ltm::RADIUS * calotype_finish::ltm::SCALE,
-            "guided_eps": calotype_finish::ltm::EPS,
-            "lift_fades_between": [calotype_finish::ltm::LIFT_START, calotype_finish::ltm::LIFT_END],
+    };
+    let ((gain, scene_brightness, boost, ltm), prepared) = std::thread::scope(|scope| {
+        let portrait_job = scope.spawn(prepare_portrait);
+        let tones = {
+            let (gain, scene_brightness) = rec.step("tone_global", || {
+            let t = calotype_finish::tone_gain(&rgb, &colour, exposure(reference));
+            (
+                (t.gain, t.scene_brightness),
+                json!({
+                    "exposure_gain": t.gain,
+                    "p99_target": t.target,
+                    "scene_brightness": t.scene_brightness,
+                    "rule": "99th-percentile luminance to 0.95 in bright scenes, 0.55 in dim ones (log-interpolated by scene brightness); never darkens",
+                    "curve": "linear + highlight shoulder above 0.7",
+                }),
+            )
         });
-        (m, p)
+            let boost = guides.as_ref().map(|g| {
+            rec.step("tone_skin", || {
+                let mut e = local::skin_exposure(&rgb, &colour, gain, &g.skin);
+                if g.confirmed == 0 && e.fallback.is_none() {
+                    // Skin without a face (arms, wood tones the mask took for skin): leave it.
+                    (e.boost, e.fallback) = (1.0, Some("no face confirmed"));
+                }
+                let p = json!({
+                    "applied": e.fallback.is_none() && e.boost > 1.0,
+                    "fallback": e.fallback,
+                    "extra_gain": e.boost,
+                    "skin_coverage": e.coverage,
+                    "mask_confidence": e.confidence,
+                    "faces_confirmed": g.confirmed,
+                    "faces_rejected": g.rejected,
+                    "rule": "with a face confirmed, lift skin below linear 0.12 towards it, at most 1 stop; never darken",
+                });
+                (e.boost, p)
+            })
+        });
+            let ltm = rec.step("tone_local", || {
+            let m = calotype_finish::ltm::gain_map(&rgb, &colour, gain);
+            let p = json!({
+                "applied": m.is_some(),
+                "method": "exposure fusion (Mertens) of two synthetic exposures on the 1/8-size luma, as a log2 gain map, guided-filter upsampled against log-luma",
+                "exposure_ratio": m.as_ref().map(|m| m.ratio),
+                "pyramid_levels": m.as_ref().map(|m| m.levels),
+                "max_ratio": calotype_finish::ltm::MAX_RATIO,
+                "shadow_target": calotype_finish::ltm::SHADOW_TARGET,
+                "weight_sigma": calotype_finish::ltm::SIGMA,
+                "guided_radius_px": calotype_finish::ltm::RADIUS * calotype_finish::ltm::SCALE,
+                "guided_eps": calotype_finish::ltm::EPS,
+                "lift_fades_between": [calotype_finish::ltm::LIFT_START, calotype_finish::ltm::LIFT_END],
+            });
+            (m, p)
+        });
+            (gain, scene_brightness, boost, ltm)
+        };
+        let prepared = portrait_job.join().expect("portrait thread");
+        (tones, prepared)
     });
     // The background blur, from the demosaiced picture and the person mask (#78).
-    let portrait = settings.portrait.map(|look| {
-        rec.step("portrait", || {
-            let segmenter = aux
-                .models
-                .iter()
-                .find(|m| m.purpose.starts_with("segmentation"))
-                .map_or_else(
-                    || "person mask from the app".to_string(),
-                    |m| format!("{} {}", m.name, m.version),
-                );
-            let rule = "background blurred with a disc of radius ∝ long edge / f-number, the person left out of the blur; the picture is the person where the mask is above subject_unchanged_above";
-            let base = |applied: bool| {
-                json!({
-                    "what": "background-only disc blur of the picture, blended by the refined person mask",
-                    "mask": segmenter,
-                    "f_look": (f64::from(look.f_number) * 10.0).round() / 10.0,
-                    "refine": "guided filter on luma",
-                    "edge": [calotype_finish::portrait::EDGE.0, calotype_finish::portrait::EDGE.1],
-                    "subject_unchanged_above": calotype_finish::portrait::SUBJECT_KEEP,
-                    "applied": applied,
-                    "rule": rule,
-                })
-            };
-            let with = |mut p: Value, extra: Value| {
-                p.as_object_mut()
-                    .unwrap()
-                    .extend(extra.as_object().unwrap().clone());
-                p
-            };
-            match &person {
-                None => (
-                    None,
-                    with(base(false), json!({ "reason": "no person mask" })),
+    let portrait = settings.portrait.and_then(|look| {
+        let segmenter = aux
+            .models
+            .iter()
+            .find(|m| m.purpose.starts_with("segmentation"))
+            .map_or_else(
+                || "person mask from the app".to_string(),
+                |m| format!("{} {}", m.name, m.version),
+            );
+        let rule = "background blurred with a disc of radius ∝ long edge / f-number, the person left out of the blur; the picture is the person where the mask is above subject_unchanged_above";
+        let base = |applied: bool| {
+            json!({
+                "what": "background-only disc blur of the picture, blended by the refined person mask",
+                "mask": segmenter,
+                "f_look": (f64::from(look.f_number) * 10.0).round() / 10.0,
+                "refine": "guided filter on luma",
+                "edge": [calotype_finish::portrait::EDGE.0, calotype_finish::portrait::EDGE.1],
+                "subject_unchanged_above": calotype_finish::portrait::SUBJECT_KEEP,
+                "applied": applied,
+                "rule": rule,
+                "runs_alongside": ["tone_global", "tone_skin", "tone_local"],
+            })
+        };
+        let with = |mut p: Value, extra: Value| {
+            p.as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            p
+        };
+        let (layer, ms, params) = match prepared {
+            None => (
+                None,
+                0.0,
+                with(base(false), json!({ "reason": "no person mask" })),
+            ),
+            Some((calotype_finish::portrait::Prepared::NoPerson { coverage }, ms)) => (
+                None,
+                ms,
+                with(
+                    base(false),
+                    json!({ "reason": "no person found", "coverage": coverage }),
                 ),
-                Some(mask) => match calotype_finish::portrait::prepare(
-                    &rgb,
-                    &colour,
-                    mask,
-                    look.f_number,
-                ) {
-                    calotype_finish::portrait::Prepared::NoPerson { coverage } => (
-                        None,
-                        with(
-                            base(false),
-                            json!({ "reason": "no person found", "coverage": coverage }),
-                        ),
-                    ),
-                    calotype_finish::portrait::Prepared::Applied(layer) => {
-                        let p = with(
-                            base(true),
-                            json!({
-                                "coverage": layer.coverage,
-                                "radius_px": layer.radius_px,
-                                "work_size_px": [layer.mask.width, layer.mask.height],
-                            }),
-                        );
-                        (Some(layer), p)
-                    }
-                },
+            ),
+            Some((calotype_finish::portrait::Prepared::Applied(layer), ms)) => {
+                let p = with(
+                    base(true),
+                    json!({
+                        "coverage": layer.coverage,
+                        "radius_px": layer.radius_px,
+                        "work_size_px": [layer.mask.width, layer.mask.height],
+                    }),
+                );
+                (Some(layer), ms, p)
             }
-        })
+        };
+        rec.push_step("portrait", ms, params);
+        layer
     });
-    let portrait = portrait.flatten();
     // No lift, no per-pixel mask sampling: encode stays the plain global pass.
     let local = guides
         .as_ref()

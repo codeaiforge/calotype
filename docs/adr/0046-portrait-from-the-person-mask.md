@@ -19,8 +19,9 @@ record must say so (ADR-0008: `generative` stays false, nothing is invented).
 - Portrait blurs the background behind **people**, using person = 1 − background from the shipped
   segmenter. Its model card gains the purpose "Portrait background blur" and the limit "people
   only".
-- A new core step `portrait` runs after `tone_local` and before `encode`. It prepares the blur at
-  a long edge of about 1000 px: the mask is refined with a guided filter on the photo's luma, and
+- A new core step `portrait` runs on its own thread alongside `tone_global`, `tone_skin` and
+  `tone_local`, before `encode`. It prepares the blur at a long edge of about 1000 px: the mask is
+  refined with a fast guided filter (He & Sun, at half that size) on the photo's luma, then narrowed with a smoothstep over 0.3–0.6 so a shoulder keeps no pale fringe, and
   the background layer is white-balanced, colour-matrixed and highlight-blended, then blurred as a
   disc (lens-shaped) normalized convolution weighted by (1 - mask), so only background pixels feed
   the blur and no halo of person appears.

@@ -472,3 +472,22 @@ scene brightness 0.05, all 12 merged (the steadiest frame's predicted blur was 3
 | Chroma denoise (new) | 120 ms |
 | Sharpen (with the darkening cap) | 42 ms |
 | **Develop total, models included** | **1.74 s**: budget ≤ 4.5 s, met |
+
+## Portrait (#78, 2026-12-16)
+
+Benchmark build, one session, owner in frame. The `portrait` step is the mask refine and the
+background blur at long edge 1000; it runs on its own thread alongside `tone_global`, `tone_skin`
+and `tone_local`. The blend itself is inside `encode`.
+
+| Shot | Develop | Align | `portrait` step | `encode` | Peak native heap |
+|---|---|---|---|---|---|
+| Back 12 MP, person (3 shots) | median **4.12 s** (4.04–4.25) | 1.12–1.34 s | 177–208 ms | 360–415 ms | 555–578 MB |
+| Back 12 MP, no person (3 shots) | median 4.07 s (3.75–4.49) | 1.15–1.46 s | 28–38 ms | 309–323 ms | 531–558 MB |
+| Front 5 MP, person (3 shots) | median 2.15 s (2.06–2.15) | 0.55–0.70 s | 129–208 ms | 182–204 ms | 306–310 MB |
+
+- Budget ≤ 4.5 s and ≤ 700 MB: met. Align still varies the most (±0.3 s between shots).
+- Before the speed work the `portrait` step took 293 ms on a 12 MP shot (debug build, same native
+  code). The guided filter now runs at half the work size on summed-area box means (He & Sun's
+  fast guided filter), and the disc blur's running sums are f32.
+- Running the step alongside the tone steps slows `tone_local` by about 60 ms through contention,
+  but saves about 120 ms against running it after them.

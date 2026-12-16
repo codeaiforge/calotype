@@ -4,7 +4,6 @@
 //! person, so the background goes soft like a wide lens while the subject stays sharp (#78).
 //! The blur is a disc, so a bright point becomes a round, neutral blob as it does in a lens.
 
-use crate::look::box_mean;
 use crate::{Colour, apply_clipped, local, luma};
 use calotype_image::{Plane, RgbF32Image};
 use rayon::prelude::*;
@@ -131,34 +130,96 @@ fn downsample(img: &RgbF32Image, w: usize, h: usize, colour: &Colour) -> RgbF32I
     Plane::from_vec(w, h, data)
 }
 
+/// Mean over the `(2r+1)²` window, clamped at the edges: the same values as `look::box_mean`,
+/// from a summed-area table, so each pixel costs four lookups whatever `r` is.
+fn sat_mean(p: &Plane<f32>, r: usize) -> Plane<f32> {
+    let (w, h) = (p.width, p.height);
+    let stride = w + 1;
+    let mut sat = vec![0.0f64; stride * (h + 1)];
+    for y in 0..h {
+        let mut run = 0.0f64;
+        for x in 0..w {
+            run += f64::from(p.data[y * w + x]);
+            sat[(y + 1) * stride + x + 1] = sat[y * stride + x + 1] + run;
+        }
+    }
+    let mut data = vec![0.0f32; w * h];
+    data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        let (y0, y1) = (y.saturating_sub(r), (y + r + 1).min(h));
+        for (x, o) in row.iter_mut().enumerate() {
+            let (x0, x1) = (x.saturating_sub(r), (x + r + 1).min(w));
+            let s = sat[y1 * stride + x1] - sat[y0 * stride + x1] - sat[y1 * stride + x0]
+                + sat[y0 * stride + x0];
+            *o = (s / ((y1 - y0) * (x1 - x0)) as f64) as f32;
+        }
+    });
+    Plane::from_vec(w, h, data)
+}
+
 /// Guided filter (He et al.): the mask `p` pulled onto the edges of `guide`, clamped to 0..=1.
 fn guided(guide: &Plane<f32>, p: &Plane<f32>) -> Plane<f32> {
-    let mul = |a: &Plane<f32>, b: &Plane<f32>| {
+    // Fast guided filter (He & Sun 2015): the linear coefficients at half size, stretched back.
+    let half = |q: &Plane<f32>| {
+        let (w, h) = (q.width.div_ceil(2), q.height.div_ceil(2));
+        let mut data = vec![0.0f32; w * h];
+        data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+            let ys = [2 * y, (2 * y + 1).min(q.height - 1)];
+            for (x, o) in row.iter_mut().enumerate() {
+                let xs = [2 * x, (2 * x + 1).min(q.width - 1)];
+                *o = ys
+                    .iter()
+                    .flat_map(|&yy| xs.iter().map(move |&xx| (xx, yy)))
+                    .map(|(xx, yy)| q.get(xx, yy))
+                    .sum::<f32>()
+                    / 4.0;
+            }
+        });
+        Plane::from_vec(w, h, data)
+    };
+    let zip = |a: &Plane<f32>, b: &Plane<f32>, f: &(dyn Fn(f32, f32) -> f32 + Sync)| {
         Plane::from_vec(
             a.width,
             a.height,
-            a.data.iter().zip(&b.data).map(|(x, y)| x * y).collect(),
+            a.data
+                .par_iter()
+                .zip(&b.data)
+                .map(|(&x, &y)| f(x, y))
+                .collect(),
         )
     };
-    let r = GUIDE_RADIUS;
-    let mean_i = box_mean(guide, r);
-    let mean_p = box_mean(p, r);
-    let corr_ip = box_mean(&mul(guide, p), r);
-    let corr_ii = box_mean(&mul(guide, guide), r);
-    let n = guide.data.len();
-    let (mut a, mut b) = (vec![0.0; n], vec![0.0; n]);
-    for i in 0..n {
-        let var = corr_ii.data[i] - mean_i.data[i] * mean_i.data[i];
-        let cov = corr_ip.data[i] - mean_i.data[i] * mean_p.data[i];
-        a[i] = cov / (var.max(0.0) + GUIDE_EPS);
-        b[i] = mean_p.data[i] - a[i] * mean_i.data[i];
-    }
-    let mean_a = box_mean(&Plane::from_vec(guide.width, guide.height, a), r);
-    let mean_b = box_mean(&Plane::from_vec(guide.width, guide.height, b), r);
-    let data = (0..n)
-        .map(|i| (mean_a.data[i] * guide.data[i] + mean_b.data[i]).clamp(0.0, 1.0))
+    let (gi, gp) = (half(guide), half(p));
+    let r = GUIDE_RADIUS / 2;
+    let mean_i = sat_mean(&gi, r);
+    let mean_p = sat_mean(&gp, r);
+    let corr_ip = sat_mean(&zip(&gi, &gp, &|a, b| a * b), r);
+    let corr_ii = sat_mean(&zip(&gi, &gi, &|a, b| a * b), r);
+    let n = gi.data.len();
+    let a: Vec<f32> = (0..n)
+        .into_par_iter()
+        .map(|i| {
+            let var = corr_ii.data[i] - mean_i.data[i] * mean_i.data[i];
+            let cov = corr_ip.data[i] - mean_i.data[i] * mean_p.data[i];
+            cov / (var.max(0.0) + GUIDE_EPS)
+        })
         .collect();
-    Plane::from_vec(guide.width, guide.height, data)
+    let b: Vec<f32> = (0..n)
+        .into_par_iter()
+        .map(|i| mean_p.data[i] - a[i] * mean_i.data[i])
+        .collect();
+    let mean_a = sat_mean(&Plane::from_vec(gi.width, gi.height, a), r);
+    let mean_b = sat_mean(&Plane::from_vec(gi.width, gi.height, b), r);
+    let (w, h) = (guide.width, guide.height);
+    let mut data = vec![0.0f32; w * h];
+    data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
+        for (x, o) in row.iter_mut().enumerate() {
+            let (sa, sb) = (
+                local::sample(&mean_a, x, y, w, h),
+                local::sample(&mean_b, x, y, w, h),
+            );
+            *o = (sa * guide.get(x, y) + sb).clamp(0.0, 1.0);
+        }
+    });
+    Plane::from_vec(w, h, data)
 }
 
 /// Disc blur of `img` by `radius` pixels: `sum(w·c) / sum(w)`, with weight `w = (1 − 2·mask)`
@@ -171,16 +232,16 @@ fn disc_blur(img: &RgbF32Image, mask: &Plane<f32>, radius: f32) -> RgbF32Image {
     let r = radius.max(0.0);
     let ri = r.floor() as isize;
     // Running sums along each row of w·c and w, with a leading zero: [r, g, b, w].
-    let mut sums = vec![[0.0f64; 4]; (w + 1) * h];
+    let mut sums = vec![[0.0f32; 4]; (w + 1) * h];
     sums.par_chunks_mut(w + 1).enumerate().for_each(|(y, row)| {
         for x in 0..w {
-            let wt = (1.0 - 2.0 * mask.get(x, y)).clamp(0.0, 1.0) as f64;
+            let wt = (1.0 - 2.0 * mask.get(x, y)).clamp(0.0, 1.0);
             let c = img.get(x, y);
             let prev = row[x];
             row[x + 1] = [
-                prev[0] + wt * c[0] as f64,
-                prev[1] + wt * c[1] as f64,
-                prev[2] + wt * c[2] as f64,
+                prev[0] + wt * c[0],
+                prev[1] + wt * c[1],
+                prev[2] + wt * c[2],
                 prev[3] + wt,
             ];
         }
@@ -192,7 +253,7 @@ fn disc_blur(img: &RgbF32Image, mask: &Plane<f32>, radius: f32) -> RgbF32Image {
     let mut data = vec![[0.0f32; 3]; w * h];
     data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         for (x, o) in row.iter_mut().enumerate() {
-            let mut t = [0.0f64; 4];
+            let mut t = [0.0f32; 4];
             for (k, &hw) in half.iter().enumerate() {
                 let sy = y as isize + k as isize - ri;
                 if sy < 0 || sy >= h as isize {
@@ -209,11 +270,7 @@ fn disc_blur(img: &RgbF32Image, mask: &Plane<f32>, radius: f32) -> RgbF32Image {
             *o = if t[3] < 1e-6 {
                 img.get(x, y)
             } else {
-                [
-                    (t[0] / t[3]) as f32,
-                    (t[1] / t[3]) as f32,
-                    (t[2] / t[3]) as f32,
-                ]
+                [t[0] / t[3], t[1] / t[3], t[2] / t[3]]
             };
         }
     });
@@ -260,6 +317,23 @@ mod tests {
         let l = applied(prepare(&img, &colour(), &m, 2.0));
         assert_eq!(l.mask.get(20, 150), 1.0);
         assert_eq!(l.mask.get(290, 150), 0.0);
+    }
+
+    /// The summed-area box mean gives the same window means as `look::box_mean`, edges included.
+    #[test]
+    fn sat_mean_matches_sat_mean() {
+        let (w, h) = (97, 61);
+        let p = Plane::from_vec(
+            w,
+            h,
+            (0..w * h)
+                .map(|i| ((i * 7919) % 1000) as f32 / 1000.0)
+                .collect(),
+        );
+        let (a, b) = (sat_mean(&p, 8), crate::look::box_mean(&p, 8));
+        for (x, y) in a.data.iter().zip(&b.data) {
+            assert!((x - y).abs() < 1e-5, "{x} vs {y}");
+        }
     }
 
     #[test]
