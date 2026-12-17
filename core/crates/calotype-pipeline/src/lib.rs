@@ -1280,7 +1280,7 @@ pub fn develop_late(
                     "factor": f,
                     "target_chroma": skin::LIFT_TARGET,
                     "max_factor": skin::LIFT_MAX,
-                    "rule": "CIELAB a*, b* on skin × one factor (target / skin median chroma, 1 to max), weighted by the mask; L* and hue kept",
+                    "rule": "skin chroma × one factor (target / skin median CIELAB chroma, 1 to max), weighted by the mask, applied around the encoded luma; L* and hue kept",
                 }),
             },
         };

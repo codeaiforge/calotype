@@ -22,9 +22,13 @@ choose between.
   there: the Monk Skin Tone swatches span 49–89°, real skin about 40–70°) and its chroma is at
   least 5 does the white balance move: gains on the linear sRGB output that take the skin 40 %
   of the way (in log gain) to the nearer edge of the range, with luminance kept.
-- **Chroma lift.** After `look`, on skin only: CIELAB a\* and b\* × one factor per photo,
-  target C\* 31 over the skin's median chroma, between 1 and 1.15, weighted by the mask. L\* and
-  hue do not change. The same rule and the same cap for every skin tone.
+- **Chroma lift.** After `look`, on skin only: one factor per photo, target C\* 31 over the
+  skin's median CIELAB chroma, between 1 and 1.15, weighted by the mask (below 1/64 left
+  alone). It is applied by scaling each pixel away from its encoded luma, as Cb and Cr would be:
+  on the encoded values this keeps L\* and hue within 0.6 and 1.5° for every Monk tone, and
+  matched a per-pixel CIELAB round trip within 0.3 on the three selfies. The round trip itself
+  took 248–317 ms on the phone (about 6× the desktop, against 1.2–3× for other steps). The same
+  rule and the same cap for every skin tone.
 - The record: `white_balance_ccm.skin_veto` (applied, hue, chroma, output gains, range, share)
   and a `skin_colour` step (median chroma, factor, target, cap).
 
@@ -42,8 +46,6 @@ same factor rule, hue within 1.5°, L\* within 0.6).
 
 ### Negative
 - One factor per photo: in a group photo every face gets the same lift, from their median.
-- A per-pixel CIELAB round trip on skin; it costs time on the phone (measured in
-  docs/performance-budgets.md).
 - Patents: face- and skin-based white balance and skin colour correction is a crowded area (US
   9,565,410, US 8,045,014 among others, listed in the Mi 8 Lite selfie report). This design
   follows the published literature (a hue range as a constraint; Zeng's preferred chroma). A

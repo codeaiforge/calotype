@@ -506,3 +506,21 @@ waits for it at `reference_selection` ([ADR-0049](adr/0049-reference-by-eyes-and
 - Budget ≤ 4.5 s: met, against 2.1–2.6 s before. The eye model is about 80 ms a frame.
 - The first shot after install, before the eye model was compiled at start, took 2.9 s for the
   pass and 5.27 s to develop.
+
+## Skin colour (#127, 2026-12-17)
+
+Debug build, front camera (5 MP), lamp-lit room, owner in frame. The `skin_colour` step
+([ADR-0050](adr/0050-skin-colour.md)) lifts skin chroma by one factor per photo; the white-balance
+veto runs inside `white_balance_ccm`.
+
+| Version | `skin_colour` | `white_balance_ccm` | Develop (sum of steps) |
+|---|---|---|---|
+| Per-pixel CIELAB lift | 317 ms | 15 ms | 4.27 s |
+| CIELAB, faint mask skipped | 248 ms | 11 ms | 4.71 s (face pass 1.84 s) |
+| Lift on encoded values around luma (shipped) | **69 ms** | 11 ms | 4.52 s (face pass 2.10 s) |
+
+- The step itself costs about 80 ms with the veto. Skin chroma 22.9 → factor 1.15; the veto did not
+  fire (skin hue 39–51° on the owner's selfies).
+- The 4.52 s shot is over the 4.5 s budget because of the #129 face pass (2.10 s; the eye model
+  took 1.23 s against 0.77–0.97 s before). With the face pass at its earlier 1.3–1.7 s, develop is
+  about 3.9–4.1 s. Making the face pass steadier is the next performance item.

@@ -34,6 +34,8 @@ pub const SKIN_SURE: f32 = 0.8;
 pub const LIFT_TARGET: f32 = 31.0;
 /// The most chroma is ever multiplied by on skin; the same cap for every skin tone.
 pub const LIFT_MAX: f32 = 1.15;
+/// Mask values below this are left alone (the lift there would be under 0.25 %).
+pub const LIFT_MIN_SKIN: f32 = 1.0 / 64.0;
 
 /// Linear sRGB (D65) to CIELAB (D65 white).
 pub fn lab(p: [f32; 3]) -> [f32; 3] {
@@ -149,7 +151,8 @@ pub fn veto(median: [f32; 3]) -> Veto {
 /// factor), or None without sure skin.
 pub fn lift(img: &mut Rgb16Image, skin: &Plane<f32>) -> Option<(f32, f32)> {
     let (w, h) = (img.width, img.height);
-    let lut: Vec<f32> = (0..=u16::MAX).map(decode).collect();
+    static DECODE: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    let lut = DECODE.get_or_init(|| (0..=u16::MAX).map(decode).collect());
     let lin = |p: [u16; 3]| p.map(|c| lut[c as usize]);
     let mut chromas: Vec<f32> = img
         .data
@@ -171,14 +174,17 @@ pub fn lift(img: &mut Rgb16Image, skin: &Plane<f32>) -> Option<(f32, f32)> {
         img.data.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
             for (x, px) in row.iter_mut().enumerate() {
                 let s = sample(skin, x, y, w, h);
-                if s <= 0.0 {
+                // The mask is a probability, almost never 0: below this the change is < 0.25 %.
+                if s < LIFT_MIN_SKIN {
                     continue;
                 }
-                // a* and b* scaled: L* and hue stay.
-                let l = lab(lin(*px));
+                // Scaled away from the encoded luma, as Cb and Cr would be: on the encoded
+                // (roughly perceptual) values this keeps L* and hue within the tests' bounds
+                // without a CIELAB round trip per pixel (6× slower on the phone).
                 let k = 1.0 + s.min(1.0) * (f - 1.0);
-                *px = linear_of([l[0], l[1] * k, l[2] * k])
-                    .map(|v| (crate::srgb_encode(v.clamp(0.0, 1.0)) * 65535.0).round() as u16);
+                let p = px.map(|c| c as f32);
+                let y = luma(p);
+                *px = p.map(|v| (y + k * (v - y)).clamp(0.0, 65535.0).round() as u16);
             }
         });
     }
