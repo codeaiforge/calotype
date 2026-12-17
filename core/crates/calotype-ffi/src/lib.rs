@@ -95,6 +95,9 @@ pub struct FrameMeta {
     pub exposure_compensation_ev: Option<f32>,
     /// Centre of the tapped AF / AE region as (x, y) shares of the active array, top-left origin.
     pub metering_point: Option<Vec<f32>>,
+    /// With no tap, the AE region was the face the camera detected, biased by this many EV
+    /// (#126); None when it was not.
+    pub face_metering_ev: Option<f32>,
     /// Motion blur the gyroscope predicts for the frame, in sensor pixels (#100); None when
     /// unknown. Finite and not negative.
     pub predicted_blur_px: Option<f32>,
@@ -443,6 +446,7 @@ fn frame_from_parts(meta: &FrameMeta, data: Vec<u16>, device: &str) -> Result<Ra
             }
             None => None,
         },
+        face_metering_ev: meta.face_metering_ev.filter(|e| e.is_finite()),
         predicted_blur_px: meta
             .predicted_blur_px
             .filter(|b| b.is_finite() && *b >= 0.0),
@@ -1403,6 +1407,7 @@ mod tests {
             ois_on: f.ois_on,
             exposure_compensation_ev: f.exposure_compensation_ev,
             metering_point: f.metering_point.map(|p| p.to_vec()),
+            face_metering_ev: f.face_metering_ev,
             predicted_blur_px: f.predicted_blur_px,
             shading: None,
         }

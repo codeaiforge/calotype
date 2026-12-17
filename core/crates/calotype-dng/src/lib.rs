@@ -379,6 +379,7 @@ pub fn read_dng_bytes(b: &[u8]) -> Result<RawFrame> {
         ois_on: None,
         exposure_compensation_ev: None,
         metering_point: None,
+        face_metering_ev: None,
         predicted_blur_px: None,
         shading: match lookup(tag::OPCODE_LIST_2) {
             Some(e) => gain_maps(t.bytes(e.at, e.count)?, cfa, width, height),
@@ -632,6 +633,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            face_metering_ev: None,
             predicted_blur_px: None,
             shading: None,
         }

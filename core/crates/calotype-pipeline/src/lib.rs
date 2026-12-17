@@ -78,14 +78,20 @@ pub struct ProcessingRecord {
     /// How many of the merged frames had optical stabilisation on; `None` when unknown (#99).
     #[serde(default)]
     pub ois_frames: Option<u8>,
-    /// Exposure compensation set by the photographer for the reference frame, in EV (0 = none);
-    /// `None` when unknown.
+    /// Exposure compensation the camera applied to the reference frame, in EV (0 = none): the
+    /// photographer's, plus `face_metering_ev` when set; `None` when unknown.
     #[serde(default)]
     pub exposure_compensation_ev: Option<f32>,
-    /// Where the photographer tapped to focus and meter, as (x, y) shares of the frame from its
-    /// top-left in sensor orientation; `None` when the camera chose (whole-frame metering).
+    /// Where the camera was asked to meter: the photographer's tap or, with `face_metering_ev`,
+    /// the detected face; (x, y) shares of the frame from its top-left in sensor orientation;
+    /// `None` = whole-frame metering.
     #[serde(default)]
     pub metering_point: Option<[f32; 2]>,
+    /// With no tap, the camera metered the face it detected itself (`metering_point` is then the
+    /// face), biased by this many EV, which `exposure_compensation_ev` includes (#126, ADR-0051);
+    /// `None` = it did not.
+    #[serde(default)]
+    pub face_metering_ev: Option<f32>,
     /// The phone's thermal state at develop; `None` when unknown (desktop, older records).
     #[serde(default)]
     pub thermal: Option<Thermal>,
@@ -689,6 +695,7 @@ pub fn develop_late(
         ois_frames: ois_frames([first]),
         exposure_compensation_ev: first.exposure_compensation_ev,
         metering_point: first.metering_point,
+        face_metering_ev: first.face_metering_ev,
         thermal: None,
         burst_exposure: None,
         steps: Vec::new(),
@@ -897,6 +904,7 @@ pub fn develop_late(
             rec.ois_frames = ois_frames(burst.iter().copied());
             rec.exposure_compensation_ev = burst[r].exposure_compensation_ev;
             rec.metering_point = burst[r].metering_point;
+            rec.face_metering_ev = burst[r].face_metering_ev;
             // Long frames (#76): sites hot in every frame are fixed in the merge.
             let mut merged = merged;
             rec.step("hot_pixels", || {
@@ -1508,6 +1516,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            face_metering_ev: None,
             predicted_blur_px: None,
             shading: None,
         }
@@ -1599,6 +1608,7 @@ mod tests {
         let d = develop(&[f], &AuxInputs::default(), &Settings::default()).unwrap();
         assert_eq!(d.record.exposure_compensation_ev, Some(0.7));
         assert_eq!(d.record.metering_point, Some([0.25, 0.6]));
+        assert_eq!(d.record.face_metering_ev, None, "a tap is not a face");
         let old: ProcessingRecord = serde_json::from_str(
             r#"{"pipeline_version":"0.9.0","frames_captured":1,"frames_merged":1,"exposure_ns":0,"iso":100,"steps":[],"ml_models":[],"generative":false,"device":""}"#,
         )
@@ -1608,6 +1618,17 @@ mod tests {
             (None, None),
             "records from before still load"
         );
+    }
+
+    #[test]
+    fn record_says_when_the_camera_metered_a_detected_face() {
+        let mut f = frame(500);
+        f.exposure_compensation_ev = Some(-1.33);
+        f.metering_point = Some([0.4, 0.5]);
+        f.face_metering_ev = Some(-1.33);
+        let d = develop(&[f], &AuxInputs::default(), &Settings::default()).unwrap();
+        assert_eq!(d.record.face_metering_ev, Some(-1.33));
+        assert_eq!(d.record.metering_point, Some([0.4, 0.5]));
     }
 
     #[test]

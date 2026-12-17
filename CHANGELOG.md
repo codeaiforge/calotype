@@ -9,6 +9,9 @@ milestone (M1 → 0.1.0 … M10 → 0.10.0).
 
 ### Added
 
+- **Selfies expose for the face** (#126, ADR-0051): with no tap, the front camera meters the face
+  it detects, 4/3 stop below grey, so a backlit face is not left dark and dark skin is not pushed
+  bright. The photo record shows when this happened.
 - **Portrait** (#78, ADR-0046): a mode that blurs the background around people, with a Blur slider
   (f/1.4 to f/8, default f/2.8). The blur is added by the app and listed in the photo record; the
   person is not changed. Photos get a Portrait filter in the gallery.

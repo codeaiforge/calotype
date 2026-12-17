@@ -8,6 +8,7 @@ import android.hardware.camera2.CaptureResult
 import android.hardware.camera2.TotalCaptureResult
 import android.hardware.camera2.params.ColorSpaceTransform
 import android.util.Pair
+import com.codeaiforge.calotype.shared.camera.FaceMetering
 import uniffi.calotype_ffi.FrameMeta
 import uniffi.calotype_ffi.ShadingMeta
 
@@ -82,6 +83,7 @@ internal fun frameMeta(
         oisOn = result?.get(CaptureResult.LENS_OPTICAL_STABILIZATION_MODE)?.let { it == CaptureResult.LENS_OPTICAL_STABILIZATION_MODE_ON },
         exposureCompensationEv = exposureCompensationEv(camera, result),
         meteringPoint = meteringPoint(camera, result),
+        faceMeteringEv = (result?.request?.tag as? FaceMetering)?.biasEv,
         predictedBlurPx = predictedBlurPx,
         shading = result?.get(CaptureResult.STATISTICS_LENS_SHADING_CORRECTION_MAP)?.let { map ->
             shadingMeta(map.columnCount, map.rowCount, FloatArray(map.gainFactorCount).also { map.copyGainFactors(it, 0) })
@@ -108,8 +110,8 @@ private fun exposureCompensationEv(camera: CameraCharacteristics, result: Captur
 }
 
 /**
- * Where the photographer tapped to focus and meter: the centre of the AF region the request asked
- * for (the AE region on a fixed-focus lens) as (x, y) shares of the active array. Read from the
+ * Where the camera was asked to meter (the tap, or the detected face, #126): the centre of the AF
+ * region the request asked for (else the AE region) as (x, y) shares of the active array. Read from the
  * request, not the result, so a camera's own default region is never mistaken for a tap; null when
  * none was set (the camera chose).
  */

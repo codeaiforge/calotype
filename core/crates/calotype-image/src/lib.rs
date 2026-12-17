@@ -193,6 +193,9 @@ pub struct RawFrame {
     /// Where the photographer asked the camera to focus and meter (tap to focus), as (x, y)
     /// shares of the frame from its top-left in sensor orientation; `None` = the camera chose.
     pub metering_point: Option<[f32; 2]>,
+    /// With no tap, the camera metered the face it detected itself, biased by this many EV
+    /// (included in `exposure_compensation_ev`, #126); `None` = it did not.
+    pub face_metering_ev: Option<f32>,
     /// Motion blur the gyroscope predicts for this frame, in full-resolution sensor pixels: the
     /// path the image travelled during the exposure (rolling shutter included). `None` when
     /// unknown (no gyroscope, a kept DNG, desktop files); OIS may have removed part of it.
@@ -378,6 +381,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            face_metering_ev: None,
             predicted_blur_px: None,
             shading: None,
         };
@@ -454,6 +458,7 @@ mod tests {
             ois_on: None,
             exposure_compensation_ev: None,
             metering_point: None,
+            face_metering_ev: None,
             predicted_blur_px: None,
             shading: None,
         };

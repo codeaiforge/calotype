@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 package com.codeaiforge.calotype.shared.camera
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /** A point on the preview as shares of its width and height, from its top-left corner. */
@@ -91,3 +92,61 @@ private const val QUARTER_TURN = 90
 private const val HALF_TURN = 180
 private const val THREE_QUARTER_TURN = 270
 private const val FULL_TURN = 360
+
+/**
+ * The detected face the camera meters on while nobody has tapped (#126, ADR-0051): the largest of
+ * the camera's own face rectangles (active-array pixels). The region only moves when the face
+ * moved by a quarter of its width or changed size by a quarter, so the repeating request is not
+ * re-issued for the detector's jitter; a face missing for [LOST_AFTER] results in a row is let go.
+ */
+class FaceMeter {
+    var region: Region? = null
+        private set
+    private var misses = 0
+
+    /** Takes one result's faces; true when [region] changed and the request must be re-issued. */
+    fun update(faces: List<Region>): Boolean {
+        val face = faces.maxByOrNull { it.width.toLong() * it.height }
+        misses = if (face == null) misses + 1 else 0
+        val next =
+            when {
+                face == null -> region.takeIf { misses < LOST_AFTER }
+                region?.let { differs(it, face) } == false -> region
+                else -> face
+            }
+        val changed = next != region
+        region = next
+        return changed
+    }
+
+    fun reset() {
+        region = null
+        misses = 0
+    }
+
+    private fun differs(a: Region, b: Region): Boolean {
+        val shift = maxOf(abs((a.left + a.right) - (b.left + b.right)), abs((a.top + a.bottom) - (b.top + b.bottom))) / 2f
+        val ratio = maxOf(a.width, b.width).toFloat() / minOf(a.width, b.width).coerceAtLeast(1)
+        return shift > MOVE_SHARE * a.width || ratio > 1f + MOVE_SHARE
+    }
+
+    companion object {
+        /** About half a second of results at 30 fps. */
+        const val LOST_AFTER = 15
+
+        /** A face is "the same" until it moved or resized by this share of its width. */
+        private const val MOVE_SHARE = 0.25f
+
+        /**
+         * Exposure bias on the face, EV. The camera's AE brings its region to middle grey (about
+         * 0.18 linear, 0.46 encoded) whatever the skin; 4/3 EV below lands it near 0.07 linear, 0.3
+         * encoded, inside the preferred face brightness of light skin (0.2–0.5) and at the top of
+         * dark skin's (0.125–0.3), so dark skin is not pushed bright, and the background keeps
+         * 4/3 EV more headroom than metering the face to grey would.
+         */
+        const val BIAS_EV = -4f / 3f
+    }
+}
+
+/** The request tag of a frame metered on a detected face: the exposure bias applied, EV (#126). */
+data class FaceMetering(val biasEv: Float)

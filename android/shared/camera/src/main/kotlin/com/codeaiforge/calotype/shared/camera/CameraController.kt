@@ -216,7 +216,10 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         mutableCropZoom.value = 1f
         mutableSelected.value = id
         // A tapped point, lock and EV belong to the camera they were set on.
-        handler.post { region = null }
+        handler.post {
+            region = null
+            faceMeter.reset()
+        }
         mutableMetering.value = meteringDefaults()
     }
 
@@ -230,6 +233,17 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
     /** The newest crop region the camera reported (changes with zoom); camera thread only. */
     private var lastCrop: Region? = null
+
+    /** The detected face metered on while nobody tapped (#126); camera thread only. */
+    private val faceMeter = FaceMeter()
+
+    /** The front camera meters on the face it detects itself (Camera2 SIMPLE face detection). */
+    private val facesMetered: Boolean get() = characteristics?.let { c ->
+        c.get(CameraCharacteristics.LENS_FACING) == CameraMetadata.LENS_FACING_FRONT &&
+            (c.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) > 0 &&
+            c.get(CameraCharacteristics.STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES)
+                ?.contains(CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE) == true
+    } == true
 
     /** The RAW stream is paused while a capture holds the ring's frames; camera thread only. */
     private var rawPaused = false
@@ -335,14 +349,19 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
 
     /**
      * Applies exposure compensation, AE lock and the tapped region (AE always, AF on a lens that
-     * focuses, in AUTO mode so it stays where the tap put it). Without a tap, the template's
-     * continuous AF and whole-frame metering stay.
+     * focuses, in AUTO mode so it stays where the tap put it). Without a tap, a detected face is
+     * metered [FaceMeter.BIAS_EV] below grey (AE only, tagged [FaceMetering] for the record);
+     * otherwise the template's continuous AF and whole-frame metering stay.
      */
     private fun meter(request: CaptureRequest.Builder) {
         val m = mutableMetering.value
-        request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, m.evSteps)
+        if (facesMetered) request.set(CaptureRequest.STATISTICS_FACE_DETECT_MODE, CameraMetadata.STATISTICS_FACE_DETECT_MODE_SIMPLE)
+        val face = if (region == null) faceMeter.region else null
+        val steps = if (face != null) (m.evSteps + m.stepsFor(FaceMeter.BIAS_EV)).coerceIn(m.evMin, m.evMax) else m.evSteps
+        request.set(CaptureRequest.CONTROL_AE_EXPOSURE_COMPENSATION, steps)
         request.set(CaptureRequest.CONTROL_AE_LOCK, m.locked)
-        val r = region ?: return
+        if (face != null) request.setTag(FaceMetering((steps - m.evSteps) * m.evStep))
+        val r = region ?: face ?: return
         val area =
             arrayOf(MeteringRectangle(android.graphics.Rect(r.left, r.top, r.right, r.bottom), MeteringRectangle.METERING_WEIGHT_MAX))
         if ((characteristics?.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AE) ?: 0) >
@@ -350,7 +369,7 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
         ) {
             request.set(CaptureRequest.CONTROL_AE_REGIONS, area)
         }
-        if (m.canFocus) {
+        if (m.canFocus && face == null) {
             request.set(CaptureRequest.CONTROL_AF_MODE, CameraMetadata.CONTROL_AF_MODE_AUTO)
             request.set(CaptureRequest.CONTROL_AF_REGIONS, area)
         }
@@ -526,6 +545,13 @@ class CameraController private constructor(context: Context, ringCapacity: Int =
                 result.get(CaptureResult.SENSOR_TIMESTAMP)?.let { synchronized(recentResults) { recentResults[it] = result } }
                 reprocessor.result(session, result)
                 result.get(CaptureResult.SCALER_CROP_REGION)?.let { lastCrop = Region(it.left, it.top, it.right, it.bottom) }
+                // Never while a capture holds the ring: the burst's exposure must not move.
+                if (facesMetered && region == null && !rawPaused) {
+                    val faces = result.get(CaptureResult.STATISTICS_FACES).orEmpty().map {
+                        Region(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom)
+                    }
+                    if (faceMeter.update(faces)) stream()
+                }
             }
         }
 
