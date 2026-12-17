@@ -443,20 +443,36 @@ pub fn upright_to_sensor(b: [f32; 4], rotation_degrees: u16) -> [f32; 4] {
     }
 }
 
+/// How many frames the eye models score: about 80–110 ms each on the Redmi, so all 11 made the
+/// face pass vary between 1.3 and 2.1 s. The reference comes from the least blurred frames anyway.
+pub const EYE_FRAMES: usize = 6;
+
 /// [`preview`] of one region of each frame (x0, y0, x1, y1 as shares of the upright photo), in
 /// parallel: the face crops the eye models score per frame (#129). Only the region's pixels are
-/// read.
+/// read. With the gyroscope's blur, only the [`EYE_FRAMES`] least blurred frames are cropped
+/// (frames without a blur value last); the others are `None`.
 pub fn face_previews(
     frames: &[RawFrame],
     region: [f32; 4],
     max_side: usize,
     rotation_degrees: u16,
-) -> Vec<Plane<[u8; 3]>> {
+) -> Vec<Option<Plane<[u8; 3]>>> {
     use rayon::prelude::*;
     let s = upright_to_sensor(region, rotation_degrees);
+    let mut order: Vec<usize> = (0..frames.len()).collect();
+    let gyro = frames.iter().any(|f| f.predicted_blur_px.is_some());
+    if gyro {
+        let blur = |i: usize| frames[i].predicted_blur_px.unwrap_or(f32::INFINITY);
+        order.sort_by(|&a, &b| blur(a).total_cmp(&blur(b)));
+        order.truncate(EYE_FRAMES);
+    }
     frames
         .par_iter()
-        .map(|f| {
+        .enumerate()
+        .map(|(i, f)| {
+            if !order.contains(&i) {
+                return None;
+            }
             let (qw, qh) = (f.data.width / 2, f.data.height / 2);
             let q = |v: f32, n: usize| ((v.clamp(0.0, 1.0) * n as f32).round() as usize).min(n);
             let (x0, y0) = (q(s[0], qw), q(s[1], qh));
@@ -464,12 +480,12 @@ pub fn face_previews(
                 q(s[2], qw).max(x0 + 1).min(qw),
                 q(s[3], qh).max(y0 + 1).min(qh),
             );
-            preview_window(
+            Some(preview_window(
                 f,
                 [x0.min(qw - 1), y0.min(qh - 1), x1, y1],
                 max_side,
                 rotation_degrees,
-            )
+            ))
         })
         .collect()
 }
@@ -777,6 +793,7 @@ pub fn develop_late(
                         "eyes_closed": eyes,
                         "eyes_open_max": EYES_OPEN_MAX,
                         "eyes_open_tie": EYES_OPEN_TIE,
+                        "eyes_scored": format!("the {EYE_FRAMES} least blurred frames by the gyroscope, all without it; null = not scored"),
                         "sharpness_region": if region.is_some() { "face" } else { "frame" },
                         "sharpness_rule": "gradient energy of the half-size luma relative to the sharpest frame; gradients below 4.6 × the noise model's energy left out",
                         "predicted_blur_px": blur.iter().map(|b| b.map(round)).collect::<Vec<_>>(),
@@ -2077,13 +2094,40 @@ mod tests {
             }
         }
         let whole = face_previews(std::slice::from_ref(&f), [0.0, 0.0, 1.0, 1.0], 32, 0);
-        assert_eq!(whole[0], preview(&f, 32, 0));
+        assert_eq!(whole[0].as_ref(), Some(&preview(&f, 32, 0)));
         // The bright top-right quarter alone: one level all over, where the whole frame has two.
         let part = face_previews(&[f.clone(), f], [0.5, 0.0, 1.0, 0.5], 16, 0);
         assert_eq!(part.len(), 2);
         let uniform = |p: &Plane<[u8; 3]>| p.data.iter().all(|v| *v == p.data[0]);
-        assert!(uniform(&part[1]) && !uniform(&whole[0]));
-        assert_eq!((part[1].width, part[1].height), (16, 12));
+        let (p1, w0) = (part[1].as_ref().unwrap(), whole[0].as_ref().unwrap());
+        assert!(uniform(p1) && !uniform(w0));
+        assert_eq!((p1.width, p1.height), (16, 12));
+    }
+
+    /// The face pass scores only the steadiest frames: the reference comes from them.
+    #[test]
+    fn only_the_steadiest_frames_get_a_face_crop() {
+        let frames: Vec<RawFrame> = [5.0, 1.0, 9.0, 2.0, 8.0, 3.0, 7.0, 4.0, 6.0]
+            .iter()
+            .map(|&b| RawFrame {
+                predicted_blur_px: Some(b),
+                ..frame(100)
+            })
+            .collect();
+        let crops = face_previews(&frames, [0.0, 0.0, 1.0, 1.0], 8, 0);
+        let scored: Vec<usize> = (0..9).filter(|&i| crops[i].is_some()).collect();
+        assert_eq!(
+            scored,
+            vec![0, 1, 3, 5, 7, 8],
+            "the {EYE_FRAMES} least blurred"
+        );
+        // Without the gyroscope every frame might be the reference: all are cropped.
+        let unknown = vec![frame(100); 9];
+        assert!(
+            face_previews(&unknown, [0.0, 0.0, 1.0, 1.0], 8, 0)
+                .iter()
+                .all(Option::is_some)
+        );
     }
 
     #[test]

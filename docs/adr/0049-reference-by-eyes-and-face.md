@@ -50,3 +50,8 @@ The models ran once, on a preview of frame 0, and develop waited for them only a
 - **Detecting faces in every frame**: one detection is enough, the frames are already
   steady enough to merge; the crop is twice the face, so small shifts stay inside it.
 - **Choosing by eyes after merge**: the reference is fixed by then.
+
+## Amendment (2026-12-17)
+The eye models score only the 6 least blurred frames by the gyroscope (all frames without it);
+the others are recorded as null. Scoring all 11 made the face pass vary between 1.3 and 2.1 s and
+put develop over its budget; 6 frames take 0.75–1.1 s (docs/performance-budgets.md).

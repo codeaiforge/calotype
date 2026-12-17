@@ -524,3 +524,17 @@ veto runs inside `white_balance_ccm`.
 - The 4.52 s shot is over the 4.5 s budget because of the #129 face pass (2.10 s; the eye model
   took 1.23 s against 0.77–0.97 s before). With the face pass at its earlier 1.3–1.7 s, develop is
   about 3.9–4.1 s. Making the face pass steadier is the next performance item.
+
+## Steadier face pass (#129 follow-up, 2026-12-17)
+
+Debug build, front camera (5 MP), owner in frame, three selfies. The eye models now score only the
+6 least blurred frames by the gyroscope (`EYE_FRAMES`), not all 11; the reference is chosen among
+the least blurred frames anyway.
+
+| Shot | Face pass (face / crops / eyes) | `reference_selection` | Develop (sum of steps) |
+|---|---|---|---|
+| 1 | 1.09 s (0.34 / 0.17 / 0.58) | 0.95 s | 3.64 s |
+| 2 | 0.94 s (0.20 / 0.19 / 0.55) | 0.86 s | 3.11 s |
+| 3 | 0.75 s (0.16 / 0.13 / 0.46) | 0.70 s | 2.92 s |
+
+- Before: face pass 1.27–2.10 s, develop 3.32–4.52 s. Budget ≤ 4.5 s: met with about 0.9 s spare.

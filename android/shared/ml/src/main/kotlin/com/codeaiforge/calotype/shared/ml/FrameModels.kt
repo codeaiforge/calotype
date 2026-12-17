@@ -84,9 +84,12 @@ object FrameModels {
             val inside = inCrop(it, region)
             val crops = frames.facePreviews(FaceRect(region.x0, region.y0, region.x1, region.y1, it.score), FACE_SIDE, rotation)
             val cut = SystemClock.elapsedRealtime()
+            // Only the steadiest frames come cropped (core EYE_FRAMES); the rest stay unscored.
             val closed = crops.map { crop ->
-                val image = RgbImage(crop.width.toInt(), crop.height.toInt(), crop.rgb)
-                expressions(context, image, listOf(inside)).single()?.eyesClosed
+                crop?.let {
+                    val image = RgbImage(it.width.toInt(), it.height.toInt(), it.rgb)
+                    expressions(context, image, listOf(inside)).single()?.eyesClosed
+                }
             }
             val shown = closed.map { c -> c?.let { "%.2f".format(it) } }
             val end = SystemClock.elapsedRealtime()

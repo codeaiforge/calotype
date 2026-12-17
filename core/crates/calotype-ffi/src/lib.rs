@@ -984,13 +984,14 @@ impl CopiedFrames {
     }
 
     /// A small upright sRGB crop of `region` (shares of the upright photo) from every frame, for
-    /// the eye models (#129); only the region's pixels are read, the frames in parallel.
+    /// the eye models (#129); only the region's pixels are read, the frames in parallel. Only
+    /// the steadiest frames are cropped (`calotype_pipeline::EYE_FRAMES`); the others are None.
     pub fn face_previews(
         &self,
         region: FaceRect,
         max_side: u32,
         rotation_degrees: u16,
-    ) -> Vec<PreviewImage> {
+    ) -> Vec<Option<PreviewImage>> {
         calotype_pipeline::face_previews(
             &self.frames,
             [region.x0, region.y0, region.x1, region.y1],
@@ -998,10 +999,12 @@ impl CopiedFrames {
             rotation_degrees,
         )
         .into_iter()
-        .map(|img| PreviewImage {
-            width: img.width as u32,
-            height: img.height as u32,
-            rgb: img.data.iter().flatten().copied().collect(),
+        .map(|img| {
+            img.map(|img| PreviewImage {
+                width: img.width as u32,
+                height: img.height as u32,
+                rgb: img.data.iter().flatten().copied().collect(),
+            })
         })
         .collect()
     }
@@ -1457,7 +1460,7 @@ mod tests {
         let crops = copied.face_previews(face.clone(), 16, 0);
         assert_eq!(crops.len(), 3);
         assert_eq!(
-            (crops[0].width, crops[0].height),
+            crops[0].as_ref().map(|c| (c.width, c.height)).unwrap(),
             (12, 8),
             "24x16 quads / 2"
         );
