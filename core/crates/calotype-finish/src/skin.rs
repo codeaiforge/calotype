@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // SPDX-License-Identifier: LicenseRef-CodeAIForge-Proprietary
 //! Skin colour (#127, ADR-0050): skin as a constraint on white balance, never a target, and a
 //! small chroma lift on skin with hue and lightness kept.
