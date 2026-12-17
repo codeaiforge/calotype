@@ -34,11 +34,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import uniffi.calotype_ffi.BurstExposurePlan
 
 /** #76, Figma screen 3 (node 4:149): Night's countdown, its copy, Stop, and what TalkBack hears. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w390dp-h844dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class NightA11yTest {
     @get:Rule val compose = createComposeRule()
 
